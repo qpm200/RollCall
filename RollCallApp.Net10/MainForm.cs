@@ -21,7 +21,7 @@ public sealed class MainForm : Form
     ];
 
     private readonly IRollCallService _rollService;
-    private readonly INameLoader _nameLoader;
+    private readonly IRosterStore _rosterStore;
     private readonly EdgeAutoHideController _edgeAutoHide;
     private readonly Font _uiFont;
     private readonly Font _displayFont;
@@ -30,15 +30,19 @@ public sealed class MainForm : Form
     private readonly ContextMenuStrip _contextMenu;
     private readonly Icon? _windowIcon;
     private readonly Bitmap? _buttonImage;
+    private string _rosterFilePath = string.Empty;
+    private Encoding _rosterEncoding = new UTF8Encoding(false);
+    private string _rosterNewLine = "\r\n";
+    private bool _rosterFileExists;
     private bool _resourcesDisposed;
 
-    public MainForm(IRollCallService rollService, INameLoader nameLoader)
+    public MainForm(IRollCallService rollService, IRosterStore rosterStore)
     {
         ArgumentNullException.ThrowIfNull(rollService);
-        ArgumentNullException.ThrowIfNull(nameLoader);
+        ArgumentNullException.ThrowIfNull(rosterStore);
 
         _rollService = rollService;
-        _nameLoader = nameLoader;
+        _rosterStore = rosterStore;
 
         SuspendLayout();
 
@@ -70,8 +74,10 @@ public sealed class MainForm : Form
         _contextMenu = new ContextMenuStrip();
         _contextMenu.Items.AddRange(
         [
-            new ToolStripMenuItem("作者主页", null, OnHomepageClick),
-            new ToolStripMenuItem("改变标题", null, OnChangeTitleClick)
+            new ToolStripMenuItem("名册管理...", null, OnManageRosterClick),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("改变标题", null, OnChangeTitleClick),
+            new ToolStripMenuItem("作者主页", null, OnHomepageClick)
         ]);
         ContextMenuStrip = _contextMenu;
 
@@ -163,14 +169,18 @@ public sealed class MainForm : Form
     private void LoadNames()
     {
         string fileName = Path.GetFileNameWithoutExtension(Application.ExecutablePath) + ".txt";
-        string filePath = Path.Combine(Application.StartupPath, fileName);
-        string[] names = _nameLoader.LoadNames(filePath);
-        if (names is { Length: > 0 })
+        _rosterFilePath = Path.Combine(Application.StartupPath, fileName);
+        RosterFileData fileData = _rosterStore.LoadRoster(_rosterFilePath);
+        _rosterEncoding = fileData.DetectedEncoding;
+        _rosterNewLine = fileData.NewLine;
+        _rosterFileExists = fileData.FileExists;
+
+        if (fileData.Entries.Length > 0)
         {
-            _rollService.LoadNames(names);
+            _rollService.LoadRoster(fileData.Entries);
         }
 
-        if (_rollService.NameCount == 0)
+        if (_rollService.TotalRosterCount == 0)
         {
             _rollService.LoadNames(DefaultStudents);
         }
@@ -232,9 +242,12 @@ public sealed class MainForm : Form
     {
         if (_rollService.NameCount == 0)
         {
+            string message = _rollService.TotalRosterCount > 0
+                ? "当前所有学生均已被划掉，请右键打开“名册管理”恢复后再点名。"
+                : "学生名单为空，请先检查同目录下的名单文件。";
             MessageBox.Show(
                 this,
-                "学生名单为空，请先检查同目录下的名单文件。",
+                message,
                 "提示",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -247,6 +260,55 @@ public sealed class MainForm : Form
     private void StopRolling()
     {
         _rollService.StopRolling();
+    }
+
+    private void OnManageRosterClick(object? sender, EventArgs e)
+    {
+        if (_rollService.IsRolling)
+        {
+            StopRolling();
+        }
+
+        _edgeAutoHide.Stop();
+        try
+        {
+            using var dialog = new RosterManagerForm(_rollService.GetRoster(), _rosterFileExists, _windowIcon);
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            RosterEntry[] updated = dialog.GetUpdatedRoster();
+            _rollService.LoadRoster(updated);
+
+            if (_lblDisplay.Text != InitialDisplayText &&
+                (_rollService.NameCount == 0 || !updated.Any(entry => !entry.IsExcluded && entry.Name == _lblDisplay.Text)))
+            {
+                UpdateDisplayLabel(InitialDisplayText);
+            }
+
+            try
+            {
+                _rosterStore.SaveRoster(_rosterFilePath, updated, _rosterEncoding, _rosterNewLine);
+                _rosterFileExists = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"名册已在本次运行中生效，但写回文件失败：\n{ex.Message}",
+                    "保存提示",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing)
+            {
+                _edgeAutoHide.Start();
+            }
+        }
     }
 
     private void OnHomepageClick(object? sender, EventArgs e)

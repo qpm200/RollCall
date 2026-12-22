@@ -1,15 +1,12 @@
 using System;
-#if NET10_0_OR_GREATER
 using System.Collections.Generic;
-#else
-using System.Linq;
-#endif
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace RollCallCore
 {
-    public class TextFileNameLoader : INameLoader
+    public class TextFileNameLoader : IRosterStore
     {
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
@@ -22,28 +19,99 @@ namespace RollCallCore
 
         public string[] LoadNames(string filePath)
         {
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return new string[0];
+            RosterFileData data = LoadRoster(filePath);
+            return data.Entries
+                .Where(e => !e.IsExcluded && !string.IsNullOrEmpty(e.Name))
+                .Select(e => e.Name)
+                .ToArray();
+        }
+
+        public RosterFileData LoadRoster(string filePath)
+        {
+            Encoding defaultUtf8 = new UTF8Encoding(false);
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            {
+                return new RosterFileData(new RosterEntry[0], false, defaultUtf8, "\r\n");
+            }
+
             try
             {
                 byte[] bytes = File.ReadAllBytes(filePath);
-                if (bytes.Length == 0) return new string[0];
+                if (bytes.Length == 0)
+                {
+                    return new RosterFileData(new RosterEntry[0], true, defaultUtf8, "\r\n");
+                }
 
-                string content = DecodeBytes(bytes);
-                if (string.IsNullOrEmpty(content)) return new string[0];
+                Encoding detectedEncoding;
+                string content = DecodeBytes(bytes, out detectedEncoding);
+                if (string.IsNullOrEmpty(content))
+                {
+                    return new RosterFileData(new RosterEntry[0], true, detectedEncoding, "\r\n");
+                }
 
+                string newLine = DetectNewLine(content);
                 content = content.TrimStart('\uFEFF');
-                return ParseLines(content);
+                RosterEntry[] entries = ParseRosterLines(content);
+                return new RosterFileData(entries, true, detectedEncoding, newLine);
             }
             catch
             {
-                return new string[0];
+                return new RosterFileData(new RosterEntry[0], File.Exists(filePath), defaultUtf8, "\r\n");
             }
         }
 
-        private static string DecodeBytes(byte[] bytes)
+        public void SaveRoster(string filePath, IEnumerable<RosterEntry> entries, Encoding encoding = null, string newLine = null)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                throw new ArgumentException("File path cannot be null or empty.", "filePath");
+            }
+
+            Encoding targetEncoding = encoding ?? new UTF8Encoding(false);
+            string targetNewLine = string.IsNullOrEmpty(newLine) ? "\r\n" : newLine;
+
+            string fullPath = Path.GetFullPath(filePath);
+            string directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            using (var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.Read))
+            using (var writer = new StreamWriter(fs, targetEncoding))
+            {
+                writer.NewLine = targetNewLine;
+                if (entries == null)
+                {
+                    return;
+                }
+
+                foreach (RosterEntry entry in entries)
+                {
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    string name = entry.Name.Trim();
+                    writer.WriteLine(entry.IsExcluded ? "# " + name : name);
+                }
+            }
+        }
+
+        private static string DetectNewLine(string content)
+        {
+            if (content.IndexOf("\r\n", StringComparison.Ordinal) >= 0) return "\r\n";
+            if (content.IndexOf('\n') >= 0) return "\n";
+            if (content.IndexOf('\r') >= 0) return "\r";
+            return "\r\n";
+        }
+
+        private static string DecodeBytes(byte[] bytes, out Encoding detectedEncoding)
         {
             if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
             {
+                detectedEncoding = new UTF8Encoding(true);
 #if NET10_0_OR_GREATER
                 return Encoding.UTF8.GetString(bytes.AsSpan(3));
 #else
@@ -53,6 +121,7 @@ namespace RollCallCore
 
             if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
             {
+                detectedEncoding = new UnicodeEncoding(false, true);
 #if NET10_0_OR_GREATER
                 return Encoding.Unicode.GetString(bytes.AsSpan(2));
 #else
@@ -62,6 +131,7 @@ namespace RollCallCore
 
             if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
             {
+                detectedEncoding = new UnicodeEncoding(true, true);
 #if NET10_0_OR_GREATER
                 return Encoding.BigEndianUnicode.GetString(bytes.AsSpan(2));
 #else
@@ -71,46 +141,84 @@ namespace RollCallCore
 
             try
             {
-                return StrictUtf8.GetString(bytes);
+                string decoded = StrictUtf8.GetString(bytes);
+                detectedEncoding = new UTF8Encoding(false);
+                return decoded;
             }
             catch (DecoderFallbackException)
             {
             }
 
 #if NET40
+            detectedEncoding = Encoding.Default;
             return Encoding.Default.GetString(bytes);
 #else
             try
             {
-                return Encoding.GetEncoding("GB18030").GetString(bytes);
+                Encoding gb18030 = Encoding.GetEncoding("GB18030");
+                detectedEncoding = gb18030;
+                return gb18030.GetString(bytes);
             }
             catch
             {
+                detectedEncoding = Encoding.Default;
                 return Encoding.Default.GetString(bytes);
             }
 #endif
         }
 
-        private static string[] ParseLines(string content)
+        private static RosterEntry[] ParseRosterLines(string content)
         {
-            if (string.IsNullOrEmpty(content)) return new string[0];
+            if (string.IsNullOrEmpty(content)) return new RosterEntry[0];
 #if NET10_0_OR_GREATER
-            var result = new List<string>();
+            var result = new List<RosterEntry>();
             foreach (ReadOnlySpan<char> line in content.AsSpan().EnumerateLines())
             {
                 ReadOnlySpan<char> trimmed = line.Trim();
-                if (!trimmed.IsEmpty)
+                if (trimmed.IsEmpty)
                 {
-                    result.Add(trimmed.ToString());
+                    continue;
+                }
+
+                if (trimmed[0] == '#')
+                {
+                    ReadOnlySpan<char> excludedName = trimmed.Slice(1).Trim();
+                    if (!excludedName.IsEmpty)
+                    {
+                        result.Add(new RosterEntry(excludedName.ToString(), true));
+                    }
+                }
+                else
+                {
+                    result.Add(new RosterEntry(trimmed.ToString(), false));
                 }
             }
             return result.ToArray();
 #else
             string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            return lines
-                .Select(l => l.Trim())
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .ToArray();
+            var result = new List<RosterEntry>();
+            foreach (string line in lines)
+            {
+                string trimmed = line.Trim();
+                if (string.IsNullOrWhiteSpace(trimmed))
+                {
+                    continue;
+                }
+
+                if (trimmed[0] == '#')
+                {
+                    string excludedName = trimmed.Substring(1).Trim();
+                    if (!string.IsNullOrWhiteSpace(excludedName))
+                    {
+                        result.Add(new RosterEntry(excludedName, true));
+                    }
+                }
+                else
+                {
+                    result.Add(new RosterEntry(trimmed, false));
+                }
+            }
+            return result.ToArray();
 #endif
         }
     }

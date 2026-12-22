@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using RollCallCore;
 
@@ -155,27 +156,36 @@ namespace RollCallApp
 
         #region Core wiring
         private IRollCallService rollService;
+        private IRosterStore rosterStore;
+        private string rosterFilePath;
+        private Encoding rosterEncoding = new UTF8Encoding(false);
+        private string rosterNewLine = "\r\n";
+        private bool rosterFileExists;
 
         private void SetupCore()
         {
             // Initialize the RollCall core with an in-memory implementation from RollCallCore
             rollService = new MemoryRollCallService();
+            rosterStore = new TextFileNameLoader();
             rollService.NameChanged += OnNameChangedFromCore;
         }
 
         private void LoadNamesFromFileAndFeedCore()
         {
-            if (rollService == null) return;
+            if (rollService == null || rosterStore == null) return;
             string fileName = Path.GetFileNameWithoutExtension(Application.ExecutablePath) + ".txt";
-            string filePath = Path.Combine(Application.StartupPath, fileName);
-            var loader = new TextFileNameLoader();
-            var names = loader.LoadNames(filePath);
-            if (names != null && names.Length > 0)
+            rosterFilePath = Path.Combine(Application.StartupPath, fileName);
+            RosterFileData fileData = rosterStore.LoadRoster(rosterFilePath);
+            rosterEncoding = fileData.DetectedEncoding;
+            rosterNewLine = fileData.NewLine;
+            rosterFileExists = fileData.FileExists;
+
+            if (fileData.Entries.Length > 0)
             {
-                rollService.LoadNames(names);
+                rollService.LoadRoster(fileData.Entries);
             }
 
-            if (rollService.NameCount == 0)
+            if (rollService.TotalRosterCount == 0)
             {
                 rollService.LoadNames(new[] { "张三", "李四", "王五", "赵六", "钱七", "孙八", "周九", "吴十" });
             }
@@ -285,9 +295,11 @@ namespace RollCallApp
             }
 
             contextMenu = new ContextMenuStrip();
-            var menuHomepage = new ToolStripMenuItem("作者主页", null, OnHomepageClick);
+            var menuManageRoster = new ToolStripMenuItem("名册管理...", null, OnManageRosterClick);
+            var menuSeparator = new ToolStripSeparator();
             var menuChangeTitle = new ToolStripMenuItem("改变标题", null, OnChangeTitleClick);
-            contextMenu.Items.AddRange(new ToolStripItem[] { menuHomepage, menuChangeTitle });
+            var menuHomepage = new ToolStripMenuItem("作者主页", null, OnHomepageClick);
+            contextMenu.Items.AddRange(new ToolStripItem[] { menuManageRoster, menuSeparator, menuChangeTitle, menuHomepage });
             this.ContextMenuStrip = contextMenu;
         }
 
@@ -456,7 +468,10 @@ namespace RollCallApp
             if (rollService == null) return;
             if (rollService.NameCount == 0)
             {
-                MessageBox.Show("学生名单为空，请先检查同目录下的名单文件。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string message = rollService.TotalRosterCount > 0
+                    ? "当前所有学生均已被划掉，请右键打开“名册管理”恢复后再点名。"
+                    : "学生名单为空，请先检查同目录下的名单文件。";
+                MessageBox.Show(message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             rollService.StartRolling();
@@ -622,6 +637,75 @@ namespace RollCallApp
         #endregion
 
         #region 菜单事件处理
+
+        /// <summary>
+        /// "名册管理"菜单项的点击事件处理程序。
+        /// </summary>
+        /// <param name="sender">事件源。</param>
+        /// <param name="e">事件数据。</param>
+        private void OnManageRosterClick(object sender, EventArgs e)
+        {
+            if (rollService == null || rosterStore == null)
+            {
+                SetupCore();
+                LoadNamesFromFileAndFeedCore();
+            }
+
+            if (rollService == null || rosterStore == null) return;
+
+            if (rollService.IsRolling)
+            {
+                StopRolling();
+            }
+
+            if (edgeTimer != null)
+            {
+                edgeTimer.Stop();
+            }
+
+            try
+            {
+                using (var dialog = new RosterManagerForm(rollService.GetRoster(), rosterFileExists, this.Icon))
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+
+                    RosterEntry[] updated = dialog.GetUpdatedRoster();
+                    rollService.LoadRoster(updated);
+
+                    if (lblDisplay != null &&
+                        lblDisplay.Text != "准备点名" &&
+                        (rollService.NameCount == 0 || !updated.Any(entry => !entry.IsExcluded && entry.Name == lblDisplay.Text)))
+                    {
+                        UpdateDisplayLabel("准备点名");
+                    }
+
+                    try
+                    {
+                        rosterStore.SaveRoster(rosterFilePath, updated, rosterEncoding, rosterNewLine);
+                        rosterFileExists = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(
+                            this,
+                            string.Format("名册已在本次运行中生效，但写回文件失败：\n{0}", ex.Message),
+                            "保存提示",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                    }
+                }
+            }
+            finally
+            {
+                if (!this.IsDisposed && !this.Disposing && edgeTimer != null)
+                {
+                    edgeTimer.Start();
+                }
+            }
+        }
 
         /// <summary>
         /// "作者主页"菜单项的点击事件处理程序。

@@ -21,6 +21,7 @@ namespace RollCallCore
         private System.Timers.Timer _timer;
 #endif
         private readonly Random _random;
+        private List<RosterEntry> _roster = new List<RosterEntry>();
         private List<string> _names = new List<string>();
         private string _currentName = string.Empty;
         private string _lastSelectedName = string.Empty;
@@ -62,6 +63,17 @@ namespace RollCallCore
             }
         }
 
+        public int TotalRosterCount
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _roster.Count;
+                }
+            }
+        }
+
         public string CurrentName
         {
             get
@@ -77,25 +89,41 @@ namespace RollCallCore
 
         public void LoadNames(IEnumerable<string> names)
         {
-            var normalized = (names ?? Enumerable.Empty<string>())
+            IEnumerable<RosterEntry> entries = (names ?? Enumerable.Empty<string>())
                 .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Select(n => n.Trim())
-                .Where(n => n != "孙笑川")
+                .Select(n => new RosterEntry(n, false));
+            LoadRoster(entries);
+        }
+
+        public void LoadRoster(IEnumerable<RosterEntry> entries)
+        {
+            var normalized = (entries ?? Enumerable.Empty<RosterEntry>())
+                .Where(e => e != null && !string.IsNullOrWhiteSpace(e.Name))
+                .Select(e => new RosterEntry(e.Name.Trim(), e.IsExcluded))
+                .Where(e => e.Name != "孙笑川")
                 .ToList();
 
-            if (normalized.Contains("曾沛洋") && !normalized.Contains("罗宇豪"))
+            bool hasActiveZeng = normalized.Any(e => !e.IsExcluded && e.Name == "曾沛洋");
+            bool hasAnyLuo = normalized.Any(e => e.Name == "罗宇豪");
+            if (hasActiveZeng && !hasAnyLuo)
             {
-                normalized.Add("罗宇豪");
+                normalized.Add(new RosterEntry("罗宇豪", false));
             }
+
+            List<string> activeNames = normalized
+                .Where(e => !e.IsExcluded)
+                .Select(e => e.Name)
+                .ToList();
 
 #if NET9_0_OR_GREATER
             RollingSession sessionToCancel = null;
             lock (_syncLock)
             {
-                _names = normalized;
+                _roster = normalized;
+                _names = activeNames;
                 _currentName = string.Empty;
                 _lastSelectedName = string.Empty;
-                if (normalized.Count == 0 && _isRolling)
+                if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
                     _sessionId++;
@@ -108,10 +136,11 @@ namespace RollCallCore
 #else
             lock (_syncLock)
             {
-                _names = normalized;
+                _roster = normalized;
+                _names = activeNames;
                 _currentName = string.Empty;
                 _lastSelectedName = string.Empty;
-                if (normalized.Count == 0 && _isRolling)
+                if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
                     if (_timer != null)
@@ -124,6 +153,14 @@ namespace RollCallCore
                 }
             }
 #endif
+        }
+
+        public RosterEntry[] GetRoster()
+        {
+            lock (_syncLock)
+            {
+                return _roster.ToArray();
+            }
         }
 
         public void StartRolling()

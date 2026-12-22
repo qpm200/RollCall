@@ -149,6 +149,131 @@ namespace RollCallCore.Tests
             Assert.Equal(new[] { "张三", "李四", "王五", "赵六" }, multiLineResult);
         }
 
+        [Fact]
+        public void LoadRoster_ParsesCommentedLinesAsExcluded_AndLoadNamesOmitsThem()
+        {
+            byte[] content = Combine(
+                Encoding.UTF8.GetPreamble(),
+                new UTF8Encoding(false).GetBytes("苏玉婷\r\n# 陈文俊\r\n#王云龙\r\n#\r\n  #  \r\n黄馨莹\r\n"));
+            string path = WriteFile("roster_comments.txt", content);
+
+            RosterFileData data = _loader.LoadRoster(path);
+
+            Assert.True(data.FileExists);
+            Assert.Equal(4, data.Entries.Length);
+            Assert.Equal("苏玉婷", data.Entries[0].Name);
+            Assert.False(data.Entries[0].IsExcluded);
+            Assert.Equal("陈文俊", data.Entries[1].Name);
+            Assert.True(data.Entries[1].IsExcluded);
+            Assert.Equal("王云龙", data.Entries[2].Name);
+            Assert.True(data.Entries[2].IsExcluded);
+            Assert.Equal("黄馨莹", data.Entries[3].Name);
+            Assert.False(data.Entries[3].IsExcluded);
+
+            string[] activeOnly = _loader.LoadNames(path);
+            Assert.Equal(new[] { "苏玉婷", "黄馨莹" }, activeOnly);
+        }
+
+        [Fact]
+        public void SaveRoster_RoundTrip_PreservesUtf8NoBomAndCrlf()
+        {
+            string path = WriteFile("roundtrip_utf8.txt", new UTF8Encoding(false).GetBytes("苏玉婷\r\n陈文俊\r\n王云龙\r\n"));
+            RosterFileData loaded = _loader.LoadRoster(path);
+            RosterEntry[] updated =
+            {
+                loaded.Entries[0],
+                loaded.Entries[1].WithExcluded(true),
+                loaded.Entries[2]
+            };
+
+            _loader.SaveRoster(path, updated, loaded.DetectedEncoding, loaded.NewLine);
+
+            byte[] savedBytes = File.ReadAllBytes(path);
+            Assert.False(savedBytes.Length >= 3 && savedBytes[0] == 0xEF && savedBytes[1] == 0xBB && savedBytes[2] == 0xBF);
+            string rawText = new UTF8Encoding(false).GetString(savedBytes);
+            Assert.Equal("苏玉婷\r\n# 陈文俊\r\n王云龙\r\n", rawText);
+
+            RosterFileData reloaded = _loader.LoadRoster(path);
+            Assert.Equal(3, reloaded.Entries.Length);
+            Assert.False(reloaded.Entries[0].IsExcluded);
+            Assert.True(reloaded.Entries[1].IsExcluded);
+            Assert.False(reloaded.Entries[2].IsExcluded);
+            Assert.Equal("\r\n", reloaded.NewLine);
+        }
+
+        [Fact]
+        public void SaveRoster_RoundTrip_PreservesUtf8BomUtf16AndGb18030()
+        {
+            var cases = new[]
+            {
+                new { Name = "utf8_bom_lf.txt", Encoding = (Encoding)new UTF8Encoding(true), Preamble = Encoding.UTF8.GetPreamble(), NewLine = "\n" },
+                new { Name = "utf16le_crlf.txt", Encoding = (Encoding)new UnicodeEncoding(false, true), Preamble = Encoding.Unicode.GetPreamble(), NewLine = "\r\n" },
+                new { Name = "utf16be_lf.txt", Encoding = (Encoding)new UnicodeEncoding(true, true), Preamble = Encoding.BigEndianUnicode.GetPreamble(), NewLine = "\n" },
+                new { Name = "gb18030_crlf.txt", Encoding = Encoding.GetEncoding("GB18030"), Preamble = new byte[0], NewLine = "\r\n" }
+            };
+
+            foreach (var testCase in cases)
+            {
+                string initialText = string.Join(testCase.NewLine, new[] { "张三", "# 李四", "陈文俊" }) + testCase.NewLine;
+                byte[] initialBytes = Combine(testCase.Preamble, testCase.Encoding.GetBytes(initialText));
+                string path = WriteFile(testCase.Name, initialBytes);
+
+                RosterFileData loaded = _loader.LoadRoster(path);
+                Assert.Equal(testCase.NewLine, loaded.NewLine);
+                Assert.Equal(3, loaded.Entries.Length);
+                Assert.True(loaded.Entries[1].IsExcluded);
+
+                RosterEntry[] updated =
+                {
+                    loaded.Entries[0].WithExcluded(true),
+                    loaded.Entries[1].WithExcluded(false),
+                    loaded.Entries[2]
+                };
+
+                _loader.SaveRoster(path, updated, loaded.DetectedEncoding, loaded.NewLine);
+
+                byte[] savedBytes = File.ReadAllBytes(path);
+                if (testCase.Preamble.Length > 0)
+                {
+                    Assert.True(savedBytes.Length >= testCase.Preamble.Length);
+                    for (int i = 0; i < testCase.Preamble.Length; i++)
+                    {
+                        Assert.Equal(testCase.Preamble[i], savedBytes[i]);
+                    }
+                }
+
+                RosterFileData reloaded = _loader.LoadRoster(path);
+                Assert.Equal(testCase.NewLine, reloaded.NewLine);
+                Assert.Equal(3, reloaded.Entries.Length);
+                Assert.Equal("张三", reloaded.Entries[0].Name);
+                Assert.True(reloaded.Entries[0].IsExcluded);
+                Assert.Equal("李四", reloaded.Entries[1].Name);
+                Assert.False(reloaded.Entries[1].IsExcluded);
+                Assert.Equal("陈文俊", reloaded.Entries[2].Name);
+                Assert.False(reloaded.Entries[2].IsExcluded);
+            }
+        }
+
+        [Fact]
+        public void SaveRoster_CreatesNewFileWhenMissing_AndCanBeReloaded()
+        {
+            string nestedPath = Path.Combine(_tempDir, "subdir", "new_roster.txt");
+            RosterEntry[] entries =
+            {
+                new RosterEntry("苏玉婷", false),
+                new RosterEntry("陈思枚", true)
+            };
+
+            _loader.SaveRoster(nestedPath, entries);
+
+            Assert.True(File.Exists(nestedPath));
+            RosterFileData reloaded = _loader.LoadRoster(nestedPath);
+            Assert.True(reloaded.FileExists);
+            Assert.Equal(2, reloaded.Entries.Length);
+            Assert.False(reloaded.Entries[0].IsExcluded);
+            Assert.True(reloaded.Entries[1].IsExcluded);
+        }
+
         private string WriteFile(string fileName, byte[] bytes)
         {
             string path = Path.Combine(_tempDir, fileName);

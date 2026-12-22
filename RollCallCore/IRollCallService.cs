@@ -7,7 +7,10 @@ namespace RollCallCore
     {
         bool IsRolling { get; }
         int NameCount { get; }
+        int TotalRosterCount { get; }
         void LoadNames(IEnumerable<string> names);
+        void LoadRoster(IEnumerable<RosterEntry> entries);
+        RosterEntry[] GetRoster();
         void StartRolling();
         void StopRolling();
         string CurrentName { get; }

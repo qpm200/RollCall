@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="RollCallApp.WinUI3.RosterManagerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:RollCallApp.WinUI3.Models"
+    Title="名册管理">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Title Bar with clickable filename chip -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="48" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel
+                x:Name="TitleDragLeft"
+                Grid.Column="0"
+                Orientation="Horizontal"
+                Spacing="8"
+                Padding="14,0,8,0"
+                VerticalAlignment="Center"
+                Background="Transparent">
+                <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+                <TextBlock Text="名册管理" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Button
+                x:Name="FileChipButton"
+                Grid.Column="1"
+                Height="22"
+                Padding="8,0"
+                FontSize="11"
+                CornerRadius="11"
+                BorderThickness="0"
+                VerticalAlignment="Center"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Click="OnOpenRosterFileLocationClick">
+                <TextBlock x:Name="FileChipText" Text="随机点名助手.txt" FontSize="11" />
+            </Button>
+
+            <Grid x:Name="AppTitleBar" Grid.Column="2" Background="Transparent" />
+        </Grid>
+
+        <!-- Content -->
+        <Grid Grid.Row="1" Padding="16,4,16,14" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Optional notice bar (e.g., when all students excluded) -->
+            <InfoBar
+                x:Name="NoticeInfoBar"
+                Grid.Row="0"
+                Severity="Warning"
+                IsClosable="True"
+                IsOpen="False" />
+
+            <!-- 3 KPI stat cards -->
+            <Grid Grid.Row="1" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border
+                    Grid.Column="0"
+                    CornerRadius="8"
+                    Padding="12,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="总人数" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="TotalCountText" Text="0" FontSize="22" FontWeight="Bold" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Grid.Column="1"
+                    CornerRadius="8"
+                    Padding="12,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="参与抽取" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            x:Name="ActiveCountText"
+                            Text="0"
+                            FontSize="22"
+                            FontWeight="Bold"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Grid.Column="2"
+                    CornerRadius="8"
+                    Padding="12,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="已划掉" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            x:Name="ExcludedCountText"
+                            Text="0"
+                            FontSize="22"
+                            FontWeight="Bold"
+                            Foreground="#D13438" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Search & filter toolbar -->
+            <Grid Grid.Row="2" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox
+                    x:Name="SearchBox"
+                    Grid.Column="0"
+                    PlaceholderText="搜索姓名或序号..."
+                    TextChanged="OnFilterChanged" />
+
+                <ToggleButton
+                    x:Name="OnlyExcludedToggle"
+                    Grid.Column="1"
+                    Content="仅看已划掉"
+                    Checked="OnFilterChanged"
+                    Unchecked="OnFilterChanged" />
+            </Grid>
+
+            <!-- Student roster list -->
+            <Border
+                Grid.Row="3"
+                CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                Padding="4">
+                <ListView
+                    x:Name="RosterListView"
+                    SelectionMode="None"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnRosterItemClick">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0,1" />
+                            <Setter Property="MinHeight" Value="38" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:RosterItemViewModel">
+                            <Border
+                                CornerRadius="6"
+                                Padding="10,7"
+                                Background="{x:Bind RowBackground, Mode=OneWay}">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Crisp visual checkbox (parent ListView row handles click) -->
+                                    <Border
+                                        Grid.Column="0"
+                                        Width="18"
+                                        Height="18"
+                                        CornerRadius="4"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center"
+                                        IsHitTestVisible="False"
+                                        Background="{x:Bind CheckBoxBackground, Mode=OneWay}"
+                                        BorderBrush="{x:Bind CheckBoxBorderBrush, Mode=OneWay}">
+                                        <FontIcon
+                                            Glyph="&#xE73E;"
+                                            FontSize="11"
+                                            FontWeight="Bold"
+                                            Foreground="{x:Bind CheckGlyphForeground, Mode=OneWay}"
+                                            Visibility="{x:Bind CheckVisibility, Mode=OneWay}" />
+                                    </Border>
+
+                                    <!-- 2-digit index -->
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Text="{x:Bind DisplayIndex}"
+                                        FontSize="13"
+                                        VerticalAlignment="Center"
+                                        Foreground="{x:Bind IndexForeground, Mode=OneWay}" />
+
+                                    <!-- Name with coral-red strikethrough overlay when excluded -->
+                                    <Grid Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock
+                                            Text="{x:Bind Name}"
+                                            FontSize="15"
+                                            VerticalAlignment="Center"
+                                            Foreground="{x:Bind NameForeground, Mode=OneWay}" />
+                                        <Rectangle
+                                            Height="1.8"
+                                            Margin="-3,0,-3,0"
+                                            VerticalAlignment="Center"
+                                            HorizontalAlignment="Stretch"
+                                            RadiusX="1"
+                                            RadiusY="1"
+                                            IsHitTestVisible="False"
+                                            Fill="{x:Bind StrikeBrush, Mode=OneWay}"
+                                            Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}" />
+                                    </Grid>
+
+                                    <!-- Excluded badge pill -->
+                                    <Border
+                                        Grid.Column="3"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        VerticalAlignment="Center"
+                                        Background="{x:Bind BadgeBackground, Mode=OneWay}"
+                                        Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}">
+                                        <TextBlock
+                                            Text="已划掉"
+                                            FontSize="11"
+                                            FontWeight="SemiBold"
+                                            Foreground="{x:Bind BadgeForeground, Mode=OneWay}" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+
+            <!-- Footer actions & hint -->
+            <StackPanel Grid.Row="4" Spacing="8">
+                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button
+                        x:Name="RestoreAllButton"
+                        Grid.Column="0"
+                        Content="全部恢复"
+                        MinWidth="92"
+                        Click="OnRestoreAllClick" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Content="保存"
+                            MinWidth="80"
+                            Style="{ThemeResource AccentButtonStyle}"
+                            Click="OnSaveClick" />
+                        <Button
+                            Content="取消"
+                            MinWidth="80"
+                            Click="OnCancelClick" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock
+                    x:Name="HintText"
+                    Text="点击姓名可划掉/恢复 · 保存后以 # 注释写回原名单文件"
+                    FontSize="11"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

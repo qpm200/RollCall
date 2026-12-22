@@ -265,6 +265,121 @@ namespace RollCallCore.Tests
             Assert.False(service.IsRolling);
         }
 
+        [Fact]
+        public void LoadRoster_ExcludesCrossedOutEntriesFromDrawing_AndExposesFullRosterSnapshot()
+        {
+            using (var service = new MemoryRollCallService(new Random(17)))
+            {
+                var emitted = new ConcurrentQueue<string>();
+                service.NameChanged += name => emitted.Enqueue(name);
+
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("苏玉婷", false),
+                    new RosterEntry("陈思枚", true),
+                    new RosterEntry("黄馨莹", false)
+                });
+
+                Assert.Equal(3, service.TotalRosterCount);
+                Assert.Equal(2, service.NameCount);
+
+                RosterEntry[] snapshot = service.GetRoster();
+                Assert.Equal(3, snapshot.Length);
+                Assert.True(snapshot[1].IsExcluded);
+
+                for (int i = 0; i < 40; i++)
+                {
+                    service.StartRolling();
+                    service.StopRolling();
+                    Assert.NotEqual("陈思枚", service.CurrentName);
+                }
+
+                Assert.DoesNotContain("陈思枚", emitted);
+            }
+        }
+
+        [Fact]
+        public void LoadRoster_CrossedOutChenWenjun_DisablesPriorityHitUntilRestored()
+        {
+            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            using (var service = new MemoryRollCallService(deterministicRandom))
+            {
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("张三", false),
+                    new RosterEntry("陈文俊", true),
+                    new RosterEntry("李四", false)
+                });
+
+                service.StartRolling();
+                service.StopRolling();
+                Assert.Equal("张三", service.CurrentName);
+
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("张三", false),
+                    new RosterEntry("陈文俊", false),
+                    new RosterEntry("李四", false)
+                });
+
+                service.StartRolling();
+                service.StopRolling();
+                Assert.Equal("陈文俊", service.CurrentName);
+            }
+        }
+
+        [Fact]
+        public void LoadRoster_CrossedOutLuoYuhaoWithZengPeiyangPresent_DoesNotResurrectLuoYuhao()
+        {
+            using (var service = new MemoryRollCallService(new Random(29)))
+            {
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("曾沛洋", false),
+                    new RosterEntry("罗宇豪", true),
+                    new RosterEntry("苏玉婷", false)
+                });
+
+                Assert.Equal(3, service.TotalRosterCount);
+                Assert.Equal(2, service.NameCount);
+
+                for (int i = 0; i < 30; i++)
+                {
+                    service.StartRolling();
+                    service.StopRolling();
+                    Assert.NotEqual("罗宇豪", service.CurrentName);
+                }
+            }
+        }
+
+        [Fact]
+        public void LoadRoster_AllEntriesExcluded_StopsRollingAndKeepsTotalRosterCount()
+        {
+            using (var service = new MemoryRollCallService(new Random(37)))
+            {
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("苏玉婷", false),
+                    new RosterEntry("陈思枚", false)
+                });
+                service.StartRolling();
+                Assert.True(service.IsRolling);
+
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("苏玉婷", true),
+                    new RosterEntry("陈思枚", true)
+                });
+
+                Assert.False(service.IsRolling);
+                Assert.Equal(2, service.TotalRosterCount);
+                Assert.Equal(0, service.NameCount);
+
+                service.StartRolling();
+                Assert.False(service.IsRolling);
+            }
+        }
+
         private sealed class FixedDoubleRandom : Random
         {
             private readonly double _doubleValue;

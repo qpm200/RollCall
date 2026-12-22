@@ -35,5 +35,10 @@ RollCallCore.Tests/obj/
 RollCallApp.Net10/bin/
 RollCallApp.Net10/obj/
 
+# WinUI 3 app build outputs
+RollCallApp.WinUI3/bin/
+RollCallApp.WinUI3/obj/
+
 # Packaged release artifacts
 artifacts/
+release-zips/
