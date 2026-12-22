@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - plan-b
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - plan-b
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+            10.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore RollCall.sln
+
+      - name: Build solution
+        run: dotnet build RollCall.sln -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test RollCallCore.Tests/RollCallCore.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Package net40 (Windows built-in runtime)
+        shell: pwsh
+        run: |
+          dotnet build RollCallApp/RollCallApp.csproj -f net40 -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net40-x86
+          Remove-Item -Path artifacts/RollCall-net40-x86/*.pdb -ErrorAction SilentlyContinue
+
+      - name: Package net6.0 (framework-dependent single-file)
+        shell: pwsh
+        run: |
+          dotnet publish RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-framework-dependent
+
+      - name: Package net6.0 (self-contained single-file with runtime)
+        shell: pwsh
+        run: |
+          dotnet publish RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-self-contained
+
+      - name: Package net10.0 (framework-dependent single-file)
+        shell: pwsh
+        run: |
+          dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-framework-dependent
+
+      - name: Package net10.0 (self-contained single-file with runtime)
+        shell: pwsh
+        run: |
+          dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-self-contained
+
+      - name: Verify packaged executables
+        shell: pwsh
+        run: |
+          $packages = @(
+            'RollCall-net40-x86',
+            'RollCall-net6.0-win-x64-framework-dependent',
+            'RollCall-net6.0-win-x64-self-contained',
+            'RollCall-net10.0-win-x64-framework-dependent',
+            'RollCall-net10.0-win-x64-self-contained'
+          )
+          foreach ($pkg in $packages) {
+            $dir = Join-Path 'artifacts' $pkg
+            $exe = Join-Path $dir '随机点名助手.exe'
+            $txt = Join-Path $dir '随机点名助手.txt'
+            if (-not (Test-Path $exe)) { throw "Missing executable: $exe" }
+            if (-not (Test-Path $txt)) { throw "Missing name list: $txt" }
+            $pdbs = Get-ChildItem -Path $dir -Filter '*.pdb' -ErrorAction SilentlyContinue
+            if ($pdbs) { throw "Unexpected PDB files in ${dir}: $($pdbs.Name -join ', ')" }
+            Write-Host "=== $pkg ==="
+            Get-ChildItem -Path $dir | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
+          }
+
+      - name: Upload net40 x86 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-net40-x86
+          path: artifacts/RollCall-net40-x86
+          if-no-files-found: error
+
+      - name: Upload net6.0 framework-dependent artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-net6.0-win-x64-framework-dependent
+          path: artifacts/RollCall-net6.0-win-x64-framework-dependent
+          if-no-files-found: error
+
+      - name: Upload net6.0 self-contained artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-net6.0-win-x64-self-contained
+          path: artifacts/RollCall-net6.0-win-x64-self-contained
+          if-no-files-found: error
+
+      - name: Upload net10.0 framework-dependent artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-net10.0-win-x64-framework-dependent
+          path: artifacts/RollCall-net10.0-win-x64-framework-dependent
+          if-no-files-found: error
+
+      - name: Upload net10.0 self-contained artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-net10.0-win-x64-self-contained
+          path: artifacts/RollCall-net10.0-win-x64-self-contained
+          if-no-files-found: error
+
+      - name: Create Release zip archives
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $packages = @(
+            'RollCall-net40-x86',
+            'RollCall-net6.0-win-x64-framework-dependent',
+            'RollCall-net6.0-win-x64-self-contained',
+            'RollCall-net10.0-win-x64-framework-dependent',
+            'RollCall-net10.0-win-x64-self-contained'
+          )
+          New-Item -ItemType Directory -Path 'release-zips' -Force | Out-Null
+          foreach ($pkg in $packages) {
+            $src = Join-Path 'artifacts' "$pkg\*"
+            $dst = Join-Path 'release-zips' "$pkg.zip"
+            Compress-Archive -Path $src -DestinationPath $dst -Force
+          }
+          Get-ChildItem -Path 'release-zips' | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zips = Get-ChildItem -Path 'release-zips' -Filter '*.zip' | ForEach-Object { $_.FullName }
+          $notes = @"
+          ## 随机点名助手 (RollCall) $tag
+
+          包含 **net40**、**net6.0**、**net10.0** 三个版本的成品程序包（解压后同目录运行 ``随机点名助手.exe``，修改 ``随机点名助手.txt`` 可自定义名单）：
+
+          | 文件 | 目标框架 | 说明 |
+          |---|---|---|
+          | ``RollCall-net40-x86.zip`` | .NET Framework 4.0 | Windows 自带运行时，仅含目标程序 |
+          | ``RollCall-net6.0-win-x64-framework-dependent.zip`` | .NET 6.0 | 单文件框架依赖版（需安装 .NET 6 Desktop Runtime） |
+          | ``RollCall-net6.0-win-x64-self-contained.zip`` | .NET 6.0 | 单文件打包运行时版（免装运行时，双击即用） |
+          | ``RollCall-net10.0-win-x64-framework-dependent.zip`` | .NET 10.0 | 现代重构单文件框架依赖版（PerMonitorV2 / 零 P/Invoke） |
+          | ``RollCall-net10.0-win-x64-self-contained.zip`` | .NET 10.0 | 现代重构单文件打包运行时版（免装运行时，双击即用） |
+          "@
+          [System.IO.File]::WriteAllText('release-notes.md', $notes, [System.Text.UTF8Encoding]::new($false))
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @zips --clobber
+          } else {
+            gh release create $tag @zips --title "RollCall $tag" --notes-file 'release-notes.md'
+          }

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+    <AssemblyName>随机点名助手</AssemblyName>
+    <AssemblyTitle>随机点名助手</AssemblyTitle>
+    <AssemblyDescription>课堂点名工具 (.NET 10)</AssemblyDescription>
+    <AssemblyCompany>陈消元</AssemblyCompany>
+    <AssemblyProduct>随机点名助手</AssemblyProduct>
+    <AssemblyCopyright>Copyright © 2024-2026</AssemblyCopyright>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <ApplicationIcon>..\RollCallApp\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\RollCallApp\app.ico" LogicalName="RollCallApp.Net10.Resources.app.ico" />
+    <EmbeddedResource Include="..\RollCallApp\Resources\button_icon.png" LogicalName="RollCallApp.Net10.Resources.button_icon.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RollCallCore\RollCallCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\RollCallApp\RollCallApp.txt" Link="随机点名助手.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

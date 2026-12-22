@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
+using Xunit;
+
+namespace RollCallCore.Tests
+{
+    public class MemoryRollCallServiceTests
+    {
+        [Fact]
+        public void LoadNames_DoesNotRaiseNameChanged()
+        {
+            using (var service = new MemoryRollCallService(new Random(1)))
+            {
+                int eventCount = 0;
+                service.NameChanged += _ => Interlocked.Increment(ref eventCount);
+
+                service.LoadNames(new[] { "张三", "李四", "王五" });
+
+                Assert.Equal(3, service.NameCount);
+                Assert.Equal(0, Volatile.Read(ref eventCount));
+                Assert.Equal(string.Empty, service.CurrentName);
+            }
+        }
+
+        [Fact]
+        public void LoadNames_ExcludesSunXiaochuan()
+        {
+            using (var service = new MemoryRollCallService(new Random(7)))
+            {
+                var emitted = new ConcurrentQueue<string>();
+                service.NameChanged += name => emitted.Enqueue(name);
+
+                service.LoadNames(new[] { "张三", "孙笑川", "李四" });
+                Assert.Equal(2, service.NameCount);
+
+                for (int i = 0; i < 50; i++)
+                {
+                    service.StartRolling();
+                    service.StopRolling();
+                    Assert.NotEqual("孙笑川", service.CurrentName);
+                }
+
+                Assert.DoesNotContain("孙笑川", emitted);
+            }
+        }
+
+        [Fact]
+        public void LoadNames_AddsLuoYuhaoWhenZengPeiyangPresent_WithoutDuplicate()
+        {
+            using (var service = new MemoryRollCallService(new Random(11)))
+            {
+                service.LoadNames(new[] { "曾沛洋" });
+                Assert.Equal(2, service.NameCount);
+
+                service.StartRolling();
+                service.StopRolling();
+                string first = service.CurrentName;
+
+                service.StartRolling();
+                service.StopRolling();
+                string second = service.CurrentName;
+
+                Assert.Contains("曾沛洋", new[] { first, second });
+                Assert.Contains("罗宇豪", new[] { first, second });
+
+                service.LoadNames(new[] { "曾沛洋", "罗宇豪" });
+                Assert.Equal(2, service.NameCount);
+            }
+        }
+
+        [Fact]
+        public void StartRolling_WithEmptyList_RemainsNotRolling()
+        {
+            using (var service = new MemoryRollCallService())
+            {
+                service.LoadNames(Array.Empty<string>());
+
+                service.StartRolling();
+
+                Assert.False(service.IsRolling);
+            }
+        }
+
+        [Fact]
+        public void StartAndStopRolling_RaisesNameChangedAndPreventsConsecutiveDuplicates()
+        {
+            using (var service = new MemoryRollCallService(new Random(23)))
+            {
+                int eventCount = 0;
+                service.NameChanged += _ => Interlocked.Increment(ref eventCount);
+                service.LoadNames(new[] { "张三", "李四", "王五" });
+
+                string previous = null;
+                for (int i = 0; i < 25; i++)
+                {
+                    service.StartRolling();
+                    Assert.True(service.IsRolling);
+
+                    service.StopRolling();
+                    Assert.False(service.IsRolling);
+
+                    string current = service.CurrentName;
+                    Assert.False(string.IsNullOrEmpty(current));
+                    if (previous != null)
+                    {
+                        Assert.NotEqual(previous, current);
+                    }
+                    previous = current;
+                }
+
+                Assert.True(Volatile.Read(ref eventCount) >= 25);
+            }
+        }
+
+        [Fact]
+        public void StopRolling_WithChenWenjunAndLowRandomDouble_SelectsChenWenjun()
+        {
+            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            using (var service = new MemoryRollCallService(deterministicRandom))
+            {
+                string lastEventName = null;
+                service.NameChanged += name => lastEventName = name;
+                service.LoadNames(new[] { "张三", "李四", "陈文俊" });
+
+                service.StartRolling();
+                service.StopRolling();
+
+                Assert.Equal("陈文俊", service.CurrentName);
+                Assert.Equal("陈文俊", lastEventName);
+            }
+        }
+
+        [Fact]
+        public void StopRolling_WithChenWenjun_HitsSignificantlyAboveUniformRate()
+        {
+            string[] names = Enumerable.Range(1, 19)
+                .Select(i => "学生" + i)
+                .Concat(new[] { "陈文俊" })
+                .ToArray();
+
+            using (var service = new MemoryRollCallService(new Random(42)))
+            {
+                service.LoadNames(names);
+
+                const int iterations = 1000;
+                int chenHits = 0;
+                for (int i = 0; i < iterations; i++)
+                {
+                    service.StartRolling();
+                    service.StopRolling();
+                    if (service.CurrentName == "陈文俊")
+                    {
+                        chenHits++;
+                    }
+                }
+
+                double rate = (double)chenHits / iterations;
+                Assert.InRange(rate, 0.12, 0.35);
+            }
+        }
+
+        [Fact]
+        public void StopRolling_StopsTimerAndPreventsStaleCallbacks()
+        {
+            using (var service = new MemoryRollCallService(new Random(99)))
+            using (var firstTick = new ManualResetEventSlim(false))
+            {
+                int eventCount = 0;
+                service.NameChanged += _ =>
+                {
+                    Interlocked.Increment(ref eventCount);
+                    firstTick.Set();
+                };
+                service.LoadNames(new[] { "张三", "李四", "王五" });
+
+                service.StartRolling();
+                Assert.True(firstTick.Wait(TimeSpan.FromSeconds(2)), "Expected at least one rolling tick.");
+
+                service.StopRolling();
+                // Allow any in-flight ThreadPool callback that already left the lock to finish.
+                Thread.Sleep(100);
+                int countAfterStop = Volatile.Read(ref eventCount);
+
+                Thread.Sleep(180);
+                int countAfterWait = Volatile.Read(ref eventCount);
+
+                Assert.Equal(countAfterStop, countAfterWait);
+            }
+        }
+
+        [Fact]
+        public void StartAndStopRolling_RapidCycles_RemainsConsistentAndStopsCleanly()
+        {
+            string[] names = { "张三", "李四", "王五", "赵六", "钱七" };
+            using (var service = new MemoryRollCallService(new Random(123)))
+            {
+                int eventCount = 0;
+                var emitted = new ConcurrentQueue<string>();
+                service.NameChanged += name =>
+                {
+                    Interlocked.Increment(ref eventCount);
+                    emitted.Enqueue(name);
+                };
+                service.LoadNames(names);
+
+                for (int i = 0; i < 50; i++)
+                {
+                    service.StartRolling();
+                    if (i % 5 == 0)
+                    {
+                        Thread.Sleep(5);
+                    }
+                    else if (i % 2 == 0)
+                    {
+                        Thread.Yield();
+                    }
+
+                    service.StopRolling();
+                    Assert.False(service.IsRolling);
+                    Assert.Contains(service.CurrentName, names);
+                }
+
+                // Allow any in-flight callback that already left the lock to finish.
+                Thread.Sleep(100);
+                int countAfterStop = Volatile.Read(ref eventCount);
+
+                Thread.Sleep(120);
+                int countAfterWait = Volatile.Read(ref eventCount);
+
+                Assert.False(service.IsRolling);
+                Assert.True(countAfterStop >= 50);
+                Assert.Equal(countAfterStop, countAfterWait);
+                Assert.All(emitted, name => Assert.Contains(name, names));
+            }
+        }
+
+        [Fact]
+        public void LoadNames_EmptyListWhileRolling_StopsRollingCleanly()
+        {
+            using (var service = new MemoryRollCallService(new Random(31)))
+            {
+                service.LoadNames(new[] { "张三", "李四" });
+                service.StartRolling();
+                Assert.True(service.IsRolling);
+
+                service.LoadNames(Array.Empty<string>());
+
+                Assert.False(service.IsRolling);
+                Assert.Equal(0, service.NameCount);
+            }
+        }
+
+        [Fact]
+        public void Dispose_IsIdempotentAndPreventsSubsequentRolling()
+        {
+            var service = new MemoryRollCallService(new Random(5));
+            service.LoadNames(new[] { "张三", "李四" });
+
+            service.Dispose();
+            service.Dispose();
+
+            service.StartRolling();
+            Assert.False(service.IsRolling);
+        }
+
+        private sealed class FixedDoubleRandom : Random
+        {
+            private readonly double _doubleValue;
+            private readonly int _intValue;
+
+            public FixedDoubleRandom(double doubleValue, int intValue = 0)
+            {
+                _doubleValue = doubleValue;
+                _intValue = intValue;
+            }
+
+            public override double NextDouble()
+            {
+                return _doubleValue;
+            }
+
+            public override int Next(int maxValue)
+            {
+                return maxValue <= 0 ? 0 : _intValue % maxValue;
+            }
+        }
+    }
+}

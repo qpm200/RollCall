@@ -1,0 +1,39 @@
+# Build outputs
+RollCallApp/bin/
+RollCallApp/obj/
+RollCallCore/bin/
+RollCallCore/obj/
+*/bin/
+*/obj/
+
+# User-specific files
+.vs/
+.vscode/
+*.user
+*.suo
+.DS_Store
+
+# Tests
+RollCallApp.Tests/bin/
+RollCallApp.Tests/obj/
+
+# Misc
+*.log
+.idea/
+.project
+.classpath
+
+# Signing keys / certificates
+*.pfx
+*.snk
+
+# Test build outputs
+RollCallCore.Tests/bin/
+RollCallCore.Tests/obj/
+
+# .NET 10 WinForms app build outputs
+RollCallApp.Net10/bin/
+RollCallApp.Net10/obj/
+
+# Packaged release artifacts
+artifacts/
