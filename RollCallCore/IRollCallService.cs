@@ -16,4 +16,13 @@ namespace RollCallCore
         string CurrentName { get; }
         event Action<string> NameChanged;
     }
+
+    public interface IRollCallStatsProvider
+    {
+        int TotalDrawCount { get; }
+        LeaderboardItem[] GetLeaderboard();
+        DynamicWeightSnapshot ExportWeightState();
+        void ImportWeightState(DynamicWeightSnapshot snapshot);
+        void ResetWeightState();
+    }
 }

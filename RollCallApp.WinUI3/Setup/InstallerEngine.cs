@@ -40,10 +40,11 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.0.1";
+    public const string AppVersion = "3.1.0";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";
+    public const string WeightStateFileName = "随机点名助手.weights.json";
     public const string InstallManifestFileName = ".rollcall-installed-manifest.txt";
     public const string InstallManifestHeader = "ROLLCALL_WINUI3_INSTALL_MANIFEST_V1";
     public const string UninstallRegistryKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RollCallWinUI3";
@@ -532,6 +533,18 @@ internal static class InstallerEngine
                 TryGrantUsersModifyOnFile(targetRoster);
             }
 
+            string targetWeightState = Path.Combine(targetDir, WeightStateFileName);
+            if (!File.Exists(targetWeightState) && !HasReparsePointInPath(targetWeightState))
+            {
+                RecordBeforeWrite(targetWeightState);
+                File.WriteAllText(targetWeightState, "{}", new UTF8Encoding(false));
+            }
+
+            if (File.Exists(targetWeightState) && !HasReparsePointInPath(targetWeightState))
+            {
+                TryGrantUsersModifyOnFile(targetWeightState);
+            }
+
             // Write install manifest so uninstall only removes installed app files and never wipes arbitrary folders
             RecordBeforeWrite(manifestPath);
             var manifestLines = new List<string>(installedRelatives.Count + 2)
@@ -694,7 +707,7 @@ internal static class InstallerEngine
 
                 if (!keepRoster)
                 {
-                    foreach (string rosterName in new[] { RosterFileName, RosterBackupFileName })
+                    foreach (string rosterName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName })
                     {
                         string p = Path.Combine(fullDir, rosterName);
                         if (File.Exists(p) && !HasReparsePointInPath(p))
@@ -875,6 +888,7 @@ internal static class InstallerEngine
     {
         string relative = Path.GetRelativePath(rootDir, filePath);
         if (string.Equals(relative, RosterFileName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(relative, WeightStateFileName, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(relative, InstallManifestFileName, StringComparison.OrdinalIgnoreCase))
         {
             return true;

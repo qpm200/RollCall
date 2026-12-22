@@ -40,9 +40,10 @@ internal static class UiScreenshotCapturer
 
             using var service = new MemoryRollCallService();
             var store = new InMemoryRosterStore(sampleRoster);
+            var weightStore = new InMemoryWeightStateStore();
 
             stage = "create_main_window";
-            var mainWindow = new MainWindow(service, store);
+            var mainWindow = new MainWindow(service, store, weightStore);
             createdWindows.Add(mainWindow);
             mainWindow.PauseEdgeAutoHide();
             stage = "activate_main_window";
@@ -99,6 +100,30 @@ internal static class UiScreenshotCapturer
 
             rosterWindow.Close();
             createdWindows.Remove(rosterWindow);
+
+            stage = "create_leaderboard_window";
+            service.ImportWeightState(BuildSampleLeaderboardSnapshot(sampleRoster));
+            var leaderboardWindow = new LeaderboardWindow(
+                mainWindow,
+                service.GetLeaderboard(),
+                service.TotalDrawCount,
+                onResetRequested: () => (service.GetLeaderboard(), service.TotalDrawCount));
+            createdWindows.Add(leaderboardWindow);
+            leaderboardWindow.Activate();
+            leaderboardWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_leaderboard_light";
+            leaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, leaderboardWindow, leaderboardWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_leaderboard_light.png"));
+
+            stage = "capture_leaderboard_dark";
+            leaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, leaderboardWindow, leaderboardWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_leaderboard_dark.png"));
+
+            leaderboardWindow.Close();
+            createdWindows.Remove(leaderboardWindow);
 
             stage = "create_change_title_window";
             var titleWindow = new ChangeTitleWindow(mainWindow, "随机点名助手");
@@ -313,6 +338,37 @@ internal static class UiScreenshotCapturer
             new(_entries, fileExists: true, new UTF8Encoding(false), "\r\n");
 
         public void SaveRoster(string filePath, IEnumerable<RosterEntry> entries, Encoding? encoding = null, string? newLine = null)
+        {
+        }
+    }
+
+    private static DynamicWeightSnapshot BuildSampleLeaderboardSnapshot(RosterEntry[] sampleRoster)
+    {
+        int[] sampleCounts = [9, 7, 6, 5, 5, 4, 4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1];
+        var snapshot = new DynamicWeightSnapshot();
+        int total = 0;
+
+        for (int i = 0; i < sampleRoster.Length; i++)
+        {
+            int count = i < sampleCounts.Length ? sampleCounts[i] : 0;
+            total += count;
+            snapshot.Students.Add(new StudentDrawRecord(
+                sampleRoster[i].Name,
+                drawCount: count,
+                effectiveCountOffset: 0.0,
+                lastDrawRound: count > 0 ? total : -1,
+                lastDrawUtc: count > 0 ? DateTime.UtcNow.AddMinutes(-(i + 1)) : null));
+        }
+
+        snapshot.TotalDraws = total;
+        return snapshot;
+    }
+
+    private sealed class InMemoryWeightStateStore : IWeightStateStore
+    {
+        public DynamicWeightSnapshot Load(string filePath) => new();
+
+        public void Save(string filePath, DynamicWeightSnapshot snapshot)
         {
         }
     }

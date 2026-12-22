@@ -39,9 +39,11 @@ public sealed partial class MainWindow : Window
 
     private readonly IRollCallService _rollService;
     private readonly IRosterStore _rosterStore;
+    private readonly IWeightStateStore _weightStateStore;
     private readonly EdgeAutoHideController _edgeAutoHide;
 
     private string _rosterFilePath;
+    private string _weightStateFilePath;
     private Encoding _rosterEncoding = new UTF8Encoding(false);
     private string _rosterNewLine = "\r\n";
     private bool _rosterFileExists;
@@ -57,14 +59,16 @@ public sealed partial class MainWindow : Window
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
 
-    public MainWindow(IRollCallService rollService, IRosterStore rosterStore)
+    public MainWindow(IRollCallService rollService, IRosterStore rosterStore, IWeightStateStore? weightStateStore = null)
     {
         ArgumentNullException.ThrowIfNull(rollService);
         ArgumentNullException.ThrowIfNull(rosterStore);
 
         _rollService = rollService;
         _rosterStore = rosterStore;
+        _weightStateStore = weightStateStore ?? new JsonWeightStateStore();
         _rosterFilePath = RosterPathResolver.ResolveInitialRosterPath();
+        _weightStateFilePath = RosterPathResolver.ResolveInitialWeightStatePath(_rosterFilePath);
 
         InitializeComponent();
         WindowHelper.TryApplySystemBackdrop(this);
@@ -111,6 +115,7 @@ public sealed partial class MainWindow : Window
 
         _rollService.NameChanged += OnNameChangedFromCore;
         LoadRosterFromDisk();
+        LoadWeightStateFromDisk();
 
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
@@ -154,6 +159,14 @@ public sealed partial class MainWindow : Window
             KeyboardAcceleratorTextOverride = "Ctrl+M"
         };
         manageItem.Click += OnManageRosterClick;
+
+        var leaderboardItem = new MenuFlyoutItem
+        {
+            Text = "点名排行榜...",
+            Icon = new FontIcon { Glyph = "\uE734" },
+            KeyboardAcceleratorTextOverride = "Ctrl+R"
+        };
+        leaderboardItem.Click += OnLeaderboardClick;
 
         var changeTitleItem = new MenuFlyoutItem
         {
@@ -221,6 +234,7 @@ public sealed partial class MainWindow : Window
         homepageItem.Click += OnHomepageClick;
 
         menu.Items.Add(manageItem);
+        menu.Items.Add(leaderboardItem);
         menu.Items.Add(changeTitleItem);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(pinItem);
@@ -492,6 +506,7 @@ public sealed partial class MainWindow : Window
             }
 
             _rollService.StopRolling();
+            SaveWeightStateWithFallback();
             // Advance generation AFTER StopRolling() so any stale background ticks queued prior to stop are discarded.
             Interlocked.Increment(ref _drawGeneration);
 
@@ -544,6 +559,7 @@ public sealed partial class MainWindow : Window
         if (_rollService.IsRolling)
         {
             _rollService.StopRolling();
+            SaveWeightStateWithFallback();
         }
 
         Interlocked.Increment(ref _drawGeneration);
@@ -793,6 +809,116 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void LoadWeightStateFromDisk()
+    {
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        try
+        {
+            DynamicWeightSnapshot snapshot = _weightStateStore.Load(_weightStateFilePath);
+            statsProvider.ImportWeightState(snapshot);
+        }
+        catch
+        {
+        }
+    }
+
+    private void SaveWeightStateWithFallback()
+    {
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        DynamicWeightSnapshot snapshot = statsProvider.ExportWeightState();
+        try
+        {
+            _weightStateStore.Save(_weightStateFilePath, snapshot);
+            return;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            string localFallbackPath = RosterPathResolver.GetLocalAppDataWeightStatePath();
+            if (!string.Equals(_weightStateFilePath, localFallbackPath, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    _weightStateStore.Save(localFallbackPath, snapshot);
+                    _weightStateFilePath = localFallbackPath;
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnLeaderboardClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await OpenLeaderboardAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnLeaderboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        try
+        {
+            await OpenLeaderboardAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task OpenLeaderboardAsync()
+    {
+        if (_isSecondaryWindowOpen || _isClosed || _rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        CancelActiveAnimationAndFinalize();
+
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+        try
+        {
+            var leaderboardWindow = new LeaderboardWindow(
+                this,
+                statsProvider.GetLeaderboard(),
+                statsProvider.TotalDrawCount,
+                onResetRequested: () =>
+                {
+                    statsProvider.ResetWeightState();
+                    SaveWeightStateWithFallback();
+                    return (statsProvider.GetLeaderboard(), statsProvider.TotalDrawCount);
+                });
+            _activeChildWindow = leaderboardWindow;
+            await leaderboardWindow.ShowAndWaitAsync();
+        }
+        finally
+        {
+            _activeChildWindow = null;
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
@@ -804,7 +930,12 @@ public sealed partial class MainWindow : Window
         _edgeAutoHide.Dispose();
         _rollService.NameChanged -= OnNameChangedFromCore;
         ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
+        bool wasRolling = _rollService.IsRolling;
         _rollService.StopRolling();
+        if (wasRolling)
+        {
+            SaveWeightStateWithFallback();
+        }
     }
 
     internal Grid RootElement => RootGrid;

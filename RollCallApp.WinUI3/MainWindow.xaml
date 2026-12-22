@@ -12,6 +12,7 @@
         KeyDown="OnRootGridKeyDown">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="M" Modifiers="Control" Invoked="OnManageRosterAcceleratorInvoked" />
+            <KeyboardAccelerator Key="R" Modifiers="Control" Invoked="OnLeaderboardAcceleratorInvoked" />
             <KeyboardAccelerator Key="T" Modifiers="Control" Invoked="OnChangeTitleAcceleratorInvoked" />
             <KeyboardAccelerator Key="P" Modifiers="Menu" Invoked="OnTogglePinAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
@@ -56,6 +57,15 @@
                                 FontSize="16"
                                 Visibility="Collapsed" />
                         </Grid>
+                    </Button>
+                    <Button
+                        x:Name="QuickLeaderboardButton"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
+                        TitleBar.IsDragRegion="False"
+                        ToolTipService.ToolTip="点名排行榜 (Ctrl+R)"
+                        AutomationProperties.Name="点名排行榜"
+                        Click="OnLeaderboardClick">
+                        <FontIcon Glyph="&#xE734;" FontSize="16" />
                     </Button>
                     <Button
                         x:Name="QuickRosterButton"

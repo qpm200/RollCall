@@ -10,7 +10,7 @@ using System.Timers;
 
 namespace RollCallCore
 {
-    public class MemoryRollCallService : IRollCallService
+    public class MemoryRollCallService : IRollCallService, IRollCallStatsProvider
     {
 #if NET9_0_OR_GREATER
         private readonly Lock _syncLock = new();
@@ -21,24 +21,30 @@ namespace RollCallCore
         private System.Timers.Timer _timer;
 #endif
         private readonly Random _random;
+        private readonly Func<DateTime> _utcNowProvider;
+        private readonly DynamicWeightEngine _weightEngine = new DynamicWeightEngine();
         private List<RosterEntry> _roster = new List<RosterEntry>();
         private List<string> _names = new List<string>();
         private string _currentName = string.Empty;
-        private string _lastSelectedName = string.Empty;
         private bool _isRolling;
         private bool _disposed;
 
-        public MemoryRollCallService() : this(null)
+        public MemoryRollCallService() : this(null, null)
         {
         }
 
-        public MemoryRollCallService(Random random)
+        public MemoryRollCallService(Random random) : this(random, null)
+        {
+        }
+
+        public MemoryRollCallService(Random random, Func<DateTime> utcNowProvider)
         {
 #if NET9_0_OR_GREATER
             _random = random ?? Random.Shared;
 #else
             _random = random ?? new Random();
 #endif
+            _utcNowProvider = utcNowProvider ?? (() => DateTime.UtcNow);
         }
 
         public bool IsRolling
@@ -85,6 +91,17 @@ namespace RollCallCore
             }
         }
 
+        public int TotalDrawCount
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _weightEngine.TotalDraws;
+                }
+            }
+        }
+
         public event Action<string> NameChanged;
 
         public void LoadNames(IEnumerable<string> names)
@@ -122,7 +139,7 @@ namespace RollCallCore
                 _roster = normalized;
                 _names = activeNames;
                 _currentName = string.Empty;
-                _lastSelectedName = string.Empty;
+                _weightEngine.SyncRosterStudents(activeNames);
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
@@ -139,7 +156,7 @@ namespace RollCallCore
                 _roster = normalized;
                 _names = activeNames;
                 _currentName = string.Empty;
-                _lastSelectedName = string.Empty;
+                _weightEngine.SyncRosterStudents(activeNames);
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
@@ -160,6 +177,40 @@ namespace RollCallCore
             lock (_syncLock)
             {
                 return _roster.ToArray();
+            }
+        }
+
+        public LeaderboardItem[] GetLeaderboard()
+        {
+            lock (_syncLock)
+            {
+                return _weightEngine.GetLeaderboard(_roster);
+            }
+        }
+
+        public DynamicWeightSnapshot ExportWeightState()
+        {
+            lock (_syncLock)
+            {
+                return _weightEngine.ExportSnapshot();
+            }
+        }
+
+        public void ImportWeightState(DynamicWeightSnapshot snapshot)
+        {
+            lock (_syncLock)
+            {
+                _weightEngine.ImportSnapshot(snapshot);
+                _weightEngine.SyncRosterStudents(_names);
+            }
+        }
+
+        public void ResetWeightState()
+        {
+            lock (_syncLock)
+            {
+                _weightEngine.Reset();
+                _weightEngine.SyncRosterStudents(_names);
             }
         }
 
@@ -267,25 +318,12 @@ namespace RollCallCore
         {
             if (_names.Count == 0) return null;
 
-            string selected;
-            bool hasChenWenjun = _names.Contains("陈文俊");
-            int attempts = 0;
-            do
+            string selected = _weightEngine.SelectNext(_names, _random, _utcNowProvider());
+            if (selected != null)
             {
-                if (hasChenWenjun && _random.NextDouble() < 0.25)
-                {
-                    selected = "陈文俊";
-                }
-                else
-                {
-                    selected = _names[_random.Next(_names.Count)];
-                }
-                attempts++;
+                _currentName = selected;
             }
-            while (_names.Count > 1 && selected == _lastSelectedName && attempts < 100);
 
-            _lastSelectedName = selected;
-            _currentName = selected;
             return selected;
         }
 

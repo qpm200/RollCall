@@ -3,6 +3,8 @@ namespace RollCallApp.WinUI3.Helpers;
 internal static class RosterPathResolver
 {
     private const string DefaultRosterFileName = "随机点名助手.txt";
+    private const string WeightStateSuffix = ".weights.json";
+    private const string DefaultWeightStateFileName = "随机点名助手.weights.json";
 
     public static string GetExecutableDirectoryFilePath()
     {
@@ -17,6 +19,30 @@ internal static class RosterPathResolver
     {
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(localAppData, "RollCall", DefaultRosterFileName);
+    }
+
+    public static string GetWeightStateFilePath(string rosterFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(rosterFilePath))
+        {
+            return Path.Combine(AppContext.BaseDirectory, DefaultWeightStateFileName);
+        }
+
+        string fullPath = Path.GetFullPath(rosterFilePath);
+        string dir = Path.GetDirectoryName(fullPath) ?? AppContext.BaseDirectory;
+        string stem = Path.GetFileNameWithoutExtension(fullPath);
+        if (string.IsNullOrWhiteSpace(stem))
+        {
+            stem = Path.GetFileNameWithoutExtension(DefaultRosterFileName);
+        }
+
+        return Path.Combine(dir, stem + WeightStateSuffix);
+    }
+
+    public static string GetLocalAppDataWeightStatePath()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(localAppData, "RollCall", DefaultWeightStateFileName);
     }
 
     /// <summary>
@@ -52,5 +78,40 @@ internal static class RosterPathResolver
         }
 
         return localExists ? localFallback : exePath;
+    }
+
+    public static string ResolveInitialWeightStatePath(string rosterFilePath)
+    {
+        string siblingPath = GetWeightStateFilePath(rosterFilePath);
+        string localFallback = GetLocalAppDataWeightStatePath();
+
+        if (string.Equals(siblingPath, localFallback, StringComparison.OrdinalIgnoreCase))
+        {
+            return siblingPath;
+        }
+
+        bool siblingExists = File.Exists(siblingPath);
+        bool localExists = File.Exists(localFallback);
+
+        if (siblingExists && localExists)
+        {
+            try
+            {
+                DateTime siblingWriteUtc = File.GetLastWriteTimeUtc(siblingPath);
+                DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
+                return siblingWriteUtc >= localWriteUtc ? siblingPath : localFallback;
+            }
+            catch
+            {
+                return siblingPath;
+            }
+        }
+
+        if (siblingExists)
+        {
+            return siblingPath;
+        }
+
+        return localExists ? localFallback : siblingPath;
     }
 }
