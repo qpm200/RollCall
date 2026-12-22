@@ -1,0 +1,248 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using RollCallApp.WinUI3.Motion;
+using RollCallSetupBootstrapper;
+using Xunit;
+
+namespace RollCallCore.Tests
+{
+    public sealed class SlotReelAndSfxTests
+    {
+        [Fact]
+        public void SlotReelPhysics_EasingCurvesAreBoundedAndMonotonic()
+        {
+            Assert.Equal(0.0, SlotReelPhysics.MagneticMergeEase(0.0), 6);
+            Assert.Equal(1.0, SlotReelPhysics.MagneticMergeEase(1.0), 6);
+            Assert.Equal(0.0, SlotReelPhysics.FissionEase(0.0), 6);
+            Assert.Equal(1.0, SlotReelPhysics.FissionEase(1.0), 6);
+
+            double prevMerge = 0.0;
+            double prevFission = 0.0;
+            for (int i = 1; i <= 20; i++)
+            {
+                double t = i / 20.0;
+                double m = SlotReelPhysics.MagneticMergeEase(t);
+                double f = SlotReelPhysics.FissionEase(t);
+                Assert.True(m >= prevMerge - 1e-6);
+                Assert.True(f >= prevFission - 1e-6);
+                prevMerge = m;
+                prevFission = f;
+            }
+        }
+
+        [Fact]
+        public void SlotReelPhysics_InhaleProducesSmoothAnticipationAndCruiseVelocity()
+        {
+            var start = SlotReelPhysics.EvaluateInhale(0.0, 14.0);
+            Assert.Equal(0.0, start.DeltaCells, 6);
+            Assert.Equal(0.0, start.VelocityCellsPerSec, 6);
+
+            // Around u = 0.39 the reel inhales slightly backward (negative delta)
+            var inhaleMid = SlotReelPhysics.EvaluateInhale(0.39, 14.0);
+            Assert.True(inhaleMid.DeltaCells < 0.0);
+
+            // At u = 1.0 velocity matches cruiseSpeed seamlessly (C1 continuity)
+            var end = SlotReelPhysics.EvaluateInhale(1.0, 14.0);
+            Assert.Equal(14.0, end.VelocityCellsPerSec, 3);
+            Assert.True(end.DeltaCells > 0.0);
+        }
+
+        [Fact]
+        public void SlotReelPhysics_UnderdampedSpringConvergesWithGentleOvershoot()
+        {
+            double pos = 12.3;
+            double vel = 13.5;
+            int target = SlotReelPhysics.ChooseNameStopTargetCell(pos, vel);
+            Assert.True(target >= pos + 1.5);
+
+            var coeff = SlotReelPhysics.ComputeSpringCoefficients(pos, vel, target);
+            double d0 = SlotReelPhysics.EvaluateSpringDisplacement(0.0, coeff.A, coeff.B);
+            Assert.Equal(pos - target, d0, 6);
+
+            double maxPositiveOvershoot = 0.0;
+            for (int step = 1; step <= 120; step++)
+            {
+                double t = step * 0.01;
+                double disp = SlotReelPhysics.EvaluateSpringDisplacement(t, coeff.A, coeff.B);
+                if (disp > maxPositiveOvershoot)
+                {
+                    maxPositiveOvershoot = disp;
+                }
+            }
+
+            // Gentle overshoot (~3px out of 54px cell -> ~0.01..0.15 cells)
+            Assert.True(maxPositiveOvershoot > 0.005 && maxPositiveOvershoot < 0.25);
+
+            // Settles cleanly near 0 by 0.9s
+            double settled = SlotReelPhysics.EvaluateSpringDisplacement(0.9, coeff.A, coeff.B);
+            Assert.True(Math.Abs(settled) < 0.01);
+        }
+
+        [Fact]
+        public void SlotReelPhysics_DigitTargetMatchesRequestedModuloAndSlotsAreSymmetric()
+        {
+            int target = SlotReelPhysics.ChooseDigitStopTargetCell(48.3, 12.0, 0);
+            Assert.Equal(0, target % 10);
+            Assert.True(target >= 50);
+
+            double[] xs5 = SlotReelPhysics.ComputeCenteredSlotPositions(new[] { 74.0, 74.0, 30.0, 74.0, 66.0 });
+            Assert.Equal(5, xs5.Length);
+            double leftEdge = xs5[0] - 37.0;
+            double rightEdge = xs5[4] + 33.0;
+            Assert.Equal(0.0, leftEdge + rightEdge, 6);
+        }
+
+        [Fact]
+        public void SfxOverlay_AppendVerifyAndExtractRoundTripSucceeds()
+        {
+            string workDir = Path.Combine(Path.GetTempPath(), "rollcall-sfx-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                string stubPath = Path.Combine(workDir, "stub.exe");
+                string payloadSrc = Path.Combine(workDir, "src");
+                string zipPath = Path.Combine(workDir, "payload.zip");
+                string outExe = Path.Combine(workDir, "RollCall-WinUI3-Setup-x64.exe");
+                string extractDir = Path.Combine(workDir, "extracted");
+
+                File.WriteAllBytes(stubPath, Encoding.ASCII.GetBytes("MZ-FAKE-PE-STUB-HEADER-0123456789"));
+                Directory.CreateDirectory(Path.Combine(payloadSrc, "Assets"));
+                File.WriteAllText(Path.Combine(payloadSrc, "随机点名助手.txt"), "苏玉婷\n董瑞\n", new UTF8Encoding(false));
+                File.WriteAllBytes(Path.Combine(payloadSrc, "Assets", "app.ico"), new byte[] { 0, 0, 1, 0, 42, 99 });
+
+                ZipFile.CreateFromDirectory(payloadSrc, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+                SfxOverlay.AppendPayload(stubPath, zipPath, outExe);
+
+                Assert.True(SfxOverlay.TryReadPayloadBounds(outExe, out long offset, out long length));
+                Assert.Equal(new FileInfo(stubPath).Length, offset);
+                Assert.Equal(new FileInfo(zipPath).Length, length);
+
+                Assert.True(SfxOverlay.TryExtractPayload(outExe, extractDir));
+                Assert.Equal("苏玉婷\n董瑞\n", File.ReadAllText(Path.Combine(extractDir, "随机点名助手.txt"), Encoding.UTF8));
+                Assert.Equal(new byte[] { 0, 0, 1, 0, 42, 99 }, File.ReadAllBytes(Path.Combine(extractDir, "Assets", "app.ico")));
+
+                // Plain stub without overlay must cleanly return false
+                Assert.False(SfxOverlay.TryReadPayloadBounds(stubPath, out _, out _));
+            }
+            finally
+            {
+                try { Directory.Delete(workDir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void SlotReelPhysics_ClampsInvalidSpringParametersWithoutNaN()
+        {
+            var cCrit = SlotReelPhysics.ComputeSpringCoefficients(10.0, 12.0, 13, zeta: 1.0, omega: 9.2);
+            double dCrit = SlotReelPhysics.EvaluateSpringDisplacement(0.2, cCrit.A, cCrit.B, zeta: 1.0, omega: 9.2);
+            Assert.False(double.IsNaN(dCrit));
+            Assert.False(double.IsInfinity(dCrit));
+
+            var cOver = SlotReelPhysics.ComputeSpringCoefficients(10.0, 12.0, 13, zeta: 1.8, omega: 0.0);
+            double dOver = SlotReelPhysics.EvaluateSpringDisplacement(-0.5, cOver.A, cOver.B, zeta: 1.8, omega: 0.0);
+            Assert.False(double.IsNaN(dOver));
+            Assert.False(double.IsInfinity(dOver));
+
+            Assert.Equal(1.0, SlotReelPhysics.Smoothstep(0.5, 0.5, 0.5), 6);
+            Assert.Equal(0.0, SlotReelPhysics.Smoothstep(0.5, 0.5, 0.4), 6);
+        }
+
+        [Fact]
+        public void SfxOverlay_RejectsTamperedPayloadSha256()
+        {
+            string workDir = Path.Combine(Path.GetTempPath(), "rollcall-sfx-tamper-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                string stubPath = Path.Combine(workDir, "stub.exe");
+                string payloadSrc = Path.Combine(workDir, "src");
+                string zipPath = Path.Combine(workDir, "payload.zip");
+                string outExe = Path.Combine(workDir, "setup.exe");
+                string extractDir = Path.Combine(workDir, "out");
+
+                File.WriteAllBytes(stubPath, Encoding.ASCII.GetBytes("MZ-STUB-DATA-0123456789"));
+                Directory.CreateDirectory(payloadSrc);
+                File.WriteAllText(Path.Combine(payloadSrc, "hello.txt"), "trusted payload", new UTF8Encoding(false));
+
+                ZipFile.CreateFromDirectory(payloadSrc, zipPath);
+                SfxOverlay.AppendPayload(stubPath, zipPath, outExe);
+
+                Assert.True(SfxOverlay.TryReadPayloadBounds(outExe, out long offset, out long length));
+                byte[] bytes = File.ReadAllBytes(outExe);
+                bytes[offset + (length / 2)] ^= 0xFF;
+                File.WriteAllBytes(outExe, bytes);
+
+                Assert.Throws<InvalidDataException>(() => SfxOverlay.TryExtractPayload(outExe, extractDir));
+                Assert.False(File.Exists(Path.Combine(extractDir, "hello.txt")));
+            }
+            finally
+            {
+                try { Directory.Delete(workDir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void SfxOverlay_RejectsZipSlipTraversalEntry()
+        {
+            string workDir = Path.Combine(Path.GetTempPath(), "rollcall-sfx-zipslip-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                string stubPath = Path.Combine(workDir, "stub.exe");
+                string zipPath = Path.Combine(workDir, "evil.zip");
+                string outExe = Path.Combine(workDir, "setup.exe");
+                string extractDir = Path.Combine(workDir, "nested", "extract");
+
+                File.WriteAllBytes(stubPath, Encoding.ASCII.GetBytes("MZ-STUB-DATA"));
+                using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                {
+                    var entry = archive.CreateEntry("../escaped.txt");
+                    using (var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
+                    {
+                        writer.Write("pwned");
+                    }
+                }
+
+                SfxOverlay.AppendPayload(stubPath, zipPath, outExe);
+
+                Assert.Throws<InvalidDataException>(() => SfxOverlay.TryExtractPayload(outExe, extractDir));
+                Assert.False(File.Exists(Path.Combine(workDir, "nested", "escaped.txt")));
+            }
+            finally
+            {
+                try { Directory.Delete(workDir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void SfxOverlay_RejectsSameOutputPathAndTruncatedFiles()
+        {
+            string workDir = Path.Combine(Path.GetTempPath(), "rollcall-sfx-edge-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                string stubPath = Path.Combine(workDir, "stub.exe");
+                string zipPath = Path.Combine(workDir, "payload.zip");
+                File.WriteAllBytes(stubPath, new byte[16]);
+                File.WriteAllBytes(zipPath, new byte[22]);
+
+                Assert.Throws<InvalidOperationException>(() => SfxOverlay.AppendPayload(stubPath, zipPath, stubPath));
+                Assert.Throws<InvalidOperationException>(() => SfxOverlay.AppendPayload(stubPath, zipPath, zipPath));
+
+                string emptyFile = Path.Combine(workDir, "empty.bin");
+                File.WriteAllBytes(emptyFile, Array.Empty<byte>());
+                Assert.False(SfxOverlay.TryReadPayloadBounds(emptyFile, out _, out _));
+
+                string shortFile = Path.Combine(workDir, "short.bin");
+                File.WriteAllBytes(shortFile, new byte[SfxOverlay.FooterSize]);
+                Assert.False(SfxOverlay.TryReadPayloadBounds(shortFile, out _, out _));
+            }
+            finally
+            {
+                try { Directory.Delete(workDir, recursive: true); } catch { }
+            }
+        }
+    }
+}

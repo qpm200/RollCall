@@ -26,8 +26,11 @@ internal sealed class EdgeAutoHideController : IDisposable
     private readonly DispatcherQueueTimer _timer;
     private HiddenEdge _hiddenEdge = HiddenEdge.None;
     private RectInt32 _hiddenScreenBounds;
-    private bool _paused;
+    private bool _enabled = true;
+    private int _pauseCount;
     private bool _disposed;
+
+    public bool IsEnabled => _enabled;
 
     public EdgeAutoHideController(Window window)
     {
@@ -38,6 +41,20 @@ internal sealed class EdgeAutoHideController : IDisposable
         _timer.Tick += OnTick;
     }
 
+    public void SetEnabled(bool enabled)
+    {
+        if (_disposed || _enabled == enabled)
+        {
+            return;
+        }
+
+        _enabled = enabled;
+        if (!enabled && _hiddenEdge != HiddenEdge.None)
+        {
+            ShowFromEdge();
+        }
+    }
+
     public void Start()
     {
         if (_disposed)
@@ -45,7 +62,7 @@ internal sealed class EdgeAutoHideController : IDisposable
             return;
         }
 
-        _paused = false;
+        _pauseCount = 0;
         _timer.Start();
     }
 
@@ -66,7 +83,7 @@ internal sealed class EdgeAutoHideController : IDisposable
             return;
         }
 
-        _paused = true;
+        _pauseCount++;
     }
 
     public void Resume()
@@ -76,7 +93,10 @@ internal sealed class EdgeAutoHideController : IDisposable
             return;
         }
 
-        _paused = false;
+        if (_pauseCount > 0)
+        {
+            _pauseCount--;
+        }
     }
 
     public void Dispose()
@@ -93,7 +113,7 @@ internal sealed class EdgeAutoHideController : IDisposable
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
-        if (_disposed || _paused)
+        if (_disposed || _pauseCount > 0 || !_enabled)
         {
             return;
         }
@@ -121,7 +141,7 @@ internal sealed class EdgeAutoHideController : IDisposable
         if (_hiddenEdge == HiddenEdge.None)
         {
             int hideMargin = Math.Max(2, (int)Math.Round(BaseHideMarginDip * scale));
-            RectInt32 screenBounds = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary).OuterBounds;
+            RectInt32 screenBounds = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
             int screenRight = screenBounds.X + screenBounds.Width;
 
             bool cursorBelow = cursorPos.Y > bottom;

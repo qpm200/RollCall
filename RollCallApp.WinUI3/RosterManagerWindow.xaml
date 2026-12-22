@@ -6,57 +6,44 @@
     xmlns:models="using:RollCallApp.WinUI3.Models"
     Title="名册管理">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
-
     <Grid x:Name="RootGrid">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindAcceleratorInvoked" />
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveAcceleratorInvoked" />
+            <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked" />
+        </Grid.KeyboardAccelerators>
+
         <Grid.RowDefinitions>
-            <RowDefinition Height="36" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Custom Title Bar with clickable filename chip -->
-        <Grid Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="48" />
-            </Grid.ColumnDefinitions>
+        <!-- Official WinUI 3 TitleBar (full drag support + filename subtitle + open-folder action) -->
+        <TitleBar
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Title="名册管理"
+            Subtitle="随机点名助手.txt">
+            <TitleBar.IconSource>
+                <FontIconSource Glyph="&#xE8FD;" />
+            </TitleBar.IconSource>
+            <TitleBar.RightHeader>
+                <Button
+                    x:Name="OpenFolderButton"
+                    Style="{StaticResource TitleBarIconButtonStyle}"
+                    TitleBar.IsDragRegion="False"
+                    Margin="0,0,4,0"
+                    ToolTipService.ToolTip="在文件资源管理器中定位"
+                    AutomationProperties.Name="打开名单文件所在位置"
+                    Click="OnOpenRosterFileLocationClick">
+                    <FontIcon Glyph="&#xED25;" FontSize="16" />
+                </Button>
+            </TitleBar.RightHeader>
+        </TitleBar>
 
-            <StackPanel
-                x:Name="TitleDragLeft"
-                Grid.Column="0"
-                Orientation="Horizontal"
-                Spacing="8"
-                Padding="14,0,8,0"
-                VerticalAlignment="Center"
-                Background="Transparent">
-                <FontIcon Glyph="&#xE8FD;" FontSize="14" />
-                <TextBlock Text="名册管理" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-
-            <Button
-                x:Name="FileChipButton"
-                Grid.Column="1"
-                Height="22"
-                Padding="8,0"
-                FontSize="11"
-                CornerRadius="11"
-                BorderThickness="0"
-                VerticalAlignment="Center"
-                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Click="OnOpenRosterFileLocationClick">
-                <TextBlock x:Name="FileChipText" Text="随机点名助手.txt" FontSize="11" />
-            </Button>
-
-            <Grid x:Name="AppTitleBar" Grid.Column="2" Background="Transparent" />
-        </Grid>
-
-        <!-- Content -->
-        <Grid Grid.Row="1" Padding="16,4,16,14" RowSpacing="12">
+        <!-- Main content -->
+        <Grid Grid.Row="1" Padding="20,6,20,16" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -65,7 +52,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Optional notice bar (e.g., when all students excluded) -->
+            <!-- Optional notice bar (e.g. when all students are excluded) -->
             <InfoBar
                 x:Name="NoticeInfoBar"
                 Grid.Row="0"
@@ -73,223 +60,251 @@
                 IsClosable="True"
                 IsOpen="False" />
 
-            <!-- 3 KPI stat cards -->
-            <Grid Grid.Row="1" ColumnSpacing="10">
+            <!-- Fluent 2 KPI stat cards -->
+            <Grid Grid.Row="1" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border
-                    Grid.Column="0"
-                    CornerRadius="8"
-                    Padding="12,10"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                     <StackPanel Spacing="2">
-                        <TextBlock Text="总人数" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="TotalCountText" Text="0" FontSize="22" FontWeight="Bold" />
+                        <TextBlock
+                            Text="总人数"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            x:Name="TotalCountText"
+                            Text="0"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="22"
+                            FontWeight="SemiBold" />
                     </StackPanel>
                 </Border>
 
-                <Border
-                    Grid.Column="1"
-                    CornerRadius="8"
-                    Padding="12,10"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                <Border Grid.Column="1" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                     <StackPanel Spacing="2">
-                        <TextBlock Text="参与抽取" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            Text="参与抽取"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock
                             x:Name="ActiveCountText"
                             Text="0"
+                            FontFamily="{StaticResource DisplayFontFamily}"
                             FontSize="22"
-                            FontWeight="Bold"
+                            FontWeight="SemiBold"
                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                     </StackPanel>
                 </Border>
 
-                <Border
-                    Grid.Column="2"
-                    CornerRadius="8"
-                    Padding="12,10"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                     <StackPanel Spacing="2">
-                        <TextBlock Text="已划掉" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            Text="已划掉"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock
                             x:Name="ExcludedCountText"
                             Text="0"
+                            FontFamily="{StaticResource DisplayFontFamily}"
                             FontSize="22"
-                            FontWeight="Bold"
-                            Foreground="#D13438" />
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                     </StackPanel>
                 </Border>
             </Grid>
 
-            <!-- Search & filter toolbar -->
-            <Grid Grid.Row="2" ColumnSpacing="10">
+            <!-- Native AutoSuggestBox search & filter toolbar -->
+            <Grid Grid.Row="2" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBox
+                <AutoSuggestBox
                     x:Name="SearchBox"
                     Grid.Column="0"
-                    PlaceholderText="搜索姓名或序号..."
-                    TextChanged="OnFilterChanged" />
+                    QueryIcon="Find"
+                    PlaceholderText="搜索姓名或序号 (Ctrl+F)..."
+                    TextChanged="OnSearchTextChanged" />
 
                 <ToggleButton
                     x:Name="OnlyExcludedToggle"
                     Grid.Column="1"
-                    Content="仅看已划掉"
+                    VerticalAlignment="Stretch"
+                    Padding="12,0"
                     Checked="OnFilterChanged"
-                    Unchecked="OnFilterChanged" />
+                    Unchecked="OnFilterChanged">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE71C;" FontSize="14" />
+                        <TextBlock Text="仅看已划掉" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
             </Grid>
 
-            <!-- Student roster list -->
-            <Border
-                Grid.Row="3"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                Padding="4">
-                <ListView
-                    x:Name="RosterListView"
-                    SelectionMode="None"
-                    IsItemClickEnabled="True"
-                    ItemClick="OnRosterItemClick">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="0" />
-                            <Setter Property="Margin" Value="0,1" />
-                            <Setter Property="MinHeight" Value="38" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="models:RosterItemViewModel">
-                            <Border
-                                CornerRadius="6"
-                                Padding="10,7"
-                                Background="{x:Bind RowBackground, Mode=OneWay}">
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="26" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <!-- Crisp visual checkbox (parent ListView row handles click) -->
-                                    <Border
-                                        Grid.Column="0"
-                                        Width="18"
-                                        Height="18"
-                                        CornerRadius="4"
-                                        BorderThickness="1"
-                                        VerticalAlignment="Center"
-                                        IsHitTestVisible="False"
-                                        Background="{x:Bind CheckBoxBackground, Mode=OneWay}"
-                                        BorderBrush="{x:Bind CheckBoxBorderBrush, Mode=OneWay}">
-                                        <FontIcon
-                                            Glyph="&#xE73E;"
-                                            FontSize="11"
-                                            FontWeight="Bold"
-                                            Foreground="{x:Bind CheckGlyphForeground, Mode=OneWay}"
-                                            Visibility="{x:Bind CheckVisibility, Mode=OneWay}" />
-                                    </Border>
-
-                                    <!-- 2-digit index -->
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        Text="{x:Bind DisplayIndex}"
-                                        FontSize="13"
-                                        VerticalAlignment="Center"
-                                        Foreground="{x:Bind IndexForeground, Mode=OneWay}" />
-
-                                    <!-- Name with coral-red strikethrough overlay when excluded -->
-                                    <Grid Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind Name}"
-                                            FontSize="15"
-                                            VerticalAlignment="Center"
-                                            Foreground="{x:Bind NameForeground, Mode=OneWay}" />
-                                        <Rectangle
-                                            Height="1.8"
-                                            Margin="-3,0,-3,0"
-                                            VerticalAlignment="Center"
-                                            HorizontalAlignment="Stretch"
-                                            RadiusX="1"
-                                            RadiusY="1"
-                                            IsHitTestVisible="False"
-                                            Fill="{x:Bind StrikeBrush, Mode=OneWay}"
-                                            Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}" />
-                                    </Grid>
-
-                                    <!-- Excluded badge pill -->
-                                    <Border
-                                        Grid.Column="3"
-                                        CornerRadius="10"
-                                        Padding="8,2"
-                                        VerticalAlignment="Center"
-                                        Background="{x:Bind BadgeBackground, Mode=OneWay}"
-                                        Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}">
-                                        <TextBlock
-                                            Text="已划掉"
-                                            FontSize="11"
-                                            FontWeight="SemiBold"
-                                            Foreground="{x:Bind BadgeForeground, Mode=OneWay}" />
-                                    </Border>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Border>
-
-            <!-- Footer actions & hint -->
-            <StackPanel Grid.Row="4" Spacing="8">
-                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <!-- Roster list card with empty-state placeholder -->
+            <Border Grid.Row="3" Style="{StaticResource FluentCardStyle}">
                 <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                    <ListView
+                        x:Name="RosterListView"
+                        Padding="4"
+                        SelectionMode="None"
+                        IsItemClickEnabled="True"
+                        ItemClick="OnRosterItemClick">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,1" />
+                                <Setter Property="MinHeight" Value="38" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:RosterItemViewModel">
+                                <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+                                    <Grid>
+                                        <Border
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                            Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}"
+                                            IsHitTestVisible="False" />
+                                        <Grid Padding="10,7" ColumnSpacing="10" AutomationProperties.Name="{x:Bind Name}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" MinWidth="26" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
 
-                    <Button
-                        x:Name="RestoreAllButton"
-                        Grid.Column="0"
-                        Content="全部恢复"
-                        MinWidth="92"
-                        Click="OnRestoreAllClick" />
+                                            <CheckBox
+                                                Grid.Column="0"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Width="20"
+                                                Height="20"
+                                                Padding="0"
+                                                VerticalAlignment="Center"
+                                                IsHitTestVisible="False"
+                                                IsTabStop="False"
+                                                IsChecked="{x:Bind IsActive, Mode=OneWay}" />
 
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                        <Button
-                            Content="保存"
-                            MinWidth="80"
-                            Style="{ThemeResource AccentButtonStyle}"
-                            Click="OnSaveClick" />
-                        <Button
-                            Content="取消"
-                            MinWidth="80"
-                            Click="OnCancelClick" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Text="{x:Bind DisplayIndex}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Opacity="{x:Bind RowTextOpacity, Mode=OneWay}"
+                                                VerticalAlignment="Center" />
+
+                                            <Grid Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Text="{x:Bind Name}"
+                                                    Style="{StaticResource BodyTextBlockStyle}"
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                    Opacity="{x:Bind RowTextOpacity, Mode=OneWay}"
+                                                    VerticalAlignment="Center" />
+                                                <Rectangle
+                                                    Height="1.8"
+                                                    Margin="-3,0,-3,0"
+                                                    VerticalAlignment="Center"
+                                                    HorizontalAlignment="Stretch"
+                                                    RadiusX="1"
+                                                    RadiusY="1"
+                                                    IsHitTestVisible="False"
+                                                    Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                                                    Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}" />
+                                            </Grid>
+
+                                            <Border
+                                                Grid.Column="3"
+                                                CornerRadius="10"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center"
+                                                Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                                BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
+                                                BorderThickness="1"
+                                                Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}">
+                                                <TextBlock
+                                                    Text="已划掉"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <StackPanel
+                        x:Name="EmptyStatePanel"
+                        Spacing="8"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed">
+                        <Image
+                            x:Name="EmptyStateImage"
+                            Width="148"
+                            Height="108"
+                            Stretch="Uniform"
+                            HorizontalAlignment="Center" />
+                        <TextBlock
+                            x:Name="EmptyStateText"
+                            Text="没有匹配的学生"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center" />
+                        <HyperlinkButton
+                            x:Name="ClearFilterButton"
+                            Content="清除筛选条件"
+                            HorizontalAlignment="Center"
+                            Click="OnClearFilterClick" />
                     </StackPanel>
                 </Grid>
+            </Border>
 
-                <TextBlock
-                    x:Name="HintText"
-                    Text="点击姓名可划掉/恢复 · 保存后以 # 注释写回原名单文件"
-                    FontSize="11"
-                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-            </StackPanel>
+            <TextBlock
+                x:Name="HintText"
+                Grid.Row="4"
+                Text="点击学生行即可划掉/恢复 · 保存后以 # 注释写回原名单文件"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
         </Grid>
+
+        <!-- Full-bleed native Fluent dialog action footer -->
+        <Border Grid.Row="2" Style="{StaticResource DialogFooterStyle}" Padding="20,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    x:Name="RestoreAllButton"
+                    Grid.Column="0"
+                    Content="全部恢复"
+                    MinWidth="92"
+                    Click="OnRestoreAllClick" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <Button
+                        Content="保存"
+                        MinWidth="88"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)"
+                        Click="OnSaveClick" />
+                    <Button
+                        Content="取消"
+                        MinWidth="88"
+                        ToolTipService.ToolTip="取消 (Esc)"
+                        Click="OnCancelClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

@@ -1,15 +1,20 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
 namespace RollCallApp.WinUI3.Helpers;
 
 internal static class WindowHelper
 {
+    private const int GwlpHwndParent = -8;
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct POINT
     {
@@ -23,6 +28,32 @@ internal static class WindowHelper
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern nint SetWindowLongPtr64(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    private static extern int SetWindowLong32(nint hWnd, int nIndex, int dwNewLong);
+
+    public static void TryApplySystemBackdrop(Window window)
+    {
+        try
+        {
+            if (MicaController.IsSupported())
+            {
+                window.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+                return;
+            }
+
+            if (DesktopAcrylicController.IsSupported())
+            {
+                window.SystemBackdrop = new DesktopAcrylicBackdrop();
+            }
+        }
+        catch
+        {
+        }
+    }
 
     public static double GetScaleFactor(Window window)
     {
@@ -45,13 +76,17 @@ internal static class WindowHelper
         }
     }
 
-    public static void ConfigureFixedWindow(
+    public static void ConfigurePrimaryWindow(
         Window window,
+        UIElement titleBarElement,
         int widthDip,
         int heightDip,
         bool alwaysOnTop,
-        Window? owner = null)
+        bool tallTitleBar)
     {
+        window.ExtendsContentIntoTitleBar = true;
+        window.SetTitleBar(titleBarElement);
+
         AppWindow appWindow = window.AppWindow;
         ApplyIcon(appWindow);
 
@@ -59,24 +94,84 @@ internal static class WindowHelper
         {
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
+            presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = alwaysOnTop;
             presenter.SetBorderAndTitleBar(true, true);
         }
 
-        double scale = GetScaleFactor(owner ?? window);
+        SetPreferredTitleBarHeight(appWindow, tallTitleBar);
+
+        double scale = GetScaleFactor(window);
         int widthPx = Math.Max(1, (int)Math.Round(widthDip * scale));
         int heightPx = Math.Max(1, (int)Math.Round(heightDip * scale));
         appWindow.Resize(new SizeInt32(widthPx, heightPx));
 
-        DisplayArea displayArea = owner is not null
-            ? DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Primary)
-            : DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
+        DisplayArea displayArea = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
         RectInt32 workArea = displayArea.WorkArea;
-
         int posX = workArea.X + (workArea.Width - widthPx) / 2;
         int posY = workArea.Y + (workArea.Height - heightPx) / 2;
         appWindow.Move(new PointInt32(posX, posY));
+    }
+
+    public static void ConfigureOwnedChildWindow(
+        Window childWindow,
+        Window owner,
+        UIElement titleBarElement,
+        int widthDip,
+        int heightDip,
+        bool resizable,
+        bool modal,
+        bool tallTitleBar,
+        int minWidthDip = 0,
+        int minHeightDip = 0)
+    {
+        childWindow.ExtendsContentIntoTitleBar = true;
+        childWindow.SetTitleBar(titleBarElement);
+
+        AppWindow appWindow = childWindow.AppWindow;
+        ApplyIcon(appWindow);
+        appWindow.IsShownInSwitchers = false;
+
+        bool ownerBound = SetWindowOwner(childWindow, owner);
+
+        double scale = GetScaleFactor(owner);
+        OverlappedPresenter presenter = resizable
+            ? OverlappedPresenter.Create()
+            : OverlappedPresenter.CreateForDialog();
+
+        bool ownerTopMost = owner.AppWindow.Presenter is OverlappedPresenter ownerPresenter && ownerPresenter.IsAlwaysOnTop;
+        presenter.IsAlwaysOnTop = ownerTopMost;
+        presenter.IsResizable = resizable;
+        presenter.IsMaximizable = false;
+        presenter.IsMinimizable = false;
+
+        if (resizable && minWidthDip > 0 && minHeightDip > 0)
+        {
+            presenter.PreferredMinimumWidth = Math.Max(1, (int)Math.Round(minWidthDip * scale));
+            presenter.PreferredMinimumHeight = Math.Max(1, (int)Math.Round(minHeightDip * scale));
+        }
+
+        if (modal && ownerBound)
+        {
+            presenter.IsModal = true;
+        }
+
+        appWindow.SetPresenter(presenter);
+        SetPreferredTitleBarHeight(appWindow, tallTitleBar);
+
+        int widthPx = Math.Max(1, (int)Math.Round(widthDip * scale));
+        int heightPx = Math.Max(1, (int)Math.Round(heightDip * scale));
+        appWindow.Resize(new SizeInt32(widthPx, heightPx));
+
+        CenterOverOwner(appWindow, owner.AppWindow, widthPx, heightPx);
+    }
+
+    public static void SetAlwaysOnTop(Window window, bool alwaysOnTop)
+    {
+        if (window.AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsAlwaysOnTop = alwaysOnTop;
+        }
     }
 
     public static bool IsDarkTheme(FrameworkElement element, ElementTheme requestedTheme)
@@ -100,6 +195,36 @@ internal static class WindowHelper
 
         bool isDark = IsDarkTheme(rootElement, theme);
         AppWindowTitleBar titleBar = window.AppWindow.TitleBar;
+
+        titleBar.PreferredTheme = theme switch
+        {
+            ElementTheme.Dark => TitleBarTheme.Dark,
+            ElementTheme.Light => TitleBarTheme.Light,
+            _ => isDark ? TitleBarTheme.Dark : TitleBarTheme.Light
+        };
+
+        bool isHighContrast = false;
+        try
+        {
+            isHighContrast = new AccessibilitySettings().HighContrast;
+        }
+        catch
+        {
+        }
+
+        if (isHighContrast)
+        {
+            titleBar.ButtonBackgroundColor = null;
+            titleBar.ButtonInactiveBackgroundColor = null;
+            titleBar.ButtonForegroundColor = null;
+            titleBar.ButtonInactiveForegroundColor = null;
+            titleBar.ButtonHoverForegroundColor = null;
+            titleBar.ButtonHoverBackgroundColor = null;
+            titleBar.ButtonPressedForegroundColor = null;
+            titleBar.ButtonPressedBackgroundColor = null;
+            return;
+        }
+
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
 
@@ -108,18 +233,81 @@ internal static class WindowHelper
             titleBar.ButtonForegroundColor = Colors.White;
             titleBar.ButtonInactiveForegroundColor = Color.FromArgb(255, 160, 160, 160);
             titleBar.ButtonHoverForegroundColor = Colors.White;
-            titleBar.ButtonHoverBackgroundColor = Color.FromArgb(32, 255, 255, 255);
+            titleBar.ButtonHoverBackgroundColor = Color.FromArgb(28, 255, 255, 255);
             titleBar.ButtonPressedForegroundColor = Colors.White;
-            titleBar.ButtonPressedBackgroundColor = Color.FromArgb(52, 255, 255, 255);
+            titleBar.ButtonPressedBackgroundColor = Color.FromArgb(48, 255, 255, 255);
         }
         else
         {
             titleBar.ButtonForegroundColor = Color.FromArgb(255, 26, 26, 26);
             titleBar.ButtonInactiveForegroundColor = Color.FromArgb(255, 120, 120, 120);
             titleBar.ButtonHoverForegroundColor = Colors.Black;
-            titleBar.ButtonHoverBackgroundColor = Color.FromArgb(20, 0, 0, 0);
+            titleBar.ButtonHoverBackgroundColor = Color.FromArgb(16, 0, 0, 0);
             titleBar.ButtonPressedForegroundColor = Colors.Black;
-            titleBar.ButtonPressedBackgroundColor = Color.FromArgb(36, 0, 0, 0);
+            titleBar.ButtonPressedBackgroundColor = Color.FromArgb(32, 0, 0, 0);
         }
+    }
+
+    public static void ApplyTitleBarActivationVisual(UIElement titleBarElement, WindowActivatedEventArgs args)
+    {
+        titleBarElement.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.65 : 1.0;
+    }
+
+    private static void SetPreferredTitleBarHeight(AppWindow appWindow, bool tall)
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported())
+        {
+            return;
+        }
+
+        try
+        {
+            appWindow.TitleBar.PreferredHeightOption = tall
+                ? TitleBarHeightOption.Tall
+                : TitleBarHeightOption.Standard;
+        }
+        catch
+        {
+        }
+    }
+
+    private static bool SetWindowOwner(Window childWindow, Window owner)
+    {
+        try
+        {
+            nint ownerHwnd = WindowNative.GetWindowHandle(owner);
+            nint childHwnd = WindowNative.GetWindowHandle(childWindow);
+            if (ownerHwnd == 0 || childHwnd == 0)
+            {
+                return false;
+            }
+
+            Marshal.SetLastPInvokeError(0);
+            nint prev = IntPtr.Size == 8
+                ? SetWindowLongPtr64(childHwnd, GwlpHwndParent, ownerHwnd)
+                : SetWindowLong32(childHwnd, GwlpHwndParent, (int)ownerHwnd);
+            return prev != 0 || Marshal.GetLastPInvokeError() == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void CenterOverOwner(AppWindow child, AppWindow owner, int childWidthPx, int childHeightPx)
+    {
+        DisplayArea displayArea = DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Nearest);
+        RectInt32 workArea = displayArea.WorkArea;
+
+        int centerX = owner.Position.X + (owner.Size.Width - childWidthPx) / 2;
+        int centerY = owner.Position.Y + (owner.Size.Height - childHeightPx) / 2;
+
+        // If the owner is small or docked near a screen edge, clamp safely inside WorkArea.
+        int maxX = Math.Max(workArea.X, workArea.X + workArea.Width - childWidthPx);
+        int maxY = Math.Max(workArea.Y, workArea.Y + workArea.Height - childHeightPx);
+        int posX = Math.Clamp(centerX, workArea.X, maxX);
+        int posY = Math.Clamp(centerY, workArea.Y, maxY);
+
+        child.Move(new PointInt32(posX, posY));
     }
 }

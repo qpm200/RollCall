@@ -92,7 +92,7 @@ internal sealed class RosterManagerForm : Form
             Height = 30,
             BackColor = SummaryBgColor,
             BorderStyle = BorderStyle.FixedSingle,
-            TextAlign = ContentAlignment.MiddleCenter,
+            TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
             Font = _summaryFont
         };
 
@@ -206,6 +206,13 @@ internal sealed class RosterManagerForm : Form
     }
 
     public RosterEntry[] GetUpdatedRoster() => [.. _workingEntries];
+
+    internal void SetFilterForCapture(string searchText, bool onlyExcluded)
+    {
+        _txtSearch.Text = searchText;
+        _chkOnlyExcluded.Checked = onlyExcluded;
+        RefreshList(false);
+    }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {

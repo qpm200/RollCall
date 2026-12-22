@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using System.Text;
 using RollCallCore;
 
 namespace RollCallApp.Net10;
@@ -357,4 +358,8 @@ public sealed class MainForm : Form
         using Image tempImage = Image.FromStream(stream);
         return new Bitmap(tempImage);
     }
+
+    internal void SetDisplayTextForCapture(string text) => UpdateDisplayLabel(text);
+
+    internal void PauseEdgeAutoHide() => _edgeAutoHide.Stop();
 }

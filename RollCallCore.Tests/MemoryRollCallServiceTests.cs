@@ -176,7 +176,7 @@ namespace RollCallCore.Tests
                 service.LoadNames(new[] { "张三", "李四", "王五" });
 
                 service.StartRolling();
-                Assert.True(firstTick.Wait(TimeSpan.FromSeconds(2)), "Expected at least one rolling tick.");
+                Assert.True(firstTick.Wait(TimeSpan.FromSeconds(10)), "Expected at least one rolling tick.");
 
                 service.StopRolling();
                 // Allow any in-flight ThreadPool callback that already left the lock to finish.

@@ -1,0 +1,314 @@
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using RollCallApp.WinUI3.Setup;
+using RollCallCore;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace RollCallApp.WinUI3.Helpers;
+
+/// <summary>
+/// Captures real WinUI 3 XAML visual trees (Main App + Frameless Floating Installer)
+/// to PNG using <see cref="RenderTargetBitmap"/>.
+/// </summary>
+internal static class UiScreenshotCapturer
+{
+    private static readonly string[] FallbackStudents =
+    [
+        "苏玉婷", "陈思枚", "陈文俊", "黄馨莹", "覃庞鑫", "徐婧雯",
+        "古思帆", "何杰睿", "赖欣雨", "王云龙", "陈诗雨", "蔡朝然"
+    ];
+
+    public static async Task RunAsync(App app, string outputDirectory, string? rosterFilePath)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var createdWindows = new List<Window>();
+
+        string stage = "init";
+
+        try
+        {
+            stage = "load_roster";
+            RosterEntry[] sampleRoster = LoadSampleRoster(rosterFilePath);
+            int totalCount = sampleRoster.Length;
+            int activeCount = sampleRoster.Count(e => !e.IsExcluded);
+
+            using var service = new MemoryRollCallService();
+            var store = new InMemoryRosterStore(sampleRoster);
+
+            stage = "create_main_window";
+            var mainWindow = new MainWindow(service, store);
+            createdWindows.Add(mainWindow);
+            mainWindow.PauseEdgeAutoHide();
+            stage = "activate_main_window";
+            mainWindow.Activate();
+            mainWindow.EnsureActiveChromeForCapture();
+            // Allow async BitmapImage decoding for app_icon_titlebar.png before capture #1
+            await Task.Delay(500);
+
+            stage = "capture_main_light_idle";
+            mainWindow.SetPreviewState("准备点名", isRolling: false, activeCount, totalCount);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_main_light_idle.png"));
+
+            stage = "capture_main_light_selected";
+            mainWindow.SetPreviewState("苏玉婷", isRolling: false, activeCount, totalCount);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_main_light_selected.png"));
+
+            stage = "capture_main_dark_rolling";
+            mainWindow.SetPreviewState("张学诚", isRolling: true, activeCount, totalCount);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_main_dark_rolling.png"));
+
+            stage = "capture_main_light_empty";
+            mainWindow.SetPreviewState("暂无可抽", isRolling: false, 0, totalCount, showEmptyState: true);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_main_light_empty.png"));
+
+            stage = "create_roster_window";
+            var rosterWindow = new RosterManagerWindow(mainWindow, sampleRoster, RosterPathResolver.GetExecutableDirectoryFilePath(), fileExists: true);
+            createdWindows.Add(rosterWindow);
+            rosterWindow.Activate();
+            rosterWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_roster_light";
+            rosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, rosterWindow, rosterWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_roster_light.png"));
+
+            stage = "capture_roster_dark";
+            rosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, rosterWindow, rosterWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_roster_dark.png"));
+
+            stage = "capture_roster_empty_search_light";
+            rosterWindow.SetFilterForCapture("无此人", onlyExcluded: false);
+            rosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, rosterWindow, rosterWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_roster_empty_search_light.png"));
+
+            rosterWindow.Close();
+            createdWindows.Remove(rosterWindow);
+
+            stage = "create_change_title_window";
+            var titleWindow = new ChangeTitleWindow(mainWindow, "随机点名助手");
+            createdWindows.Add(titleWindow);
+            titleWindow.Activate();
+            titleWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_change_title_light";
+            titleWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, titleWindow, titleWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_change_title_light.png"));
+
+            titleWindow.Close();
+            createdWindows.Remove(titleWindow);
+
+            // Create and activate InstallerWindow BEFORE closing MainWindow so the WinUI 3
+            // message loop never sees zero open windows and shuts down prematurely.
+            stage = "create_installer_window";
+            var installerWindow = new InstallerWindow(AppContext.BaseDirectory, uninstallMode: false);
+            createdWindows.Add(installerWindow);
+            installerWindow.Activate();
+
+            mainWindow.Close();
+            createdWindows.Remove(mainWindow);
+
+            stage = "capture_setup_step1";
+            installerWindow.SetCaptureWallpaper(darkDesktop: false);
+            installerWindow.SetPreviewStepForCapture(0);
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step1_location_light.png"));
+
+            stage = "capture_setup_step2";
+            installerWindow.SetCaptureWallpaper(darkDesktop: false);
+            installerWindow.SetPreviewStepForCapture(1);
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step2_options_light.png"));
+
+            stage = "capture_setup_step3";
+            installerWindow.SetCaptureWallpaper(darkDesktop: false);
+            installerWindow.SetPreviewStepForCapture(2,
+                sampleUrl: "https://school.example.edu/rosters/24cs2.txt",
+                sampleUrlStatus: "✓ 已识别 38 人");
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step3_roster_light.png"));
+
+            stage = "capture_setup_step4_rolling_dark";
+            installerWindow.SetCaptureWallpaper(darkDesktop: true);
+            installerWindow.SetPreviewStepForCapture(3, progressPct: 48.6, progressSpinning: true, stageWord: "释放组件");
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step4_rolling_dark.png"));
+
+            stage = "capture_setup_step4_done100_light";
+            installerWindow.SetCaptureWallpaper(darkDesktop: false);
+            installerWindow.SetPreviewStepForCapture(3, progressPct: 100.0, progressSpinning: false, stageWord: "安装完成");
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step4_done100_light.png"));
+
+            stage = "capture_setup_step5";
+            installerWindow.SetCaptureWallpaper(darkDesktop: false);
+            installerWindow.SetPreviewStepForCapture(4);
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_step5_complete_light.png"));
+
+            stage = "capture_setup_uninstall_dark";
+            installerWindow.SetCaptureWallpaper(darkDesktop: true);
+            installerWindow.SetPreviewStepForCapture(0, uninstallPreview: true);
+            await CaptureElementAsync(installerWindow, installerWindow.RootElement,
+                Path.Combine(outputDirectory, "winui3_setup_uninstall_dark.png"));
+
+            installerWindow.Close();
+            createdWindows.Remove(installerWindow);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"Stage: {stage}");
+                sb.AppendLine($"BaseDirectory: {AppContext.BaseDirectory}");
+                sb.AppendLine($"HResult: 0x{ex.HResult:X8}");
+                sb.AppendLine($"Exception: {ex}");
+                if (ex.InnerException is not null)
+                {
+                    sb.AppendLine($"InnerException (0x{ex.InnerException.HResult:X8}): {ex.InnerException}");
+                }
+
+                await File.WriteAllTextAsync(
+                    Path.Combine(outputDirectory, "capture-error.txt"),
+                    sb.ToString(),
+                    new UTF8Encoding(false));
+            }
+            catch
+            {
+            }
+        }
+        finally
+        {
+            foreach (Window w in createdWindows)
+            {
+                try
+                {
+                    w.Close();
+                }
+                catch
+                {
+                }
+            }
+
+            app.Exit();
+        }
+    }
+
+    private static async Task CaptureRootAsync(
+        App app,
+        Window window,
+        Grid rootGrid,
+        ElementTheme theme,
+        string filePath)
+    {
+        app.SetTheme(theme);
+        WindowHelper.ApplyTheme(window, rootGrid, theme);
+
+        Color backdropColor = theme == ElementTheme.Dark
+            ? Color.FromArgb(255, 32, 32, 32)
+            : Color.FromArgb(255, 243, 243, 243);
+        Brush? previousBackground = rootGrid.Background;
+        rootGrid.Background = new SolidColorBrush(backdropColor);
+
+        try
+        {
+            await CaptureElementAsync(window, rootGrid, filePath);
+        }
+        finally
+        {
+            rootGrid.Background = previousBackground;
+        }
+    }
+
+    private static async Task CaptureElementAsync(Window window, FrameworkElement rootElement, string filePath)
+    {
+        rootElement.UpdateLayout();
+        await Task.Delay(320);
+        rootElement.UpdateLayout();
+
+        var renderTarget = new RenderTargetBitmap();
+        await renderTarget.RenderAsync(rootElement);
+
+        if (renderTarget.PixelWidth <= 0 || renderTarget.PixelHeight <= 0)
+        {
+            throw new InvalidOperationException($"RenderTargetBitmap produced empty image for {Path.GetFileName(filePath)}.");
+        }
+
+        IBuffer pixelBuffer = await renderTarget.GetPixelsAsync();
+        byte[] pixels = pixelBuffer.ToArray();
+        double dpi = 96.0 * WindowHelper.GetScaleFactor(window);
+
+        using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using IRandomAccessStream randomAccessStream = fileStream.AsRandomAccessStream();
+        BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, randomAccessStream);
+        encoder.SetPixelData(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            (uint)renderTarget.PixelWidth,
+            (uint)renderTarget.PixelHeight,
+            dpi,
+            dpi,
+            pixels);
+        await encoder.FlushAsync();
+    }
+
+    private static RosterEntry[] LoadSampleRoster(string? rosterFilePath)
+    {
+        RosterEntry[] loaded = [];
+        string? candidate = !string.IsNullOrWhiteSpace(rosterFilePath)
+            ? rosterFilePath
+            : RosterPathResolver.ResolveInitialRosterPath();
+
+        if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+        {
+            loaded = new TextFileNameLoader().LoadRoster(candidate).Entries;
+        }
+
+        if (loaded.Length == 0)
+        {
+            loaded = FallbackStudents.Select(name => new RosterEntry(name, false)).ToArray();
+        }
+
+        if (loaded.Any(e => e.IsExcluded))
+        {
+            return loaded;
+        }
+
+        return loaded.Select(e =>
+            e.Name is "陈文俊" or "王云龙"
+                ? e.WithExcluded(true)
+                : e).ToArray();
+    }
+
+    private sealed class InMemoryRosterStore(RosterEntry[] entries) : IRosterStore
+    {
+        private readonly RosterEntry[] _entries = entries;
+
+        public string[] LoadNames(string filePath) =>
+            _entries.Where(e => !e.IsExcluded).Select(e => e.Name).ToArray();
+
+        public RosterFileData LoadRoster(string filePath) =>
+            new(_entries, fileExists: true, new UTF8Encoding(false), "\r\n");
+
+        public void SaveRoster(string filePath, IEnumerable<RosterEntry> entries, Encoding? encoding = null, string? newLine = null)
+        {
+        }
+    }
+}

@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml;
+using RollCallApp.WinUI3.Helpers;
+using RollCallApp.WinUI3.Setup;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3;
@@ -8,6 +10,7 @@ public partial class App : Application
     private readonly IRollCallService _rollService = new MemoryRollCallService();
     private readonly IRosterStore _rosterStore = new TextFileNameLoader();
     private MainWindow? _mainWindow;
+    private InstallerWindow? _installerWindow;
 
     public ElementTheme CurrentTheme { get; private set; } = ElementTheme.Default;
 
@@ -26,9 +29,225 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        string[] cliArgs = Environment.GetCommandLineArgs();
+        string? captureDir = null;
+        string? rosterPath = null;
+        string? payloadDir = null;
+        string? smokeDir = null;
+        bool captureMode = false;
+        bool setupMode = false;
+        bool uninstallMode = false;
+        bool quietMode = false;
+        bool elevatedRetry = false;
+
+        for (int i = 1; i < cliArgs.Length; i++)
+        {
+            if (string.Equals(cliArgs[i], "--capture-ui", StringComparison.OrdinalIgnoreCase))
+            {
+                captureMode = true;
+                if (i + 1 < cliArgs.Length && !cliArgs[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    captureDir = cliArgs[++i];
+                }
+            }
+            else if (string.Equals(cliArgs[i], "--roster", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+            {
+                rosterPath = cliArgs[++i];
+            }
+            else if (string.Equals(cliArgs[i], "--setup", StringComparison.OrdinalIgnoreCase))
+            {
+                setupMode = true;
+            }
+            else if (string.Equals(cliArgs[i], "--payload", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+            {
+                payloadDir = cliArgs[++i];
+            }
+            else if (string.Equals(cliArgs[i], "--uninstall", StringComparison.OrdinalIgnoreCase))
+            {
+                uninstallMode = true;
+            }
+            else if (string.Equals(cliArgs[i], "--quiet", StringComparison.OrdinalIgnoreCase))
+            {
+                quietMode = true;
+            }
+            else if (string.Equals(cliArgs[i], "--elevated", StringComparison.OrdinalIgnoreCase))
+            {
+                elevatedRetry = true;
+            }
+            else if (string.Equals(cliArgs[i], "--smoke-installer", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+            {
+                smokeDir = cliArgs[++i];
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(smokeDir))
+        {
+            _ = RunInstallerSmokeTestAsync(smokeDir, rosterPath);
+            return;
+        }
+
+        if (captureMode)
+        {
+            string outputDirectory = string.IsNullOrWhiteSpace(captureDir)
+                ? Path.Combine(AppContext.BaseDirectory, "ui-screenshots")
+                : captureDir;
+            _ = UiScreenshotCapturer.RunAsync(this, outputDirectory, rosterPath);
+            return;
+        }
+
+        if (setupMode || uninstallMode)
+        {
+            string? sanitizedPayload = string.IsNullOrWhiteSpace(payloadDir)
+                ? null
+                : payloadDir.TrimEnd('\\', '/');
+
+            if (!InstallerEngine.IsRunningAsAdministrator() && !elevatedRetry)
+            {
+                string relaunchArgs;
+                if (uninstallMode)
+                {
+                    relaunchArgs = quietMode ? "--uninstall --quiet --elevated" : "--uninstall --elevated";
+                }
+                else
+                {
+                    relaunchArgs = string.IsNullOrWhiteSpace(sanitizedPayload)
+                        ? "--setup --elevated"
+                        : $"--setup --payload \"{sanitizedPayload}\" --elevated";
+                }
+
+                if (InstallerEngine.TryRestartElevated(relaunchArgs))
+                {
+                    Exit();
+                    return;
+                }
+            }
+
+            if (uninstallMode && quietMode)
+            {
+                _ = RunQuietUninstallAsync();
+                return;
+            }
+
+            _installerWindow = new InstallerWindow(sanitizedPayload, uninstallMode);
+            _installerWindow.Activate();
+            return;
+        }
+
         _mainWindow = new MainWindow(_rollService, _rosterStore);
         _mainWindow.Closed += OnMainWindowClosed;
         _mainWindow.Activate();
+    }
+
+    private static async Task RunQuietUninstallAsync()
+    {
+        int exitCode = 1;
+        try
+        {
+            (bool ok, _) = await InstallerEngine.UninstallAsync(
+                AppContext.BaseDirectory,
+                keepRoster: true);
+            exitCode = ok ? 0 : 1;
+        }
+        catch
+        {
+            exitCode = 1;
+        }
+        finally
+        {
+            Environment.Exit(exitCode);
+        }
+    }
+
+    private async Task RunInstallerSmokeTestAsync(string sandboxRoot, string? rosterPath)
+    {
+        int exitCode = 0;
+        try
+        {
+            string targetDir = Path.Combine(sandboxRoot, "InstalledApp");
+            byte[]? customBytes = !string.IsNullOrWhiteSpace(rosterPath) && File.Exists(rosterPath)
+                ? await File.ReadAllBytesAsync(rosterPath)
+                : null;
+
+            // 0. Guardrail test: UninstallAsync MUST refuse an un-manifested directory
+            string foreignDir = Path.Combine(sandboxRoot, "ForeignFolder");
+            Directory.CreateDirectory(foreignDir);
+            string foreignMarker = Path.Combine(foreignDir, "user-notes.txt");
+            await File.WriteAllTextAsync(foreignMarker, "do-not-delete");
+            (bool foreignOk, _) = await InstallerEngine.UninstallAsync(
+                foreignDir,
+                keepRoster: false,
+                skipSystemIntegration: true,
+                scheduleSelfCleanup: false);
+            if (foreignOk || !File.Exists(foreignMarker))
+            {
+                throw new InvalidOperationException("Uninstall guardrail failed: un-manifested directory must be rejected.");
+            }
+
+            // 1. Fresh install with default roster -> must write manifest
+            InstallResult fresh = await InstallerEngine.InstallAsync(
+                new InstallOptions(AppContext.BaseDirectory, targetDir, false, false, null, SkipSystemIntegration: true),
+                null,
+                CancellationToken.None);
+            string manifestPath = Path.Combine(targetDir, InstallerEngine.InstallManifestFileName);
+            if (!fresh.Success || !File.Exists(fresh.InstalledExePath) || !File.Exists(fresh.InstalledRosterPath) || !File.Exists(manifestPath))
+            {
+                throw new InvalidOperationException($"Fresh install failed: {fresh.ErrorMessage}");
+            }
+
+            // 2. Upgrade install with custom roster -> must backup old roster to .bak
+            bool expectedBak = false;
+            if (customBytes is not null)
+            {
+                InstallResult upgrade = await InstallerEngine.InstallAsync(
+                    new InstallOptions(AppContext.BaseDirectory, targetDir, false, false, customBytes, SkipSystemIntegration: true),
+                    null,
+                    CancellationToken.None);
+                if (!upgrade.Success || !upgrade.BackedUpOldRoster || !File.Exists(upgrade.InstalledRosterPath + ".bak"))
+                {
+                    throw new InvalidOperationException("Upgrade backup check failed.");
+                }
+
+                expectedBak = true;
+            }
+
+            // Add an unrelated user file inside targetDir -> manifest-scoped uninstall must preserve it
+            string userExtraFile = Path.Combine(targetDir, "my-extra-notes.txt");
+            await File.WriteAllTextAsync(userExtraFile, "keep-me");
+
+            // 3. Uninstall with keepRoster = true -> exe removed, roster + .bak + unrelated user file preserved
+            (bool unOk, string? unErr) = await InstallerEngine.UninstallAsync(
+                targetDir,
+                keepRoster: true,
+                skipSystemIntegration: true,
+                scheduleSelfCleanup: false);
+            if (!unOk || File.Exists(fresh.InstalledExePath) || !File.Exists(fresh.InstalledRosterPath) || !File.Exists(userExtraFile))
+            {
+                throw new InvalidOperationException($"Uninstall keepRoster verification failed: {unErr}");
+            }
+
+            if (expectedBak && !File.Exists(fresh.InstalledRosterPath + ".bak"))
+            {
+                throw new InvalidOperationException("Uninstall keepRoster failed to preserve roster .bak backup.");
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(sandboxRoot, "smoke-ok.txt"), "OK");
+        }
+        catch (Exception ex)
+        {
+            exitCode = 1;
+            try
+            {
+                Directory.CreateDirectory(sandboxRoot);
+                await File.WriteAllTextAsync(Path.Combine(sandboxRoot, "smoke-error.txt"), ex.ToString());
+            }
+            catch
+            {
+            }
+        }
+        finally
+        {
+            Environment.Exit(exitCode);
+        }
     }
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)

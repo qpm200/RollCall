@@ -73,30 +73,77 @@ jobs:
           dotnet publish RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-winui3-win-x64-self-contained
           Get-ChildItem -Path artifacts/RollCall-winui3-win-x64-self-contained -Filter '*.pdb' -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
 
-      - name: Build WinUI 3 Windows Installer (Inno Setup)
+      - name: Build WinUI 3 Custom Single-Exe Installer (Shared-Runtime SFX)
         shell: pwsh
         run: |
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
-          if (-not $iscc) {
-            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path $candidate) {
-              $iscc = $candidate
-            }
-          }
-          if (-not $iscc) {
-            Write-Host "Inno Setup not found; installing via Chocolatey..."
-            choco install innosetup -y --no-progress
-            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          }
-          if (-not (Test-Path $iscc)) {
-            throw "ISCC.exe not found at $iscc"
-          }
+          dotnet build RollCallSetupBootstrapper/RollCallSetupBootstrapper.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/bootstrapper-stub
+          $stubExe = (Resolve-Path 'artifacts/bootstrapper-stub/RollCall-WinUI3-Setup-x64.exe').Path
+          $payloadDir = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained').Path
           New-Item -ItemType Directory -Path 'artifacts/RollCall-winui3-win-x64-installer' -Force | Out-Null
-          $sourceDir = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained').Path
-          $outputDir = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-installer').Path
-          & $iscc "/DSourceDir=$sourceDir" "/DOutputDir=$outputDir" "/DAppVersion=3.0.0" 'RollCallApp.WinUI3\Installer\RollCallWinUI3.iss'
-          if ($LASTEXITCODE -ne 0) {
-            throw "ISCC failed with exit code $LASTEXITCODE"
+          $zipPath = Join-Path (Resolve-Path 'artifacts').Path 'winui3-payload.zip'
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($payloadDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $outExe = Join-Path (Resolve-Path 'artifacts/RollCall-winui3-win-x64-installer').Path 'RollCall-WinUI3-Setup-x64.exe'
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $hashStream = [System.IO.File]::OpenRead($zipPath)
+          try {
+            $sha256Bytes = $sha.ComputeHash($hashStream)
+          } finally {
+            $hashStream.Dispose()
+            $sha.Dispose()
+          }
+
+          $outStream = [System.IO.File]::Create($outExe)
+          try {
+            $stubStream = [System.IO.File]::OpenRead($stubExe)
+            try { $stubStream.CopyTo($outStream) } finally { $stubStream.Dispose() }
+            $payloadOffset = [long]$outStream.Position
+            $zipStream = [System.IO.File]::OpenRead($zipPath)
+            try { $zipStream.CopyTo($outStream) } finally { $zipStream.Dispose() }
+            $offsetBytes = [System.BitConverter]::GetBytes($payloadOffset)
+            if (-not [System.BitConverter]::IsLittleEndian) { [Array]::Reverse($offsetBytes) }
+            $magicBytes = [System.Text.Encoding]::ASCII.GetBytes('RCW3SFX2')
+            $outStream.Write($offsetBytes, 0, 8)
+            $outStream.Write($sha256Bytes, 0, 32)
+            $outStream.Write($magicBytes, 0, 8)
+          } finally {
+            $outStream.Dispose()
+          }
+          Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+          Remove-Item 'artifacts/bootstrapper-stub' -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Smoke-test WinUI 3 Single-Exe SFX & Installer Engine
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-installer/RollCall-WinUI3-Setup-x64.exe').Path
+          $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rollcall-ci-smoke-" + [Guid]::NewGuid().ToString("N"))
+          $extractDir = Join-Path $smokeRoot 'extracted'
+          $sandboxDir = Join-Path $smokeRoot 'sandbox'
+          $roster = (Resolve-Path '随机点名助手.txt').Path
+          try {
+            $p1 = Start-Process -FilePath $installer -ArgumentList @('--extract-only', "`"$extractDir`"") -Wait -PassThru
+            if ($p1.ExitCode -ne 0) { throw "SFX --extract-only failed with exit code $($p1.ExitCode)" }
+            $extractedExe = Join-Path $extractDir '随机点名助手.exe'
+            if (-not (Test-Path $extractedExe)) { throw "Missing extracted exe: $extractedExe" }
+
+            $p2 = Start-Process -FilePath $extractedExe -ArgumentList @('--smoke-installer', "`"$sandboxDir`"", '--roster', "`"$roster`"") -PassThru
+            if (-not $p2.WaitForExit(30000)) {
+              $p2.Kill($true)
+              throw "InstallerEngine smoke test timed out."
+            }
+            if ($p2.ExitCode -ne 0) {
+              $errLog = Join-Path $sandboxDir 'smoke-error.txt'
+              if (Test-Path $errLog) { Get-Content $errLog }
+              throw "InstallerEngine smoke test failed with exit code $($p2.ExitCode)"
+            }
+            if (-not (Test-Path (Join-Path $sandboxDir 'smoke-ok.txt'))) {
+              throw "Missing smoke-ok.txt marker."
+            }
+            Write-Host "SFX extract + InstallerEngine fresh/upgrade(.bak)/uninstall(keepRoster) smoke test PASSED."
+          } finally {
+            Remove-Item $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
           }
 
       - name: Verify packaged executables
@@ -121,14 +168,30 @@ jobs:
             Write-Host "=== $pkg ==="
             Get-ChildItem -Path $dir | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
           }
-          $winuiIcon = 'artifacts/RollCall-winui3-win-x64-self-contained/Assets/app.ico'
-          if (-not (Test-Path $winuiIcon)) { throw "Missing WinUI 3 icon: $winuiIcon" }
+          $requiredAssets = @(
+            'Assets/app.ico',
+            'Assets/app_icon.png',
+            'Assets/empty_roster_light.png',
+            'Assets/empty_roster_dark.png',
+            'Assets/empty_search_light.png',
+            'Assets/empty_search_dark.png'
+          )
+          foreach ($rel in $requiredAssets) {
+            $full = Join-Path 'artifacts/RollCall-winui3-win-x64-self-contained' $rel
+            if (-not (Test-Path $full)) { throw "Missing WinUI 3 asset: $full" }
+          }
+          $winuiPri = Get-ChildItem -Path 'artifacts/RollCall-winui3-win-x64-self-contained' -Filter '*.pri' -File | Where-Object { $_.Name -in @('resources.pri', '随机点名助手.pri') }
+          $allPri = Get-ChildItem -Path 'artifacts/RollCall-winui3-win-x64-self-contained' -Filter '*.pri' -Recurse -File
+          $allXbf = Get-ChildItem -Path 'artifacts/RollCall-winui3-win-x64-self-contained' -Filter '*.xbf' -Recurse -File
+          Write-Host "WinUI 3 PRI files: $($allPri.Name -join ', ')"
+          Write-Host "WinUI 3 XBF files: $($allXbf.Name -join ', ')"
+          if (-not $winuiPri) { throw "Missing WinUI 3 app PRI file (expected resources.pri or 随机点名助手.pri)" }
           $installer = 'artifacts/RollCall-winui3-win-x64-installer/RollCall-WinUI3-Setup-x64.exe'
           if (-not (Test-Path $installer)) { throw "Missing WinUI 3 installer: $installer" }
           $installerSizeMB = [math]::Round((Get-Item $installer).Length / 1MB, 2)
           Write-Host "=== RollCall-winui3-win-x64-installer ==="
           Write-Host "RollCall-WinUI3-Setup-x64.exe : $installerSizeMB MB"
-          if ((Get-Item $installer).Length -lt 1MB) { throw "Installer size unexpectedly small: $installerSizeMB MB" }
+          if ((Get-Item $installer).Length -lt 10MB) { throw "Installer size unexpectedly small: $installerSizeMB MB" }
 
       - name: Upload net40 x86 artifact
         uses: actions/upload-artifact@v4
@@ -178,6 +241,67 @@ jobs:
           name: RollCall-winui3-win-x64-installer
           path: artifacts/RollCall-winui3-win-x64-installer
           if-no-files-found: error
+
+      - name: Capture WinForms real UI screenshots (DrawToBitmap)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'artifacts/RollCall-winforms-ui-screenshots' -Force | Out-Null
+          $outDir = (Resolve-Path 'artifacts/RollCall-winforms-ui-screenshots').Path
+          $roster = (Resolve-Path '随机点名助手.txt').Path
+          $exe = (Resolve-Path 'RollCallApp.Net10/bin/Release/net10.0-windows/随机点名助手.exe').Path
+          $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "WinForms UI screenshot capture failed with exit code $($proc.ExitCode)"
+          }
+          $expected = @(
+            'winforms_main_idle.png',
+            'winforms_main_selected.png',
+            'winforms_roster_manager.png',
+            'winforms_roster_excluded_only.png',
+            'winforms_change_title.png'
+          )
+          foreach ($img in $expected) {
+            $p = Join-Path $outDir $img
+            if (-not (Test-Path $p)) { throw "Missing screenshot: $p" }
+            if ((Get-Item $p).Length -lt 1024) { throw "Screenshot too small: $p" }
+          }
+          Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Capture WinUI 3 UI screenshots (Main App + Floating Installer)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path 'artifacts/RollCall-winui3-ui-screenshots' -Force | Out-Null
+          $outDir = (Resolve-Path 'artifacts/RollCall-winui3-ui-screenshots').Path
+          $roster = (Resolve-Path '随机点名助手.txt').Path
+          $exe = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained/随机点名助手.exe').Path
+          $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -PassThru
+          if (-not $proc.WaitForExit(90000)) {
+            $proc.Kill($true)
+            Write-Host "WinUI 3 capture timed out in headless runner session."
+          } else {
+            Write-Host "WinUI 3 capture exited with code $($proc.ExitCode)"
+          }
+          Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
+          $errFile = Join-Path $outDir 'capture-error.txt'
+          if (Test-Path $errFile) {
+            Write-Host "=== WinUI 3 capture-error.txt ==="
+            Get-Content $errFile
+          }
+
+      - name: Upload WinForms UI screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-winforms-ui-screenshots
+          path: artifacts/RollCall-winforms-ui-screenshots
+          if-no-files-found: error
+
+      - name: Upload WinUI 3 UI screenshots artifact (if generated)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RollCall-winui3-ui-screenshots
+          path: artifacts/RollCall-winui3-ui-screenshots
+          if-no-files-found: ignore
 
       - name: Create Release zip archives
         if: startsWith(github.ref, 'refs/tags/v')

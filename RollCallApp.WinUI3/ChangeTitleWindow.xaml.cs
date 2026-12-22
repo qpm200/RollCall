@@ -8,20 +8,32 @@ namespace RollCallApp.WinUI3;
 public sealed partial class ChangeTitleWindow : Window
 {
     private const int WindowWidthDip = 420;
-    private const int WindowHeightDip = 156;
+    private const int WindowHeightDip = 248;
 
+    private readonly Window _owner;
+    private readonly string _defaultTitle;
     private readonly TaskCompletionSource<string?> _tcs = new();
     private bool _resultSet;
 
-    public ChangeTitleWindow(Window owner, string currentTitle)
+    public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = "随机点名助手")
     {
-        InitializeComponent();
+        _owner = owner;
+        _defaultTitle = defaultTitle;
 
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
+        InitializeComponent();
+        WindowHelper.TryApplySystemBackdrop(this);
+
+        WindowHelper.ConfigureOwnedChildWindow(
+            this,
+            owner,
+            AppTitleBar,
+            WindowWidthDip,
+            WindowHeightDip,
+            resizable: false,
+            modal: true,
+            tallTitleBar: false);
 
         var app = (App)Application.Current;
-        WindowHelper.ConfigureFixedWindow(this, WindowWidthDip, WindowHeightDip, alwaysOnTop: true, owner);
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
 
         TitleTextBox.Text = currentTitle;
@@ -32,13 +44,27 @@ public sealed partial class ChangeTitleWindow : Window
         };
 
         app.ThemeChanged += OnAppThemeChanged;
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            if (!_resultSet)
+            {
+                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+            }
+        };
+        Activated += OnWindowActivated;
         Closed += OnWindowClosed;
     }
 
     public Task<string?> ShowAndWaitAsync()
     {
+        AppWindow.Show();
         Activate();
         return _tcs.Task;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
@@ -58,6 +84,13 @@ public sealed partial class ChangeTitleWindow : Window
             Cancel();
             e.Handled = true;
         }
+    }
+
+    private void OnResetDefaultClick(object sender, RoutedEventArgs e)
+    {
+        TitleTextBox.Text = _defaultTitle;
+        TitleTextBox.Focus(FocusState.Programmatic);
+        TitleTextBox.SelectAll();
     }
 
     private void OnConfirmClick(object sender, RoutedEventArgs e) => Confirm();
@@ -80,6 +113,13 @@ public sealed partial class ChangeTitleWindow : Window
     {
         ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
         Complete(null);
+        try
+        {
+            _owner.Activate();
+        }
+        catch
+        {
+        }
     }
 
     private void Complete(string? result)
@@ -92,4 +132,8 @@ public sealed partial class ChangeTitleWindow : Window
         _resultSet = true;
         _tcs.TrySetResult(result);
     }
+
+    internal Microsoft.UI.Xaml.Controls.Grid RootElement => RootGrid;
+
+    internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
 }

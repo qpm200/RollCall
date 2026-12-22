@@ -16,19 +16,26 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
-    private const int WindowWidthDip = 520;
-    private const int WindowHeightDip = 122;
+    private const int WindowWidthDip = 500;
+    private const int WindowHeightDip = 184;
     private const string HomepageUrl = "http://hi.baidu.com/penglaoshi";
     private const string InitialDisplayText = "准备点名";
     private const string DefaultWindowTitle = "随机点名助手";
+
+    private enum ActionButtonVisualState
+    {
+        Ready,
+        Rolling,
+        Revealing
+    }
 
     private static readonly string[] DefaultStudents =
     [
         "张三", "李四", "王五", "赵六", "钱七", "孙八", "周九", "吴十"
     ];
 
-    private static readonly SolidColorBrush RollingButtonBackground = new(Color.FromArgb(255, 209, 52, 56));
-    private static readonly SolidColorBrush RollingButtonForeground = new(Colors.White);
+    private readonly SolidColorBrush _rollingButtonBackground;
+    private readonly SolidColorBrush _rollingButtonForeground;
 
     private readonly IRollCallService _rollService;
     private readonly IRosterStore _rosterStore;
@@ -38,8 +45,13 @@ public sealed partial class MainWindow : Window
     private Encoding _rosterEncoding = new UTF8Encoding(false);
     private string _rosterNewLine = "\r\n";
     private bool _rosterFileExists;
+    private bool _alwaysOnTop = true;
+    private volatile bool _reelAnimationEnabled = true;
+    private volatile bool _isRevealing;
     private bool _isSecondaryWindowOpen;
-    private bool _isClosed;
+    private Window? _activeChildWindow;
+    private volatile bool _isClosed;
+    private string _currentDisplayName = InitialDisplayText;
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
@@ -54,47 +66,75 @@ public sealed partial class MainWindow : Window
         _rosterFilePath = RosterPathResolver.ResolveInitialRosterPath();
 
         InitializeComponent();
+        WindowHelper.TryApplySystemBackdrop(this);
+
+        _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
+        _rollingButtonForeground = new SolidColorBrush(Colors.White);
 
         Title = DefaultWindowTitle;
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
+        AppTitleBar.Title = DefaultWindowTitle;
 
         LoadTitleBarIcon();
-        WindowHelper.ConfigureFixedWindow(this, WindowWidthDip, WindowHeightDip, alwaysOnTop: true);
+        WindowHelper.ConfigurePrimaryWindow(
+            this,
+            AppTitleBar,
+            WindowWidthDip,
+            WindowHeightDip,
+            alwaysOnTop: _alwaysOnTop,
+            tallTitleBar: true);
+
+        UpdatePinVisual();
+
+        _edgeAutoHide = new EdgeAutoHideController(this);
 
         _contextMenu = CreateContextMenu();
         _moreMenu = CreateContextMenu();
         RootGrid.ContextFlyout = _contextMenu;
         MoreButton.Flyout = _moreMenu;
 
+        ReelPresenter.ConfigureNameDrawMode();
+        ReelPresenter.RevealCompleted += OnReelRevealCompleted;
+
         var app = (App)Application.Current;
         app.ThemeChanged += OnAppThemeChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_isClosed)
             {
                 WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                UpdateThemeAwareVisuals();
             }
         };
 
         _rollService.NameChanged += OnNameChangedFromCore;
         LoadRosterFromDisk();
 
-        _edgeAutoHide = new EdgeAutoHideController(this);
         _edgeAutoHide.Start();
-
+        Activated += OnWindowActivated;
         Closed += OnWindowClosed;
     }
+
+    private bool ShouldUseReelAnimation =>
+        _reelAnimationEnabled && Controls.SlotReelPresenter.IsSystemAnimationsEnabled();
 
     private void LoadTitleBarIcon()
     {
         try
         {
-            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
-            if (File.Exists(iconPath))
+            string smallPng = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon_titlebar.png");
+            string pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+            string? iconPath = File.Exists(smallPng)
+                ? smallPng
+                : (File.Exists(pngPath) ? pngPath : (File.Exists(icoPath) ? icoPath : null));
+            if (iconPath is not null)
             {
-                TitleBarIcon.Source = new BitmapImage(new Uri(iconPath));
+                AppTitleBar.IconSource = new ImageIconSource
+                {
+                    ImageSource = new BitmapImage(new Uri(iconPath))
+                };
             }
         }
         catch
@@ -109,21 +149,55 @@ public sealed partial class MainWindow : Window
         var manageItem = new MenuFlyoutItem
         {
             Text = "名册管理...",
-            Icon = new FontIcon { Glyph = "\uE8FD" }
+            Icon = new FontIcon { Glyph = "\uE8FD" },
+            KeyboardAcceleratorTextOverride = "Ctrl+M"
         };
         manageItem.Click += OnManageRosterClick;
 
         var changeTitleItem = new MenuFlyoutItem
         {
-            Text = "改变标题",
-            Icon = new FontIcon { Glyph = "\uE70F" }
+            Text = "修改标题...",
+            Icon = new FontIcon { Glyph = "\uE70F" },
+            KeyboardAcceleratorTextOverride = "Ctrl+T"
         };
         changeTitleItem.Click += OnChangeTitleClick;
 
+        var pinItem = new ToggleMenuFlyoutItem
+        {
+            Text = "窗口始终置顶",
+            Icon = new FontIcon { Glyph = "\uE718" },
+            KeyboardAcceleratorTextOverride = "Alt+P",
+            IsChecked = _alwaysOnTop
+        };
+        pinItem.Click += OnTogglePinMenuItemClick;
+
+        var autoHideItem = new ToggleMenuFlyoutItem
+        {
+            Text = "贴边自动隐藏",
+            Icon = new FontIcon { Glyph = "\uE89F" },
+            IsChecked = _edgeAutoHide.IsEnabled
+        };
+        autoHideItem.Click += (_, _) => _edgeAutoHide.SetEnabled(autoHideItem.IsChecked);
+
+        var reelAnimItem = new ToggleMenuFlyoutItem
+        {
+            Text = "滚轮抽取动画",
+            Icon = new FontIcon { Glyph = "\uE895" },
+            IsChecked = _reelAnimationEnabled
+        };
+        reelAnimItem.Click += (_, _) =>
+        {
+            _reelAnimationEnabled = reelAnimItem.IsChecked;
+            if (!_rollService.IsRolling && !_isRevealing)
+            {
+                ShowStaticDisplay(_currentDisplayName, isEmptyState: _rollService.NameCount == 0 && _currentDisplayName == "暂无可抽");
+            }
+        };
+
         var themeSub = new MenuFlyoutSubItem
         {
-            Text = "深浅主题",
-            Icon = new FontIcon { Glyph = "\uE706" }
+            Text = "外观主题",
+            Icon = new FontIcon { Glyph = "\uE790" }
         };
 
         var followSystem = new RadioMenuFlyoutItem { Text = "跟随系统", GroupName = "Theme", Tag = ElementTheme.Default };
@@ -146,20 +220,45 @@ public sealed partial class MainWindow : Window
         homepageItem.Click += OnHomepageClick;
 
         menu.Items.Add(manageItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(changeTitleItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(pinItem);
+        menu.Items.Add(autoHideItem);
+        menu.Items.Add(reelAnimItem);
         menu.Items.Add(themeSub);
+        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(homepageItem);
 
         menu.Opening += (_, _) =>
         {
+            _edgeAutoHide.Pause();
+            pinItem.IsChecked = _alwaysOnTop;
+            autoHideItem.IsChecked = _edgeAutoHide.IsEnabled;
+            reelAnimItem.IsChecked = _reelAnimationEnabled;
+
             ElementTheme current = ((App)Application.Current).CurrentTheme;
             followSystem.IsChecked = current == ElementTheme.Default;
             lightItem.IsChecked = current == ElementTheme.Light;
             darkItem.IsChecked = current == ElementTheme.Dark;
         };
 
+        menu.Closed += (_, _) =>
+        {
+            if (!_isSecondaryWindowOpen && !_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        };
+
         return menu;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (!_isClosed)
+        {
+            WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
+        }
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
@@ -167,6 +266,27 @@ public sealed partial class MainWindow : Window
         if (!_isClosed)
         {
             WindowHelper.ApplyTheme(this, RootGrid, theme);
+            UpdateThemeAwareVisuals();
+        }
+    }
+
+    private void UpdateThemeAwareVisuals()
+    {
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+        DrumFadeTop.Visibility = Visibility.Collapsed;
+        DrumFadeBottom.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            string imgFile = isDark ? "empty_roster_dark.png" : "empty_roster_light.png";
+            string fullPath = Path.Combine(AppContext.BaseDirectory, "Assets", imgFile);
+            if (File.Exists(fullPath))
+            {
+                EmptyRosterImage.Source = new BitmapImage(new Uri(fullPath));
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -176,6 +296,32 @@ public sealed partial class MainWindow : Window
         {
             ((App)Application.Current).SetTheme(theme);
         }
+    }
+
+    private void OnPinButtonClick(object sender, RoutedEventArgs e) => ToggleAlwaysOnTop();
+
+    private void OnTogglePinMenuItemClick(object sender, RoutedEventArgs e) => ToggleAlwaysOnTop();
+
+    private void OnTogglePinAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        ToggleAlwaysOnTop();
+        args.Handled = true;
+    }
+
+    private void ToggleAlwaysOnTop()
+    {
+        _alwaysOnTop = !_alwaysOnTop;
+        WindowHelper.SetAlwaysOnTop(this, _alwaysOnTop);
+        UpdatePinVisual();
+    }
+
+    private void UpdatePinVisual()
+    {
+        PinIconActive.Visibility = _alwaysOnTop ? Visibility.Visible : Visibility.Collapsed;
+        PinIconInactive.Visibility = _alwaysOnTop ? Visibility.Collapsed : Visibility.Visible;
+
+        string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
+        ToolTipService.SetToolTip(PinButton, tip);
     }
 
     private void LoadRosterFromDisk()
@@ -195,28 +341,105 @@ public sealed partial class MainWindow : Window
             _rollService.LoadNames(DefaultStudents);
         }
 
+        RefreshReelPools();
         UpdateRosterCountBadge();
+        ShowStaticDisplay(
+            _rollService.NameCount == 0 ? "暂无可抽" : InitialDisplayText,
+            isEmptyState: _rollService.NameCount == 0);
+    }
+
+    private void RefreshReelPools()
+    {
+        IEnumerable<string> activeNames = _rollService.GetRoster()
+            .Where(e => !e.IsExcluded && !string.IsNullOrWhiteSpace(e.Name))
+            .Select(e => e.Name);
+        ReelPresenter.UpdatePools(activeNames);
     }
 
     private void UpdateRosterCountBadge()
     {
-        RosterCountText.Text = $"{_rollService.NameCount}/{_rollService.TotalRosterCount}";
+        int active = _rollService.NameCount;
+        int total = _rollService.TotalRosterCount;
+        AppTitleBar.Subtitle = $"{active}/{total} 可抽";
+        ToolTipService.SetToolTip(AppTitleBar, $"当前可抽取 {active} 人，总名册 {total} 人");
     }
 
-    private void UpdateActionButtonState(bool isRolling)
+    private void ShowStaticDisplay(string text, bool isEmptyState = false)
     {
-        if (isRolling)
+        _currentDisplayName = text;
+        DisplayNameText.Text = text;
+
+        if (isEmptyState)
         {
-            ActionButton.Content = "停";
-            ActionButton.Background = RollingButtonBackground;
-            ActionButton.Foreground = RollingButtonForeground;
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ReelPresenter.Visibility = Visibility.Collapsed;
+            DrumFadeTop.Visibility = Visibility.Collapsed;
+            DrumFadeBottom.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            EmptyRosterOverlay.Visibility = Visibility.Visible;
+            return;
+        }
+
+        EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+        if (ShouldUseReelAnimation && ReelPresenter.CanDisplayAsReels(text))
+        {
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            DrumFadeTop.Visibility = Visibility.Collapsed;
+            DrumFadeBottom.Visibility = Visibility.Collapsed;
+            ReelPresenter.SetStaticText(text);
         }
         else
         {
-            ActionButton.Content = "点";
-            ActionButton.ClearValue(Control.BackgroundProperty);
-            ActionButton.ClearValue(Control.ForegroundProperty);
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ReelPresenter.Visibility = Visibility.Collapsed;
+            DrumFadeTop.Visibility = Visibility.Collapsed;
+            DrumFadeBottom.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Visible;
         }
+    }
+
+    private void UpdateActionButtonState(ActionButtonVisualState state)
+    {
+        switch (state)
+        {
+            case ActionButtonVisualState.Rolling:
+                ActionButton.IsEnabled = true;
+                ActionButtonIcon.Visibility = Visibility.Visible;
+                ActionButtonIcon.Glyph = "\uE71A";
+                ActionButtonText.Text = "停止";
+                ActionButton.Background = _rollingButtonBackground;
+                ActionButton.Foreground = _rollingButtonForeground;
+                break;
+
+            case ActionButtonVisualState.Revealing:
+                ActionButton.IsEnabled = false;
+                ActionButtonIcon.Visibility = Visibility.Collapsed;
+                ActionButtonText.Text = "揭晓中…";
+                ActionButton.ClearValue(Control.BackgroundProperty);
+                ActionButton.ClearValue(Control.ForegroundProperty);
+                break;
+
+            default:
+                ActionButton.IsEnabled = true;
+                ActionButtonIcon.Visibility = Visibility.Visible;
+                ActionButtonIcon.Glyph = "\uE768";
+                ActionButtonText.Text = "点名";
+                ActionButton.ClearValue(Control.BackgroundProperty);
+                ActionButton.ClearValue(Control.ForegroundProperty);
+                break;
+        }
+    }
+
+    private void OnReelRevealCompleted(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        _isRevealing = false;
+        UpdateActionButtonState(ActionButtonVisualState.Ready);
     }
 
     private void OnNameChangedFromCore(string name)
@@ -226,11 +449,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_isRevealing || (_rollService.IsRolling && ShouldUseReelAnimation))
+        {
+            return;
+        }
+
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isRevealing)
             {
-                DisplayNameText.Text = name;
+                ShowStaticDisplay(name);
             }
         });
     }
@@ -244,17 +472,50 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key == VirtualKey.Space && e.OriginalSource is not Button)
         {
-            ToggleRolling();
+            if (!_isRevealing)
+            {
+                ToggleRolling();
+            }
+
             e.Handled = true;
         }
     }
 
     private void ToggleRolling()
     {
+        if (_isRevealing)
+        {
+            return;
+        }
+
         if (_rollService.IsRolling)
         {
+            bool expectReelReveal = ShouldUseReelAnimation && ReelPresenter.IsRolling;
+            if (expectReelReveal)
+            {
+                // Set before StopRolling() so synchronous NameChanged callbacks cannot race and bypass the reel reveal.
+                _isRevealing = true;
+            }
+
             _rollService.StopRolling();
-            UpdateActionButtonState(false);
+            string winner = string.IsNullOrWhiteSpace(_rollService.CurrentName)
+                ? InitialDisplayText
+                : _rollService.CurrentName;
+
+            if (expectReelReveal && ReelPresenter.CanDisplayAsReels(winner))
+            {
+                _currentDisplayName = winner;
+                DisplayNameText.Text = winner;
+                UpdateActionButtonState(ActionButtonVisualState.Revealing);
+                ReelPresenter.StopWithTarget(winner);
+            }
+            else
+            {
+                _isRevealing = false;
+                ShowStaticDisplay(winner);
+                UpdateActionButtonState(ActionButtonVisualState.Ready);
+            }
+
             return;
         }
 
@@ -264,8 +525,41 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _rollService.StartRolling();
-        UpdateActionButtonState(_rollService.IsRolling);
+        if (ShouldUseReelAnimation)
+        {
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            DrumFadeTop.Visibility = Visibility.Collapsed;
+            DrumFadeBottom.Visibility = Visibility.Collapsed;
+            ReelPresenter.StartRolling();
+            _rollService.StartRolling();
+            UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
+        }
+        else
+        {
+            _rollService.StartRolling();
+            UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
+        }
+    }
+
+    private void CancelActiveAnimationAndFinalize()
+    {
+        if (_rollService.IsRolling)
+        {
+            _rollService.StopRolling();
+        }
+
+        if (_isRevealing || ReelPresenter.IsBusy)
+        {
+            _isRevealing = false;
+            string settled = !string.IsNullOrWhiteSpace(_rollService.CurrentName)
+                ? _rollService.CurrentName
+                : _currentDisplayName;
+            ShowStaticDisplay(settled, isEmptyState: _rollService.NameCount == 0 && settled == "暂无可抽");
+        }
+
+        UpdateActionButtonState(ActionButtonVisualState.Ready);
     }
 
     private async Task ShowEmptyRosterAlertAsync()
@@ -278,8 +572,8 @@ public sealed partial class MainWindow : Window
         string text = _rollService.TotalRosterCount > 0
             ? "当前所有学生均已被划掉，请在“名册管理”中恢复后再点名。"
             : "学生名单为空，请先检查名单文件。";
-        DisplayNameText.Text = "暂无可抽";
-        ToolTipService.SetToolTip(DisplayNameText, text);
+        ShowStaticDisplay("暂无可抽", isEmptyState: true);
+        ToolTipService.SetToolTip(NameCardBorder, text);
 
         if (_rollService.TotalRosterCount > 0)
         {
@@ -289,7 +583,25 @@ public sealed partial class MainWindow : Window
 
     private async void OnManageRosterClick(object sender, RoutedEventArgs e)
     {
-        await OpenRosterManagerAsync(null);
+        try
+        {
+            await OpenRosterManagerAsync(null);
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnManageRosterAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        try
+        {
+            await OpenRosterManagerAsync(null);
+        }
+        catch
+        {
+        }
     }
 
     private async Task OpenRosterManagerAsync(string? noticeMessage)
@@ -299,11 +611,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_rollService.IsRolling)
-        {
-            _rollService.StopRolling();
-            UpdateActionButtonState(false);
-        }
+        CancelActiveAnimationAndFinalize();
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
@@ -315,27 +623,39 @@ public sealed partial class MainWindow : Window
                 _rosterFilePath,
                 _rosterFileExists,
                 noticeMessage);
+            _activeChildWindow = managerWindow;
 
             RosterEntry[]? updated = await managerWindow.ShowAndWaitAsync();
-            if (updated is null)
+            if (_isClosed || updated is null)
             {
                 return;
             }
 
             _rollService.LoadRoster(updated);
+            RefreshReelPools();
             UpdateRosterCountBadge();
 
-            if (DisplayNameText.Text != InitialDisplayText &&
-                (_rollService.NameCount == 0 || !updated.Any(entry => !entry.IsExcluded && entry.Name == DisplayNameText.Text)))
+            if (_rollService.NameCount == 0)
             {
-                DisplayNameText.Text = InitialDisplayText;
-                ToolTipService.SetToolTip(DisplayNameText, null);
+                ShowStaticDisplay("暂无可抽", isEmptyState: true);
+            }
+            else if (_currentDisplayName != InitialDisplayText &&
+                     !updated.Any(entry => !entry.IsExcluded && entry.Name == _currentDisplayName))
+            {
+                ShowStaticDisplay(InitialDisplayText);
+                ToolTipService.SetToolTip(NameCardBorder, null);
+            }
+            else if (_currentDisplayName == "暂无可抽")
+            {
+                ShowStaticDisplay(InitialDisplayText);
+                ToolTipService.SetToolTip(NameCardBorder, null);
             }
 
             SaveRosterWithFallback(updated);
         }
         finally
         {
+            _activeChildWindow = null;
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {
@@ -364,7 +684,7 @@ public sealed partial class MainWindow : Window
                     _rosterStore.SaveRoster(localFallbackPath, updated, _rosterEncoding, _rosterNewLine);
                     _rosterFilePath = localFallbackPath;
                     _rosterFileExists = true;
-                    ToolTipService.SetToolTip(RosterCountText, $"安装目录只读，名单已保存至：{localFallbackPath}");
+                    ToolTipService.SetToolTip(AppTitleBar, $"安装目录只读，名单已保存至：{localFallbackPath}");
                     return;
                 }
                 catch
@@ -372,11 +692,60 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            ToolTipService.SetToolTip(RosterCountText, $"名册已在当前会话生效，但写回文件失败：{ex.Message}");
+            string errMsg = $"名册已在当前会话生效，但写回文件失败：{ex.Message}";
+            AppTitleBar.Subtitle = $"{_rollService.NameCount}/{_rollService.TotalRosterCount} 可抽 · 保存失败";
+            ToolTipService.SetToolTip(AppTitleBar, errMsg);
+            _ = ShowSaveErrorNoticeAsync(errMsg);
+        }
+    }
+
+    private async Task ShowSaveErrorNoticeAsync(string message)
+    {
+        if (_isClosed || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "名册保存失败",
+                Content = message,
+                CloseButtonText = "知道了",
+                XamlRoot = RootGrid.XamlRoot
+            };
+            await dialog.ShowAsync();
+        }
+        catch
+        {
         }
     }
 
     private async void OnChangeTitleClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await OpenChangeTitleDialogAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnChangeTitleAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        try
+        {
+            await OpenChangeTitleDialogAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task OpenChangeTitleDialogAsync()
     {
         if (_isSecondaryWindowOpen || _isClosed)
         {
@@ -387,16 +756,19 @@ public sealed partial class MainWindow : Window
         _edgeAutoHide.Pause();
         try
         {
-            var dialog = new ChangeTitleWindow(this, Title);
+            var dialog = new ChangeTitleWindow(this, Title, DefaultWindowTitle);
+            _activeChildWindow = dialog;
             string? newTitle = await dialog.ShowAndWaitAsync();
-            if (newTitle is not null)
+            if (!_isClosed && newTitle is not null)
             {
-                Title = newTitle;
-                TitleBarText.Text = newTitle;
+                string trimmed = string.IsNullOrWhiteSpace(newTitle) ? DefaultWindowTitle : newTitle.Trim();
+                Title = trimmed;
+                AppTitleBar.Title = trimmed;
             }
         }
         finally
         {
+            _activeChildWindow = null;
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {
@@ -422,9 +794,54 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _isRevealing = false;
+        ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
+        ReelPresenter.ForceCompleteTo(string.Empty);
+        _activeChildWindow?.Close();
+        _activeChildWindow = null;
         _edgeAutoHide.Dispose();
         _rollService.NameChanged -= OnNameChangedFromCore;
         ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
         _rollService.StopRolling();
+    }
+
+    internal Grid RootElement => RootGrid;
+
+    internal void PauseEdgeAutoHide() => _edgeAutoHide.Pause();
+
+    internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+
+    internal void SetPreviewState(
+        string displayName,
+        bool isRolling,
+        int activeCount,
+        int totalCount,
+        bool showEmptyState = false)
+    {
+        _isRevealing = false;
+        AppTitleBar.Subtitle = $"{activeCount}/{totalCount} 可抽";
+        UpdateThemeAwareVisuals();
+
+        if (showEmptyState)
+        {
+            ShowStaticDisplay("暂无可抽", isEmptyState: true);
+            UpdateActionButtonState(ActionButtonVisualState.Ready);
+            return;
+        }
+
+        if (isRolling)
+        {
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            DrumFadeTop.Visibility = Visibility.Collapsed;
+            DrumFadeBottom.Visibility = Visibility.Collapsed;
+            ReelPresenter.SetPreviewRollingFrame(displayName);
+            UpdateActionButtonState(ActionButtonVisualState.Rolling);
+            return;
+        }
+
+        ShowStaticDisplay(displayName, isEmptyState: false);
+        UpdateActionButtonState(ActionButtonVisualState.Ready);
     }
 }

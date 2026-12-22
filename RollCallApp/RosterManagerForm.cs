@@ -103,7 +103,7 @@ namespace RollCallApp
                 Height = 30,
                 BackColor = SummaryBgColor,
                 BorderStyle = BorderStyle.FixedSingle,
-                TextAlign = ContentAlignment.MiddleCenter,
+                TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
                 Font = _summaryFont
             };
             this.Controls.Add(_lblSummary);

@@ -1,0 +1,792 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="RollCallApp.WinUI3.Setup.InstallerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:RollCallApp.WinUI3.Controls"
+    Title="随机点名助手 安装向导">
+
+    <Grid
+        x:Name="RootCanvas"
+        Background="#01000000">
+
+        <!-- Capture-only simulated Windows 11 desktop backdrop (ALWAYS Collapsed at runtime!) -->
+        <Grid
+            x:Name="CaptureWallpaperLayer"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Border x:Name="CaptureWallpaperBase" />
+        </Grid>
+
+        <!-- Pure transparent layout ensemble floating directly over desktop -->
+        <Grid Padding="28,22,28,26">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="56" />
+            </Grid.RowDefinitions>
+
+            <!-- TOP: Minimal 5-Dot Morphing Stepper + Single Floating Close Orb -->
+            <Grid Grid.Row="0">
+                <StackPanel
+                    x:Name="DotStepperPanel"
+                    Orientation="Horizontal"
+                    Spacing="10"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                    <Border x:Name="Dot0" Width="30" Height="8" CornerRadius="4" Background="#0067C0" />
+                    <Border x:Name="Dot1" Width="8" Height="8" CornerRadius="4" Background="#380F172A" />
+                    <Border x:Name="Dot2" Width="8" Height="8" CornerRadius="4" Background="#380F172A" />
+                    <Border x:Name="Dot3" Width="8" Height="8" CornerRadius="4" Background="#380F172A" />
+                    <Border x:Name="Dot4" Width="8" Height="8" CornerRadius="4" Background="#380F172A" />
+                </StackPanel>
+
+                <Button
+                    x:Name="CloseOrbButton"
+                    Width="34"
+                    Height="34"
+                    Padding="0"
+                    CornerRadius="17"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Background="#E8FFFFFF"
+                    Foreground="#334155"
+                    BorderBrush="#140F172A"
+                    BorderThickness="1"
+                    ToolTipService.ToolTip="关闭"
+                    AutomationProperties.Name="关闭"
+                    Click="OnCloseButtonClick">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                </Button>
+            </Grid>
+
+            <!-- CENTER STAGE: 5 Ultra-Minimal Floating Steps + Uninstall View -->
+            <Grid x:Name="StageHost" Grid.Row="1">
+
+                <!-- STEP 1: Naked Icon + 4-Char Title + Pure-White Floating Path Capsule -->
+                <StackPanel
+                    x:Name="Step0Panel"
+                    Spacing="20"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="Step0Transform" />
+                    </StackPanel.RenderTransform>
+
+                    <Image
+                        x:Name="Step0AppIcon"
+                        Width="88"
+                        Height="88"
+                        Stretch="Uniform"
+                        HorizontalAlignment="Center" />
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="Step0TitleShadow"
+                            Text="安装位置"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#2E0F2348"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            x:Name="Step0Title"
+                            Text="安装位置"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#0F172A" />
+                    </Grid>
+
+                    <!-- Single Floating Pure-White Path Capsule -->
+                    <Grid Width="500" Height="56">
+                        <Border
+                            CornerRadius="28"
+                            Background="#240A1A3A"
+                            Margin="6,10,6,-4"
+                            IsHitTestVisible="False" />
+                        <Border
+                            CornerRadius="28"
+                            Background="#FFFFFF"
+                            BorderBrush="#160F172A"
+                            BorderThickness="1"
+                            Padding="22,0,9,0">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox
+                                    x:Name="InstallPathBox"
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#141B26"
+                                    FontFamily="Consolas, Segoe UI Variable Text, Microsoft YaHei UI"
+                                    FontSize="14"
+                                    Padding="0,8"
+                                    AutomationProperties.Name="安装路径"
+                                    TextChanged="OnInstallPathTextChanged" />
+
+                                <Button
+                                    x:Name="ResetPathButton"
+                                    Grid.Column="1"
+                                    Width="38"
+                                    Height="38"
+                                    Padding="0"
+                                    CornerRadius="19"
+                                    Background="#F1F5FA"
+                                    Foreground="#475569"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed"
+                                    ToolTipService.ToolTip="恢复默认"
+                                    AutomationProperties.Name="恢复默认路径"
+                                    Click="OnResetPathClick">
+                                    <FontIcon Glyph="&#xE7A7;" FontSize="15" />
+                                </Button>
+
+                                <Button
+                                    x:Name="BrowsePathButton"
+                                    Grid.Column="2"
+                                    Width="38"
+                                    Height="38"
+                                    Padding="0"
+                                    CornerRadius="19"
+                                    Background="#F1F5FA"
+                                    Foreground="#0067C0"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="浏览文件夹"
+                                    AutomationProperties.Name="浏览安装文件夹"
+                                    Click="OnBrowsePathClick">
+                                    <FontIcon Glyph="&#xE8B7;" FontSize="16" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <Border
+                        x:Name="PathErrorPill"
+                        CornerRadius="16"
+                        Padding="14,5"
+                        Background="#FEF2F2"
+                        BorderBrush="#F6C8C8"
+                        BorderThickness="1"
+                        HorizontalAlignment="Center"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            x:Name="PathErrorText"
+                            Text=""
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="#C42B1C" />
+                    </Border>
+                </StackPanel>
+
+                <!-- STEP 2: 4-Char Title + Two Pure-White Floating Square Icon Tiles -->
+                <StackPanel
+                    x:Name="Step1Panel"
+                    Spacing="28"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="Step1Transform" />
+                    </StackPanel.RenderTransform>
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="Step1TitleShadow"
+                            Text="安装选项"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#2E0F2348"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            x:Name="Step1Title"
+                            Text="安装选项"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#0F172A" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="24" HorizontalAlignment="Center">
+                        <!-- Desktop Shortcut Floating Tile -->
+                        <ContentControl
+                            x:Name="OptDesktopTile"
+                            Width="180"
+                            Height="160"
+                            IsTabStop="True"
+                            UseSystemFocusVisuals="True"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            AutomationProperties.Name="桌面快捷方式"
+                            RenderTransformOrigin="0.5,0.5"
+                            PointerEntered="OnInteractiveTilePointerEntered"
+                            PointerExited="OnInteractiveTilePointerExited"
+                            PointerPressed="OnDesktopTilePointerPressed"
+                            KeyDown="OnDesktopTileKeyDown">
+                            <ContentControl.RenderTransform>
+                                <CompositeTransform />
+                            </ContentControl.RenderTransform>
+                            <Grid>
+                                <Border
+                                    CornerRadius="26"
+                                    Background="#240A1A3A"
+                                    Margin="8,14,8,-4"
+                                    IsHitTestVisible="False" />
+                                <Border
+                                    x:Name="OptDesktopBorder"
+                                    CornerRadius="26"
+                                    Background="#FFFFFF"
+                                    BorderBrush="#0067C0"
+                                    BorderThickness="2.2">
+                                    <Grid>
+                                        <Border
+                                            x:Name="OptDesktopCheck"
+                                            Width="22"
+                                            Height="22"
+                                            CornerRadius="11"
+                                            Background="#0067C0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="0,14,14,0">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="#FFFFFF" />
+                                        </Border>
+
+                                        <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE7F4;" FontSize="38" Foreground="#0067C0" HorizontalAlignment="Center" />
+                                            <TextBlock
+                                                Text="桌面快捷方式"
+                                                FontFamily="{StaticResource DisplayFontFamily}"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Foreground="#141B26"
+                                                HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </ContentControl>
+
+                        <!-- Start Menu Shortcut Floating Tile -->
+                        <ContentControl
+                            x:Name="OptStartMenuTile"
+                            Width="180"
+                            Height="160"
+                            IsTabStop="True"
+                            UseSystemFocusVisuals="True"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            AutomationProperties.Name="开始菜单"
+                            RenderTransformOrigin="0.5,0.5"
+                            PointerEntered="OnInteractiveTilePointerEntered"
+                            PointerExited="OnInteractiveTilePointerExited"
+                            PointerPressed="OnStartMenuTilePointerPressed"
+                            KeyDown="OnStartMenuTileKeyDown">
+                            <ContentControl.RenderTransform>
+                                <CompositeTransform />
+                            </ContentControl.RenderTransform>
+                            <Grid>
+                                <Border
+                                    CornerRadius="26"
+                                    Background="#240A1A3A"
+                                    Margin="8,14,8,-4"
+                                    IsHitTestVisible="False" />
+                                <Border
+                                    x:Name="OptStartMenuBorder"
+                                    CornerRadius="26"
+                                    Background="#FFFFFF"
+                                    BorderBrush="#0067C0"
+                                    BorderThickness="2.2">
+                                    <Grid>
+                                        <Border
+                                            x:Name="OptStartMenuCheck"
+                                            Width="22"
+                                            Height="22"
+                                            CornerRadius="11"
+                                            Background="#0067C0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="0,14,14,0">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="#FFFFFF" />
+                                        </Border>
+
+                                        <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xF0E2;" FontSize="38" Foreground="#0067C0" HorizontalAlignment="Center" />
+                                            <TextBlock
+                                                Text="开始菜单"
+                                                FontFamily="{StaticResource DisplayFontFamily}"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Foreground="#141B26"
+                                                HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </ContentControl>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- STEP 3: 4-Char Title + Single Floating URL Capsule + Tiny Status Pill -->
+                <StackPanel
+                    x:Name="Step2Panel"
+                    Spacing="22"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="Step2Transform" />
+                    </StackPanel.RenderTransform>
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="Step2TitleShadow"
+                            Text="初始名单"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#2E0F2348"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            x:Name="Step2Title"
+                            Text="初始名单"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#0F172A" />
+                    </Grid>
+
+                    <Grid Width="520" Height="56">
+                        <Border
+                            CornerRadius="28"
+                            Background="#240A1A3A"
+                            Margin="6,10,6,-4"
+                            IsHitTestVisible="False" />
+                        <Border
+                            CornerRadius="28"
+                            Background="#FFFFFF"
+                            BorderBrush="#160F172A"
+                            BorderThickness="1"
+                            Padding="22,0,9,0">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox
+                                    x:Name="RosterUrlBox"
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#141B26"
+                                    PlaceholderText="粘贴 TXT 链接（可跳过）"
+                                    FontSize="14.5"
+                                    Padding="0,8"
+                                    AutomationProperties.Name="初始名单链接或本地路径"
+                                    TextChanged="OnRosterUrlTextChanged"
+                                    KeyDown="OnRosterUrlBoxKeyDown" />
+
+                                <Button
+                                    x:Name="FetchUrlButton"
+                                    Grid.Column="1"
+                                    Width="38"
+                                    Height="38"
+                                    Padding="0"
+                                    CornerRadius="19"
+                                    Background="#F1F5FA"
+                                    Foreground="#0067C0"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="检测链接"
+                                    AutomationProperties.Name="检测链接"
+                                    Click="OnFetchUrlClick">
+                                    <FontIcon Glyph="&#xE72A;" FontSize="15" />
+                                </Button>
+
+                                <Button
+                                    x:Name="PickLocalTxtButton"
+                                    Grid.Column="2"
+                                    Width="38"
+                                    Height="38"
+                                    Padding="0"
+                                    CornerRadius="19"
+                                    Background="#F1F5FA"
+                                    Foreground="#475569"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="选择本地 TXT"
+                                    AutomationProperties.Name="选择本地 TXT 文件"
+                                    Click="OnPickLocalTxtClick">
+                                    <FontIcon Glyph="&#xE8A5;" FontSize="15" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <Grid Height="36" HorizontalAlignment="Center">
+                        <Border
+                            x:Name="RosterStatusPill"
+                            CornerRadius="18"
+                            Padding="16,6"
+                            Background="#ECFDF3"
+                            BorderBrush="#BBE5C8"
+                            BorderThickness="1"
+                            Visibility="Collapsed"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="RosterStatusText"
+                                Text=""
+                                FontSize="12.5"
+                                FontWeight="SemiBold"
+                                Foreground="#107C41" />
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <!-- STEP 4: NAKED 104px 777 Slot-Reel Percentage + Floating Light Thread + 4-Char Word -->
+                <StackPanel
+                    x:Name="Step3Panel"
+                    Spacing="14"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="Step3Transform" />
+                    </StackPanel.RenderTransform>
+
+                    <controls:SlotReelPresenter
+                        x:Name="InstallReelPresenter"
+                        Width="640"
+                        Height="226" />
+
+                    <Border
+                        x:Name="ProgressThreadTrack"
+                        Width="240"
+                        Height="4"
+                        CornerRadius="2"
+                        Background="#220F172A"
+                        HorizontalAlignment="Center">
+                        <Border
+                            x:Name="ProgressThreadFill"
+                            Width="0"
+                            Height="4"
+                            CornerRadius="2"
+                            HorizontalAlignment="Left"
+                            Background="#0067C0" />
+                    </Border>
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="InstallStageWordShadow"
+                            Text="准备安装"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="13.5"
+                            FontWeight="SemiBold"
+                            Foreground="#280F2348"
+                            Margin="0,1.5,0,0" />
+                        <TextBlock
+                            x:Name="InstallStageWord"
+                            Text="准备安装"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="13.5"
+                            FontWeight="SemiBold"
+                            Foreground="#8C0F172A" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- STEP 5: Naked Lit Icon + Golden Sparkles + 4-Char Title + Floating Launch Pill -->
+                <StackPanel
+                    x:Name="Step4Panel"
+                    Spacing="22"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="Step4Transform" />
+                    </StackPanel.RenderTransform>
+
+                    <Grid Width="136" Height="112" HorizontalAlignment="Center">
+                        <Image
+                            x:Name="Step4AppIcon"
+                            Width="96"
+                            Height="96"
+                            Stretch="Uniform"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+
+                        <Path
+                            x:Name="DoneSparklePrimary"
+                            Data="M 12,0 L 14.8,9.2 L 24,12 L 14.8,14.8 L 12,24 L 9.2,14.8 L 0,12 L 9.2,9.2 Z"
+                            Fill="#FFB81C"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,2,4,0"
+                            RenderTransformOrigin="0.5,0.5">
+                            <Path.RenderTransform>
+                                <CompositeTransform x:Name="SparklePrimaryTransform" />
+                            </Path.RenderTransform>
+                        </Path>
+
+                        <Path
+                            x:Name="DoneSparkleSecondary"
+                            Data="M 8,0 L 9.8,6.2 L 16,8 L 9.8,9.8 L 8,16 L 6.2,9.8 L 0,8 L 6.2,6.2 Z"
+                            Fill="#38A2FF"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom"
+                            Margin="8,0,0,8"
+                            RenderTransformOrigin="0.5,0.5">
+                            <Path.RenderTransform>
+                                <CompositeTransform x:Name="SparkleSecondaryTransform" />
+                            </Path.RenderTransform>
+                        </Path>
+                    </Grid>
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="Step4TitleShadow"
+                            Text="安装完成"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#2E0F2348"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            x:Name="Step4Title"
+                            Text="安装完成"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#0F172A" />
+                    </Grid>
+
+                    <!-- Single Floating Pure-White Launch Toggle Capsule -->
+                    <ContentControl
+                        x:Name="LaunchNowPill"
+                        Height="50"
+                        HorizontalAlignment="Center"
+                        IsTabStop="True"
+                        UseSystemFocusVisuals="True"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
+                        AutomationProperties.Name="立即启动"
+                        RenderTransformOrigin="0.5,0.5"
+                        PointerEntered="OnInteractiveTilePointerEntered"
+                        PointerExited="OnInteractiveTilePointerExited"
+                        PointerPressed="OnLaunchNowPillPointerPressed"
+                        KeyDown="OnLaunchNowPillKeyDown">
+                        <ContentControl.RenderTransform>
+                            <CompositeTransform />
+                        </ContentControl.RenderTransform>
+                        <Grid>
+                            <Border
+                                CornerRadius="25"
+                                Background="#240A1A3A"
+                                Margin="6,10,6,-4"
+                                IsHitTestVisible="False" />
+                            <Border
+                                CornerRadius="25"
+                                Background="#FFFFFF"
+                                BorderBrush="#160F172A"
+                                BorderThickness="1"
+                                Padding="24,0,14,0">
+                                <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="立即启动"
+                                        FontFamily="{StaticResource DisplayFontFamily}"
+                                        FontSize="15"
+                                        FontWeight="SemiBold"
+                                        Foreground="#141B26"
+                                        VerticalAlignment="Center" />
+                                    <Border
+                                        x:Name="LaunchSwitchTrack"
+                                        Width="46"
+                                        Height="26"
+                                        CornerRadius="13"
+                                        Background="#0067C0"
+                                        VerticalAlignment="Center">
+                                        <Border
+                                            x:Name="LaunchSwitchThumb"
+                                            Width="20"
+                                            Height="20"
+                                            CornerRadius="10"
+                                            Background="#FFFFFF"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="3,0,0,0">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform x:Name="LaunchSwitchThumbTx" X="20" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ContentControl>
+                </StackPanel>
+
+                <!-- UNINSTALL MODE: Equally Ultra-Minimal -->
+                <StackPanel
+                    x:Name="UninstallPanel"
+                    Spacing="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    RenderTransformOrigin="0.5,0.5">
+                    <StackPanel.RenderTransform>
+                        <CompositeTransform x:Name="UninstallTransform" />
+                    </StackPanel.RenderTransform>
+
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="UninstallTitleShadow"
+                            Text="卸载应用"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#2E0F2348"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            x:Name="UninstallTitle"
+                            Text="卸载应用"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="30"
+                            FontWeight="Bold"
+                            Foreground="#0F172A" />
+                    </Grid>
+
+                    <ContentControl
+                        x:Name="KeepRosterPill"
+                        Height="52"
+                        HorizontalAlignment="Center"
+                        IsTabStop="True"
+                        UseSystemFocusVisuals="True"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
+                        AutomationProperties.Name="保留名单"
+                        RenderTransformOrigin="0.5,0.5"
+                        PointerEntered="OnInteractiveTilePointerEntered"
+                        PointerExited="OnInteractiveTilePointerExited"
+                        PointerPressed="OnKeepRosterPillPointerPressed"
+                        KeyDown="OnKeepRosterPillKeyDown">
+                        <ContentControl.RenderTransform>
+                            <CompositeTransform />
+                        </ContentControl.RenderTransform>
+                        <Grid>
+                            <Border
+                                CornerRadius="26"
+                                Background="#240A1A3A"
+                                Margin="6,10,6,-4"
+                                IsHitTestVisible="False" />
+                            <Border
+                                CornerRadius="26"
+                                Background="#FFFFFF"
+                                BorderBrush="#160F172A"
+                                BorderThickness="1"
+                                Padding="24,0,14,0">
+                                <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="保留名单"
+                                        FontFamily="{StaticResource DisplayFontFamily}"
+                                        FontSize="15"
+                                        FontWeight="SemiBold"
+                                        Foreground="#141B26"
+                                        VerticalAlignment="Center" />
+                                    <Border
+                                        x:Name="KeepRosterSwitchTrack"
+                                        Width="46"
+                                        Height="26"
+                                        CornerRadius="13"
+                                        Background="#0067C0"
+                                        VerticalAlignment="Center">
+                                        <Border
+                                            Width="20"
+                                            Height="20"
+                                            CornerRadius="10"
+                                            Background="#FFFFFF"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="3,0,0,0">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform x:Name="KeepRosterThumbTx" X="20" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ContentControl>
+                </StackPanel>
+            </Grid>
+
+            <!-- BOTTOM: Standalone Floating Pill Buttons (ZERO wrapper bar!) -->
+            <StackPanel
+                Grid.Row="2"
+                Orientation="Horizontal"
+                Spacing="12"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+                <Button
+                    x:Name="BackButton"
+                    Content="上一步"
+                    Height="44"
+                    Padding="24,0"
+                    CornerRadius="22"
+                    Background="#FFFFFF"
+                    Foreground="#1E293B"
+                    BorderBrush="#160F172A"
+                    BorderThickness="1"
+                    FontFamily="{StaticResource DisplayFontFamily}"
+                    FontSize="14"
+                    FontWeight="Medium"
+                    Visibility="Collapsed"
+                    Click="OnBackClick" />
+
+                <Button
+                    x:Name="SkipButton"
+                    Content="跳过"
+                    Height="44"
+                    Padding="20,0"
+                    CornerRadius="22"
+                    Background="Transparent"
+                    Foreground="#B00F172A"
+                    BorderThickness="0"
+                    FontFamily="{StaticResource DisplayFontFamily}"
+                    FontSize="14"
+                    FontWeight="Medium"
+                    Visibility="Collapsed"
+                    Click="OnSkipClick" />
+
+                <Button
+                    x:Name="PrimaryActionButton"
+                    Content="下一步"
+                    Height="44"
+                    MinWidth="132"
+                    Padding="32,0"
+                    CornerRadius="22"
+                    Background="#0067C0"
+                    Foreground="#FFFFFF"
+                    BorderThickness="0"
+                    FontFamily="{StaticResource DisplayFontFamily}"
+                    FontSize="14.5"
+                    FontWeight="SemiBold"
+                    Click="OnPrimaryActionClick" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

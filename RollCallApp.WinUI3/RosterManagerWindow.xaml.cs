@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Models;
 using RollCallCore;
@@ -10,14 +12,18 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class RosterManagerWindow : Window
 {
-    private const int WindowWidthDip = 440;
-    private const int WindowHeightDip = 590;
+    private const int WindowWidthDip = 480;
+    private const int WindowHeightDip = 640;
+    private const int MinWindowWidthDip = 420;
+    private const int MinWindowHeightDip = 480;
 
+    private readonly Window _owner;
     private readonly string _rosterFilePath;
     private readonly List<RosterItemViewModel> _allItems;
     private readonly ObservableCollection<RosterItemViewModel> _visibleItems = [];
     private readonly TaskCompletionSource<RosterEntry[]?> _tcs = new();
     private bool _resultSet;
+    private bool _emptyStateIsSearch;
 
     public RosterManagerWindow(
         Window owner,
@@ -26,29 +32,38 @@ public sealed partial class RosterManagerWindow : Window
         bool fileExists,
         string? noticeMessage = null)
     {
+        _owner = owner;
         _rosterFilePath = rosterFilePath;
 
         InitializeComponent();
+        WindowHelper.TryApplySystemBackdrop(this);
 
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
+        WindowHelper.ConfigureOwnedChildWindow(
+            this,
+            owner,
+            AppTitleBar,
+            WindowWidthDip,
+            WindowHeightDip,
+            resizable: true,
+            modal: true,
+            tallTitleBar: true,
+            minWidthDip: MinWindowWidthDip,
+            minHeightDip: MinWindowHeightDip);
 
         var app = (App)Application.Current;
-        WindowHelper.ConfigureFixedWindow(this, WindowWidthDip, WindowHeightDip, alwaysOnTop: true, owner);
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
-        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
 
         _allItems = entries
             .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Name))
-            .Select((e, index) => new RosterItemViewModel(index, e.Name.Trim(), e.IsExcluded, isDark))
+            .Select((e, index) => new RosterItemViewModel(index, e.Name.Trim(), e.IsExcluded))
             .ToList();
 
-        FileChipText.Text = Path.GetFileName(_rosterFilePath);
-        ToolTipService.SetToolTip(FileChipButton, $"点击在文件资源管理器中定位：\n{_rosterFilePath}");
+        AppTitleBar.Subtitle = Path.GetFileName(_rosterFilePath);
+        ToolTipService.SetToolTip(OpenFolderButton, $"在文件资源管理器中定位：\n{_rosterFilePath}");
 
         HintText.Text = fileExists
-            ? "点击姓名可划掉/恢复 · 保存后以 # 注释写回原名单文件"
-            : "点击姓名可划掉/恢复 · 保存后将生成并写入名单文件";
+            ? "点击学生行即可划掉/恢复 · 保存后以 # 注释写回原名单文件"
+            : "点击学生行即可划掉/恢复 · 保存后将生成并写入名单文件";
 
         if (!string.IsNullOrWhiteSpace(noticeMessage))
         {
@@ -59,7 +74,15 @@ public sealed partial class RosterManagerWindow : Window
         RosterListView.ItemsSource = _visibleItems;
 
         app.ThemeChanged += OnAppThemeChanged;
-        RootGrid.ActualThemeChanged += (_, _) => RefreshThemeBrushes();
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            if (!_resultSet)
+            {
+                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                UpdateEmptyIllustration();
+            }
+        };
+        Activated += OnWindowActivated;
         Closed += OnWindowClosed;
 
         ApplyFilter();
@@ -68,28 +91,36 @@ public sealed partial class RosterManagerWindow : Window
 
     public Task<RosterEntry[]?> ShowAndWaitAsync()
     {
+        AppWindow.Show();
         Activate();
         return _tcs.Task;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
     {
         WindowHelper.ApplyTheme(this, RootGrid, theme);
-        RefreshThemeBrushes();
+        UpdateEmptyIllustration();
     }
 
-    private void RefreshThemeBrushes()
+    private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        ElementTheme theme = ((App)Application.Current).CurrentTheme;
-        bool isDark = WindowHelper.IsDarkTheme(RootGrid, theme);
-        foreach (RosterItemViewModel item in _allItems)
-        {
-            item.UpdateTheme(isDark);
-        }
+        ApplyFilter();
     }
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
+        ApplyFilter();
+    }
+
+    private void OnClearFilterClick(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = string.Empty;
+        OnlyExcludedToggle.IsChecked = false;
         ApplyFilter();
     }
 
@@ -115,6 +146,61 @@ public sealed partial class RosterManagerWindow : Window
 
             _visibleItems.Add(item);
         }
+
+        UpdateEmptyState(keyword, onlyExcluded);
+    }
+
+    private void UpdateEmptyState(string keyword, bool onlyExcluded)
+    {
+        bool isEmpty = _visibleItems.Count == 0;
+        EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        if (!isEmpty)
+        {
+            return;
+        }
+
+        _emptyStateIsSearch = keyword.Length > 0;
+        ClearFilterButton.Visibility = (keyword.Length > 0 || onlyExcluded)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (onlyExcluded && keyword.Length == 0)
+        {
+            EmptyStateText.Text = "当前没有已划掉的学生";
+        }
+        else if (keyword.Length > 0)
+        {
+            EmptyStateText.Text = $"没有找到匹配“{keyword}”的学生";
+        }
+        else
+        {
+            EmptyStateText.Text = "名册为空";
+        }
+
+        UpdateEmptyIllustration();
+    }
+
+    private void UpdateEmptyIllustration()
+    {
+        try
+        {
+            bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+            string fileName = (_emptyStateIsSearch, isDark) switch
+            {
+                (true, true) => "empty_search_dark.png",
+                (true, false) => "empty_search_light.png",
+                (false, true) => "empty_roster_dark.png",
+                (false, false) => "empty_roster_light.png"
+            };
+            string fullPath = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
+            if (File.Exists(fullPath))
+            {
+                EmptyStateImage.Source = new BitmapImage(new Uri(fullPath));
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void OnRosterItemClick(object sender, ItemClickEventArgs e)
@@ -130,6 +216,7 @@ public sealed partial class RosterManagerWindow : Window
         if (OnlyExcludedToggle.IsChecked == true && !item.IsExcluded)
         {
             _visibleItems.Remove(item);
+            UpdateEmptyState(SearchBox.Text.Trim(), onlyExcluded: true);
         }
     }
 
@@ -163,22 +250,34 @@ public sealed partial class RosterManagerWindow : Window
     {
         try
         {
+            string explorerPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "explorer.exe");
+            if (!File.Exists(explorerPath))
+            {
+                return;
+            }
+
             if (File.Exists(_rosterFilePath))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_rosterFilePath}\"")
+                var psi = new ProcessStartInfo(explorerPath)
                 {
-                    UseShellExecute = true
-                });
+                    UseShellExecute = false
+                };
+                psi.ArgumentList.Add($"/select,{_rosterFilePath}");
+                Process.Start(psi);
             }
             else
             {
                 string? dir = Path.GetDirectoryName(_rosterFilePath);
                 if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                 {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+                    var psi = new ProcessStartInfo(explorerPath)
                     {
-                        UseShellExecute = true
-                    });
+                        UseShellExecute = false
+                    };
+                    psi.ArgumentList.Add(dir);
+                    Process.Start(psi);
                 }
             }
         }
@@ -187,7 +286,29 @@ public sealed partial class RosterManagerWindow : Window
         }
     }
 
-    private void OnSaveClick(object sender, RoutedEventArgs e)
+    private void OnFindAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        SearchBox.Focus(FocusState.Programmatic);
+        args.Handled = true;
+    }
+
+    private void OnSaveAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        SaveAndClose();
+    }
+
+    private void OnEscapeAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        CancelAndClose();
+    }
+
+    private void OnSaveClick(object sender, RoutedEventArgs e) => SaveAndClose();
+
+    private void OnCancelClick(object sender, RoutedEventArgs e) => CancelAndClose();
+
+    private void SaveAndClose()
     {
         RosterEntry[] result = _allItems
             .Select(item => new RosterEntry(item.Name, item.IsExcluded))
@@ -196,7 +317,7 @@ public sealed partial class RosterManagerWindow : Window
         Close();
     }
 
-    private void OnCancelClick(object sender, RoutedEventArgs e)
+    private void CancelAndClose()
     {
         Complete(null);
         Close();
@@ -206,6 +327,13 @@ public sealed partial class RosterManagerWindow : Window
     {
         ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
         Complete(null);
+        try
+        {
+            _owner.Activate();
+        }
+        catch
+        {
+        }
     }
 
     private void Complete(RosterEntry[]? result)
@@ -217,5 +345,16 @@ public sealed partial class RosterManagerWindow : Window
 
         _resultSet = true;
         _tcs.TrySetResult(result);
+    }
+
+    internal Grid RootElement => RootGrid;
+
+    internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+
+    internal void SetFilterForCapture(string keyword, bool onlyExcluded)
+    {
+        SearchBox.Text = keyword;
+        OnlyExcludedToggle.IsChecked = onlyExcluded;
+        ApplyFilter();
     }
 }
