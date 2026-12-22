@@ -40,7 +40,7 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.0.0";
+    public const string AppVersion = "3.0.1";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";
@@ -204,7 +204,17 @@ internal static class InstallerEngine
             string? registered = ReadRegisteredInstallLocation();
             if (!string.IsNullOrWhiteSpace(registered))
             {
-                string normReg = Path.GetFullPath(registered.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string normReg;
+                try
+                {
+                    normReg = Path.GetFullPath(registered.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                }
+                catch
+                {
+                    error = "注册表中的安装位置格式异常，已拒绝卸载";
+                    return false;
+                }
+
                 if (!string.Equals(normReg, normalizedDir, StringComparison.OrdinalIgnoreCase))
                 {
                     error = "卸载目录与系统注册位置不一致，已拒绝操作";
@@ -230,6 +240,7 @@ internal static class InstallerEngine
             HttpResponseMessage? response = null;
             try
             {
+                bool exceededRedirects = false;
                 for (int hop = 0; hop <= MaxRedirects; hop++)
                 {
                     response?.Dispose();
@@ -237,6 +248,12 @@ internal static class InstallerEngine
 
                     if ((int)response.StatusCode is >= 300 and <= 399 && response.Headers.Location is Uri location)
                     {
+                        if (hop == MaxRedirects)
+                        {
+                            exceededRedirects = true;
+                            break;
+                        }
+
                         Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
                         if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
                         {
@@ -253,6 +270,11 @@ internal static class InstallerEngine
                     }
 
                     break;
+                }
+
+                if (exceededRedirects)
+                {
+                    return new RosterPreviewResult(false, "重定向次数过多", null, [], "url");
                 }
 
                 if (response is null || !response.IsSuccessStatusCode)
@@ -381,7 +403,11 @@ internal static class InstallerEngine
         string payloadDir = Path.GetFullPath(options.PayloadDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string targetExe = Path.Combine(targetDir, AppExeName);
         string targetRoster = Path.Combine(targetDir, RosterFileName);
+        string targetRosterBak = Path.Combine(targetDir, RosterBackupFileName);
+        string manifestPath = Path.Combine(targetDir, InstallManifestFileName);
         var createdNewFiles = new List<string>();
+        var overwrittenBackups = new List<(string OriginalPath, string BackupPath)>();
+        string rollbackBackupDir = Path.Combine(Path.GetTempPath(), $"rollcall-rollback-{Guid.NewGuid():N}");
         bool targetDirPreExisted = Directory.Exists(targetDir);
 
         try
@@ -424,6 +450,26 @@ internal static class InstallerEngine
             bool sameDirectory = string.Equals(payloadDir, targetDir, StringComparison.OrdinalIgnoreCase);
             var installedRelatives = new List<string>(sourceFiles.Length + 2);
 
+            void RecordBeforeWrite(string destPath)
+            {
+                if (HasReparsePointInPath(destPath))
+                {
+                    throw new IOException("目标子路径包含符号链接或联接点，已中止写入");
+                }
+
+                if (File.Exists(destPath))
+                {
+                    Directory.CreateDirectory(rollbackBackupDir);
+                    string backupFile = Path.Combine(rollbackBackupDir, Guid.NewGuid().ToString("N") + ".bak");
+                    File.Copy(destPath, backupFile, overwrite: true);
+                    overwrittenBackups.Add((destPath, backupFile));
+                }
+                else
+                {
+                    createdNewFiles.Add(destPath);
+                }
+            }
+
             foreach (string srcFile in sourceFiles)
             {
                 ct.ThrowIfCancellationRequested();
@@ -432,17 +478,18 @@ internal static class InstallerEngine
                 string? dstParent = Path.GetDirectoryName(dstFile);
                 if (!string.IsNullOrEmpty(dstParent))
                 {
+                    if (HasReparsePointInPath(dstParent))
+                    {
+                        throw new IOException("目标子目录包含符号链接或联接点，已中止写入");
+                    }
+
                     Directory.CreateDirectory(dstParent);
                 }
 
                 if (!sameDirectory)
                 {
-                    bool existed = File.Exists(dstFile);
+                    RecordBeforeWrite(dstFile);
                     File.Copy(srcFile, dstFile, overwrite: true);
-                    if (!existed)
-                    {
-                        createdNewFiles.Add(dstFile);
-                    }
                 }
 
                 installedRelatives.Add(relative);
@@ -457,10 +504,17 @@ internal static class InstallerEngine
             {
                 if (rosterExists)
                 {
-                    File.Copy(targetRoster, Path.Combine(targetDir, RosterBackupFileName), overwrite: true);
+                    if (HasReparsePointInPath(targetRoster))
+                    {
+                        throw new IOException("目标名单文件为符号链接，已中止写入");
+                    }
+
+                    RecordBeforeWrite(targetRosterBak);
+                    File.Copy(targetRoster, targetRosterBak, overwrite: true);
                     backedUp = true;
                 }
 
+                RecordBeforeWrite(targetRoster);
                 File.WriteAllBytes(targetRoster, options.CustomRosterBytes);
             }
             else if (!rosterExists)
@@ -468,6 +522,7 @@ internal static class InstallerEngine
                 string bundledRoster = Path.Combine(payloadDir, RosterFileName);
                 if (File.Exists(bundledRoster))
                 {
+                    RecordBeforeWrite(targetRoster);
                     File.Copy(bundledRoster, targetRoster, overwrite: false);
                 }
             }
@@ -478,7 +533,7 @@ internal static class InstallerEngine
             }
 
             // Write install manifest so uninstall only removes installed app files and never wipes arbitrary folders
-            string manifestPath = Path.Combine(targetDir, InstallManifestFileName);
+            RecordBeforeWrite(manifestPath);
             var manifestLines = new List<string>(installedRelatives.Count + 2)
             {
                 InstallManifestHeader
@@ -544,7 +599,22 @@ internal static class InstallerEngine
         }
         catch (Exception ex)
         {
-            // Clean up newly written files from failed fresh install so no broken partial install remains
+            // Restore overwritten files in reverse order, then remove newly created files
+            for (int i = overwrittenBackups.Count - 1; i >= 0; i--)
+            {
+                (string orig, string bak) = overwrittenBackups[i];
+                try
+                {
+                    if (File.Exists(bak))
+                    {
+                        File.Copy(bak, orig, overwrite: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
             foreach (string created in createdNewFiles)
             {
                 try { if (File.Exists(created)) File.Delete(created); } catch { }
@@ -556,6 +626,13 @@ internal static class InstallerEngine
             }
 
             return new InstallResult(false, ex.Message, targetExe, targetRoster, false);
+        }
+        finally
+        {
+            if (Directory.Exists(rollbackBackupDir))
+            {
+                try { Directory.Delete(rollbackBackupDir, recursive: true); } catch { }
+            }
         }
     }
 
@@ -750,6 +827,8 @@ internal static class InstallerEngine
         }
         catch
         {
+            // Fail closed on unexpected attribute/path inspection errors
+            return true;
         }
 
         return false;
@@ -1023,19 +1102,22 @@ internal static class InstallerEngine
                 "$root = $env:ROLLCALL_CLEANUP_DIR; " +
                 "$mf = $env:ROLLCALL_CLEANUP_MANIFEST; " +
                 "$keep = ($env:ROLLCALL_KEEP_ROSTER -eq '1'); " +
-                "if (-not (Test-Path -LiteralPath $mf)) { exit 0 }; " +
+                "if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { exit 0 }; " +
+                "if (([System.IO.File]::GetAttributes($root) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { exit 0 }; " +
                 "$lines = Get-Content -LiteralPath $mf -Encoding UTF8 | Select-Object -Skip 1; " +
                 "foreach ($rel in $lines) { " +
                 "  if ([string]::IsNullOrWhiteSpace($rel)) { continue }; " +
                 "  $p = [System.IO.Path]::GetFullPath((Join-Path $root $rel)); " +
-                "  if ($p.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $p)) { " +
-                "    Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue " +
+                "  if ($p.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $p -PathType Leaf)) { " +
+                "    if (([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) { " +
+                "      Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue " +
+                "    } " +
                 "  } " +
                 "}; " +
                 "Remove-Item -LiteralPath $mf -Force -ErrorAction SilentlyContinue; " +
-                "if (Test-Path -LiteralPath $root) { " +
+                "if (Test-Path -LiteralPath $root -PathType Container) { " +
                 "  Get-ChildItem -LiteralPath $root -Directory -Recurse -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object { " +
-                "    if (-not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } " +
+                "    if ((($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } " +
                 "  }; " +
                 "  if (-not $keep -and -not (Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $root -Force -ErrorAction SilentlyContinue } " +
                 "}";

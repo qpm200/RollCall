@@ -32,6 +32,7 @@ public sealed partial class InstallerWindow : Window
     private bool _keepRosterOnUninstall = true;
     private bool _uninstallDone;
     private bool _isInstalling;
+    private bool _isUninstalling;
     private bool _installFinished;
     private bool _isBusyAction;
     private bool _isDarkDesktop;
@@ -100,7 +101,7 @@ public sealed partial class InstallerWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_isInstalling)
+        if (_isInstalling || _isUninstalling)
         {
             args.Cancel = true;
         }
@@ -585,26 +586,39 @@ public sealed partial class InstallerWindow : Window
         }
 
         ShowRosterStatus("loading", "检测中…");
-        CancellationTokenSource cts = ResetActiveCts();
-
-        RosterPreviewResult result = await InstallerEngine.FetchRosterFromUrlAsync(url, cts.Token);
-        if (_isClosed || !string.Equals(RosterUrlBox.Text.Trim(), url, StringComparison.Ordinal))
+        FetchUrlButton.IsEnabled = false;
+        PickLocalTxtButton.IsEnabled = false;
+        try
         {
+            CancellationTokenSource cts = ResetActiveCts();
+
+            RosterPreviewResult result = await InstallerEngine.FetchRosterFromUrlAsync(url, cts.Token);
+            if (_isClosed || !string.Equals(RosterUrlBox.Text.Trim(), url, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (result.Success)
+            {
+                _customRosterBytes = result.RawBytes;
+                _loadedRosterInput = url;
+                ShowRosterStatus("ok", result.StatusText);
+                return true;
+            }
+
+            _customRosterBytes = null;
+            _loadedRosterInput = string.Empty;
+            ShowRosterStatus("error", result.StatusText);
             return false;
         }
-
-        if (result.Success)
+        finally
         {
-            _customRosterBytes = result.RawBytes;
-            _loadedRosterInput = url;
-            ShowRosterStatus("ok", result.StatusText);
-            return true;
+            if (!_isClosed)
+            {
+                FetchUrlButton.IsEnabled = true;
+                PickLocalTxtButton.IsEnabled = true;
+            }
         }
-
-        _customRosterBytes = null;
-        _loadedRosterInput = string.Empty;
-        ShowRosterStatus("error", result.StatusText);
-        return false;
     }
 
     private async void OnPickLocalTxtClick(object sender, RoutedEventArgs e)
@@ -793,11 +807,13 @@ public sealed partial class InstallerWindow : Window
                     return;
                 }
 
+                _isUninstalling = true;
                 PrimaryActionButton.IsEnabled = false;
                 CloseOrbButton.IsEnabled = false;
                 (bool ok, string? err) = await InstallerEngine.UninstallAsync(
                     AppContext.BaseDirectory,
                     _keepRosterOnUninstall);
+                _isUninstalling = false;
                 if (_isClosed) return;
 
                 CloseOrbButton.IsEnabled = true;
@@ -885,6 +901,7 @@ public sealed partial class InstallerWindow : Window
         }
         catch
         {
+            _isUninstalling = false;
             if (!_isClosed)
             {
                 PrimaryActionButton.IsEnabled = true;
@@ -917,7 +934,7 @@ public sealed partial class InstallerWindow : Window
 
     private void OnCloseButtonClick(object sender, RoutedEventArgs e)
     {
-        if (!_isInstalling)
+        if (!_isInstalling && !_isUninstalling)
         {
             Close();
         }

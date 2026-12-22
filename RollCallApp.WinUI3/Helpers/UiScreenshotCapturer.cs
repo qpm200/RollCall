@@ -168,6 +168,11 @@ internal static class UiScreenshotCapturer
             await CaptureElementAsync(installerWindow, installerWindow.RootElement,
                 Path.Combine(outputDirectory, "winui3_setup_uninstall_dark.png"));
 
+            await File.WriteAllTextAsync(
+                Path.Combine(outputDirectory, "transparency-diag.txt"),
+                TransparentWindowHelper.LastDiagnostics,
+                new UTF8Encoding(false));
+
             installerWindow.Close();
             createdWindows.Remove(installerWindow);
         }

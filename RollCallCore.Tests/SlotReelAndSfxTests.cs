@@ -145,6 +145,11 @@ namespace RollCallCore.Tests
             Assert.False(double.IsNaN(dOver));
             Assert.False(double.IsInfinity(dOver));
 
+            var cNan = SlotReelPhysics.ComputeSpringCoefficients(double.NaN, double.PositiveInfinity, 13, zeta: double.NaN, omega: double.NaN);
+            double dNan = SlotReelPhysics.EvaluateSpringDisplacement(double.NaN, cNan.A, cNan.B, zeta: double.NaN, omega: double.NaN);
+            Assert.False(double.IsNaN(dNan));
+            Assert.False(double.IsInfinity(dNan));
+
             Assert.Equal(1.0, SlotReelPhysics.Smoothstep(0.5, 0.5, 0.5), 6);
             Assert.Equal(0.0, SlotReelPhysics.Smoothstep(0.5, 0.5, 0.4), 6);
         }
@@ -175,6 +180,7 @@ namespace RollCallCore.Tests
                 File.WriteAllBytes(outExe, bytes);
 
                 Assert.Throws<InvalidDataException>(() => SfxOverlay.TryExtractPayload(outExe, extractDir));
+                Assert.False(Directory.Exists(extractDir));
                 Assert.False(File.Exists(Path.Combine(extractDir, "hello.txt")));
             }
             finally

@@ -283,6 +283,11 @@ jobs:
             Write-Host "WinUI 3 capture exited with code $($proc.ExitCode)"
           }
           Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
+          $diagFile = Join-Path $outDir 'transparency-diag.txt'
+          if (Test-Path $diagFile) {
+            Write-Host "=== WinUI 3 transparency-diag.txt ==="
+            Get-Content $diagFile
+          }
           $errFile = Join-Path $outDir 'capture-error.txt'
           if (Test-Path $errFile) {
             Write-Host "=== WinUI 3 capture-error.txt ==="

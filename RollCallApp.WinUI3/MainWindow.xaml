@@ -96,20 +96,6 @@
                         Margin="12,0"
                         Visibility="Visible" />
 
-                    <Border
-                        x:Name="DrumFadeTop"
-                        Height="1"
-                        VerticalAlignment="Top"
-                        Visibility="Collapsed"
-                        IsHitTestVisible="False" />
-
-                    <Border
-                        x:Name="DrumFadeBottom"
-                        Height="1"
-                        VerticalAlignment="Bottom"
-                        Visibility="Collapsed"
-                        IsHitTestVisible="False" />
-
                     <TextBlock
                         x:Name="DisplayNameText"
                         Text="准备点名"

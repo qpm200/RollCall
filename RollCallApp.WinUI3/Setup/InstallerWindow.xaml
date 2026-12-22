@@ -8,7 +8,7 @@
 
     <Grid
         x:Name="RootCanvas"
-        Background="#01000000">
+        Background="Transparent">
 
         <!-- Capture-only simulated Windows 11 desktop backdrop (ALWAYS Collapsed at runtime!) -->
         <Grid

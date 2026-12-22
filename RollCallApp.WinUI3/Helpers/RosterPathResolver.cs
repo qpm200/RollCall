@@ -19,14 +19,38 @@ internal static class RosterPathResolver
         return Path.Combine(localAppData, "RollCall", DefaultRosterFileName);
     }
 
+    /// <summary>
+    /// Prefers the application's own directory roster when it exists and is at least as new as
+    /// any read-only fallback copy in %LocalAppData%, so reinstalling with a newly imported URL/local
+    /// roster always takes effect immediately while preserving fallback edits for read-only installs.
+    /// </summary>
     public static string ResolveInitialRosterPath()
     {
+        string exePath = GetExecutableDirectoryFilePath();
         string localFallback = GetLocalAppDataFilePath();
-        if (File.Exists(localFallback))
+
+        bool exeExists = File.Exists(exePath);
+        bool localExists = File.Exists(localFallback);
+
+        if (exeExists && localExists)
         {
-            return localFallback;
+            try
+            {
+                DateTime exeWriteUtc = File.GetLastWriteTimeUtc(exePath);
+                DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
+                return exeWriteUtc >= localWriteUtc ? exePath : localFallback;
+            }
+            catch
+            {
+                return exePath;
+            }
         }
 
-        return GetExecutableDirectoryFilePath();
+        if (exeExists)
+        {
+            return exePath;
+        }
+
+        return localExists ? localFallback : exePath;
     }
 }

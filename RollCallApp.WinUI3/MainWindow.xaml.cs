@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     private bool _alwaysOnTop = true;
     private volatile bool _reelAnimationEnabled = true;
     private volatile bool _isRevealing;
+    private long _drawGeneration;
     private bool _isSecondaryWindowOpen;
     private Window? _activeChildWindow;
     private volatile bool _isClosed;
@@ -273,8 +274,6 @@ public sealed partial class MainWindow : Window
     private void UpdateThemeAwareVisuals()
     {
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
-        DrumFadeTop.Visibility = Visibility.Collapsed;
-        DrumFadeBottom.Visibility = Visibility.Collapsed;
 
         try
         {
@@ -373,8 +372,6 @@ public sealed partial class MainWindow : Window
         {
             ReelPresenter.ForceCompleteTo(string.Empty);
             ReelPresenter.Visibility = Visibility.Collapsed;
-            DrumFadeTop.Visibility = Visibility.Collapsed;
-            DrumFadeBottom.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Collapsed;
             EmptyRosterOverlay.Visibility = Visibility.Visible;
             return;
@@ -385,16 +382,12 @@ public sealed partial class MainWindow : Window
         {
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
-            DrumFadeTop.Visibility = Visibility.Collapsed;
-            DrumFadeBottom.Visibility = Visibility.Collapsed;
             ReelPresenter.SetStaticText(text);
         }
         else
         {
             ReelPresenter.ForceCompleteTo(string.Empty);
             ReelPresenter.Visibility = Visibility.Collapsed;
-            DrumFadeTop.Visibility = Visibility.Collapsed;
-            DrumFadeBottom.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Visible;
         }
     }
@@ -454,9 +447,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        long snapshotGen = Volatile.Read(ref _drawGeneration);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_isClosed && !_isRevealing)
+            if (!_isClosed && !_isRevealing && Volatile.Read(ref _drawGeneration) == snapshotGen)
             {
                 ShowStaticDisplay(name);
             }
@@ -498,6 +492,9 @@ public sealed partial class MainWindow : Window
             }
 
             _rollService.StopRolling();
+            // Advance generation AFTER StopRolling() so any stale background ticks queued prior to stop are discarded.
+            Interlocked.Increment(ref _drawGeneration);
+
             string winner = string.IsNullOrWhiteSpace(_rollService.CurrentName)
                 ? InitialDisplayText
                 : _rollService.CurrentName;
@@ -525,13 +522,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        Interlocked.Increment(ref _drawGeneration);
         if (ShouldUseReelAnimation)
         {
             EmptyRosterOverlay.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
-            DrumFadeTop.Visibility = Visibility.Collapsed;
-            DrumFadeBottom.Visibility = Visibility.Collapsed;
             ReelPresenter.StartRolling();
             _rollService.StartRolling();
             UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
@@ -549,6 +545,8 @@ public sealed partial class MainWindow : Window
         {
             _rollService.StopRolling();
         }
+
+        Interlocked.Increment(ref _drawGeneration);
 
         if (_isRevealing || ReelPresenter.IsBusy)
         {
@@ -676,6 +674,7 @@ public sealed partial class MainWindow : Window
         {
             string exeDirPath = RosterPathResolver.GetExecutableDirectoryFilePath();
             string localFallbackPath = RosterPathResolver.GetLocalAppDataFilePath();
+            string? fallbackErr = null;
 
             if (string.Equals(_rosterFilePath, exeDirPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -687,12 +686,15 @@ public sealed partial class MainWindow : Window
                     ToolTipService.SetToolTip(AppTitleBar, $"安装目录只读，名单已保存至：{localFallbackPath}");
                     return;
                 }
-                catch
+                catch (Exception fbEx)
                 {
+                    fallbackErr = fbEx.Message;
                 }
             }
 
-            string errMsg = $"名册已在当前会话生效，但写回文件失败：{ex.Message}";
+            string errMsg = fallbackErr is null
+                ? $"名册已在当前会话生效，但写回文件失败：{ex.Message}"
+                : $"名册已在当前会话生效，但写回原目录与用户目录均失败：{ex.Message}；回退失败：{fallbackErr}";
             AppTitleBar.Subtitle = $"{_rollService.NameCount}/{_rollService.TotalRosterCount} 可抽 · 保存失败";
             ToolTipService.SetToolTip(AppTitleBar, errMsg);
             _ = ShowSaveErrorNoticeAsync(errMsg);
@@ -834,8 +836,6 @@ public sealed partial class MainWindow : Window
             EmptyRosterOverlay.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
-            DrumFadeTop.Visibility = Visibility.Collapsed;
-            DrumFadeBottom.Visibility = Visibility.Collapsed;
             ReelPresenter.SetPreviewRollingFrame(displayName);
             UpdateActionButtonState(ActionButtonVisualState.Rolling);
             return;

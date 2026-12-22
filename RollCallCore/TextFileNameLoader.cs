@@ -77,24 +77,45 @@ namespace RollCallCore
                 Directory.CreateDirectory(directory);
             }
 
-            using (var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.Read))
-            using (var writer = new StreamWriter(fs, targetEncoding))
+            string tempPath = fullPath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
             {
-                writer.NewLine = targetNewLine;
-                if (entries == null)
+                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(fs, targetEncoding))
                 {
-                    return;
-                }
-
-                foreach (RosterEntry entry in entries)
-                {
-                    if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
+                    writer.NewLine = targetNewLine;
+                    if (entries != null)
                     {
-                        continue;
+                        foreach (RosterEntry entry in entries)
+                        {
+                            if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
+                            {
+                                continue;
+                            }
+
+                            string name = entry.Name.Trim();
+                            writer.WriteLine(entry.IsExcluded ? "# " + name : name);
+                        }
                     }
 
-                    string name = entry.Name.Trim();
-                    writer.WriteLine(entry.IsExcluded ? "# " + name : name);
+                    writer.Flush();
+                    fs.Flush(true);
+                }
+
+                if (File.Exists(fullPath))
+                {
+                    File.Replace(tempPath, fullPath, null, true);
+                }
+                else
+                {
+                    File.Move(tempPath, fullPath);
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); } catch { }
                 }
             }
         }

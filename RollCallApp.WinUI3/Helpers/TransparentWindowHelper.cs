@@ -12,18 +12,47 @@ namespace RollCallApp.WinUI3.Helpers;
 
 /// <summary>
 /// Configures a truly frameless, per-pixel transparent WinUI 3 window so floating
-/// components hover directly over the Windows desktop with empty-space dragging.
+/// components hover directly over the Windows desktop with zero background fill or border.
+/// Implements the proven DWM blur-behind offscreen region + WM_ERASEBKGND black GDI clear +
+/// transparent Windows.UI.Composition backdrop + WS_OVERLAPPEDWINDOW style strip pipeline.
 /// </summary>
 internal static class TransparentWindowHelper
 {
+    private const int GwlStyle = -16;
+    private const int GwlExStyle = -20;
+
+    // WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+    private const nint WsOverlappedWindow = 0x00CF0000;
+    private const nint WsBorder = 0x00800000;
+    private const nint WsDlgFrame = 0x00400000;
+    private const nint WsExFrameStyles = 0x00020301; // WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE
+
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpFrameChanged = 0x0020;
+    private const uint SwpNoOwnerZOrder = 0x0200;
+
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwaBorderColor = 34;
     private const uint DwmwcpDoNotRound = 1;
     private const uint DwmwaColorNone = 0xFFFFFFFE;
+
+    private const uint DwmBbEnable = 0x00000001;
+    private const uint DwmBbBlurRegion = 0x00000002;
+
+    private const uint WmEraseBkgnd = 0x0014;
+    private const uint WmNcDestroy = 0x0082;
+    private const uint WmDwmCompositionChanged = 0x031E;
+
     private const int WmNcLButtonDown = 0x00A1;
     private const nint HtCaption = 2;
 
     private static nint s_dispatcherQueueController;
+    private static Windows.UI.Composition.Compositor? s_sharedCompositor;
+    private static nuint s_subclassIdCounter = 7001;
+
+    internal static string LastDiagnostics { get; private set; } = "uninitialized";
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MARGINS
@@ -35,6 +64,24 @@ internal static class TransparentWindowHelper
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DWM_BLURBEHIND
+    {
+        public uint dwFlags;
+        public int fEnable;
+        public nint hRgnBlur;
+        public int fTransitionOnMaximized;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct DispatcherQueueOptions
     {
         public int Size;
@@ -42,11 +89,73 @@ internal static class TransparentWindowHelper
         public int ApartmentType;
     }
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate nint SubclassProc(
+        nint hWnd,
+        uint uMsg,
+        nuint wParam,
+        nint lParam,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(nint hWnd, ref MARGINS pMarInset);
 
     [DllImport("dwmapi.dll")]
+    private static extern int DwmEnableBlurBehindWindow(nint hWnd, ref DWM_BLURBEHIND pBlurBehind);
+
+    [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref uint pvAttribute, int cbAttribute);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateRectRgn(int x1, int y1, int x2, int y2);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateSolidBrush(uint crColor);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(nint hObject);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetDC(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint hWnd, nint hDC);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(nint hDC, ref RECT lprc, nint hbr);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InvalidateRect(nint hWnd, nint lpRect, [MarshalAs(UnmanagedType.Bool)] bool bErase);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    private static extern int GetWindowLong32(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern nint SetWindowLongPtr64(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    private static extern int SetWindowLong32(nint hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        nint hWnd,
+        nint hWndInsertAfter,
+        int X,
+        int Y,
+        int cx,
+        int cy,
+        uint uFlags);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -54,6 +163,28 @@ internal static class TransparentWindowHelper
 
     [DllImport("user32.dll")]
     private static extern nint SendMessage(nint hWnd, int msg, nint wParam, nint lParam);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(
+        nint hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass,
+        nuint dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(
+        nint hWnd,
+        SubclassProc pfnSubclass,
+        nuint uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(
+        nint hWnd,
+        uint uMsg,
+        nuint wParam,
+        nint lParam);
 
     [DllImport("CoreMessaging.dll")]
     private static extern int CreateDispatcherQueueController(
@@ -73,33 +204,43 @@ internal static class TransparentWindowHelper
             presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
         }
 
+        nint hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd != 0)
+        {
+            StripNativeWindowChrome(hwnd);
+            ConfigureDwmForTransparency(hwnd);
+        }
+
         try
         {
             EnsureWindowsSystemDispatcherQueue();
             window.SystemBackdrop = new TransparentSystemBackdrop();
         }
-        catch
+        catch (Exception ex)
         {
+            LastDiagnostics = $"backdrop-setup-error: {ex.GetType().Name}: {ex.Message}";
         }
 
-        nint hwnd = WindowNative.GetWindowHandle(window);
-        if (hwnd != 0)
+        // Re-assert frameless style and transparent DWM once the window first activates,
+        // because WinUI 3 Activate() can reapply non-client style flags on initial show.
+        bool firstActivationHandled = false;
+        window.Activated += (_, _) =>
         {
-            try
+            if (firstActivationHandled)
             {
-                var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-                DwmExtendFrameIntoClientArea(hwnd, ref margins);
-
-                uint cornerPref = DwmwcpDoNotRound;
-                DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref cornerPref, sizeof(uint));
-
-                uint borderNone = DwmwaColorNone;
-                DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderNone, sizeof(uint));
+                return;
             }
-            catch
+
+            firstActivationHandled = true;
+            nint activeHwnd = WindowNative.GetWindowHandle(window);
+            if (activeHwnd != 0)
             {
+                StripNativeWindowChrome(activeHwnd);
+                ConfigureDwmForTransparency(activeHwnd);
+                ClearGdiSurfaceWithBlack(activeHwnd);
+                InvalidateRect(activeHwnd, 0, true);
             }
-        }
+        };
 
         double scale = WindowHelper.GetScaleFactor(window);
         int widthPx = Math.Max(1, (int)Math.Round(widthDip * scale));
@@ -150,6 +291,115 @@ internal static class TransparentWindowHelper
         };
     }
 
+    private static nint GetWindowLongPtr(nint hWnd, int nIndex) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLong32(hWnd, nIndex);
+
+    private static nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, dwNewLong) : SetWindowLong32(hWnd, nIndex, (int)dwNewLong);
+
+    private static void StripNativeWindowChrome(nint hwnd)
+    {
+        try
+        {
+            nint style = GetWindowLongPtr(hwnd, GwlStyle);
+            nint strippedStyle = style & ~(WsOverlappedWindow | WsBorder | WsDlgFrame);
+            if (strippedStyle != style)
+            {
+                SetWindowLongPtr(hwnd, GwlStyle, strippedStyle);
+            }
+
+            nint exStyle = GetWindowLongPtr(hwnd, GwlExStyle);
+            nint strippedExStyle = exStyle & ~WsExFrameStyles;
+            if (strippedExStyle != exStyle)
+            {
+                SetWindowLongPtr(hwnd, GwlExStyle, strippedExStyle);
+            }
+
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SwpFrameChanged | SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoOwnerZOrder);
+        }
+        catch
+        {
+        }
+    }
+
+    private static (int ExtendHr, int BlurHr) ConfigureDwmForTransparency(nint hwnd)
+    {
+        int extendHr = 0;
+        int blurHr = 0;
+        try
+        {
+            // Zero margins + DwmEnableBlurBehindWindow with an offscreen 1x1 region enables
+            // true per-pixel alpha compositing without DWM sheet-of-glass blur or white GDI bleed.
+            var zeroMargins = new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 0 };
+            extendHr = DwmExtendFrameIntoClientArea(hwnd, ref zeroMargins);
+
+            nint hRgn = CreateRectRgn(-2, -2, -1, -1);
+            try
+            {
+                var bb = new DWM_BLURBEHIND
+                {
+                    dwFlags = DwmBbEnable | DwmBbBlurRegion,
+                    fEnable = 1,
+                    hRgnBlur = hRgn,
+                    fTransitionOnMaximized = 0
+                };
+                blurHr = DwmEnableBlurBehindWindow(hwnd, ref bb);
+            }
+            finally
+            {
+                if (hRgn != 0)
+                {
+                    DeleteObject(hRgn);
+                }
+            }
+
+            uint cornerPref = DwmwcpDoNotRound;
+            DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref cornerPref, sizeof(uint));
+
+            uint borderNone = DwmwaColorNone;
+            DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderNone, sizeof(uint));
+        }
+        catch
+        {
+        }
+
+        return (extendHr, blurHr);
+    }
+
+    private static void ClearGdiSurfaceWithBlack(nint hwnd)
+    {
+        nint hdc = GetDC(hwnd);
+        if (hdc == 0)
+        {
+            return;
+        }
+
+        nint blackBrush = CreateSolidBrush(0);
+        try
+        {
+            if (blackBrush != 0 && GetClientRect(hwnd, out RECT rect))
+            {
+                FillRect(hdc, ref rect, blackBrush);
+            }
+        }
+        finally
+        {
+            if (blackBrush != 0)
+            {
+                DeleteObject(blackBrush);
+            }
+
+            ReleaseDC(hwnd, hdc);
+        }
+    }
+
     private static void EnsureWindowsSystemDispatcherQueue()
     {
         if (Windows.System.DispatcherQueue.GetForCurrentThread() is not null || s_dispatcherQueueController != 0)
@@ -161,9 +411,20 @@ internal static class TransparentWindowHelper
         {
             Size = Marshal.SizeOf<DispatcherQueueOptions>(),
             ThreadType = 2,    // DQTYPE_THREAD_CURRENT
-            ApartmentType = 0  // DQTAT_COM_NONE (already STA)
+            ApartmentType = 2  // DQTAT_COM_STA
         };
         _ = CreateDispatcherQueueController(options, out s_dispatcherQueueController);
+    }
+
+    private static Windows.UI.Composition.Compositor GetOrCreateSharedCompositor()
+    {
+        if (s_sharedCompositor is null)
+        {
+            EnsureWindowsSystemDispatcherQueue();
+            s_sharedCompositor = new Windows.UI.Composition.Compositor();
+        }
+
+        return s_sharedCompositor;
     }
 
     private static bool IsInteractiveOrigin(DependencyObject? source, DependencyObject stopAt)
@@ -186,27 +447,168 @@ internal static class TransparentWindowHelper
 
     private sealed class TransparentSystemBackdrop : SystemBackdrop
     {
-        private Windows.UI.Composition.Compositor? _compositor;
         private Windows.UI.Composition.CompositionColorBrush? _transparentBrush;
+        private SubclassProc? _subclassProc;
+        private nint _subclassedHwnd;
+        private nuint _subclassId;
+        private nint _blackBrush;
+
+        protected override void OnDefaultSystemBackdropConfigurationChanged(
+            ICompositionSupportsSystemBackdrop target,
+            XamlRoot xamlRoot)
+        {
+            if (target is not null)
+            {
+                base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+            }
+        }
 
         protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
         {
-            base.OnTargetConnected(connectedTarget, xamlRoot);
-            _transparentBrush?.Dispose();
-            _compositor?.Dispose();
-            _compositor = new Windows.UI.Composition.Compositor();
-            _transparentBrush = _compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
-            connectedTarget.SystemBackdrop = _transparentBrush;
+            nint hwnd = 0;
+            bool subclassAttached = false;
+            int extendHr = 0;
+            int blurHr = 0;
+
+            try
+            {
+                hwnd = (nint)xamlRoot.ContentIslandEnvironment.AppWindowId.Value;
+                if (hwnd != 0)
+                {
+                    DetachSubclass();
+                    _blackBrush = CreateSolidBrush(0);
+                    _subclassId = ++s_subclassIdCounter;
+                    _subclassProc = HandleWindowMessage;
+                    subclassAttached = SetWindowSubclass(hwnd, _subclassProc, _subclassId, 0);
+                    if (subclassAttached)
+                    {
+                        _subclassedHwnd = hwnd;
+                    }
+
+                    StripNativeWindowChrome(hwnd);
+                    (extendHr, blurHr) = ConfigureDwmForTransparency(hwnd);
+                }
+
+                _transparentBrush?.Dispose();
+                _transparentBrush = GetOrCreateSharedCompositor().CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+                connectedTarget.SystemBackdrop = _transparentBrush;
+                base.OnTargetConnected(connectedTarget, xamlRoot);
+
+                if (hwnd != 0)
+                {
+                    ClearSurfaceWithCachedBrush(hwnd);
+                    InvalidateRect(hwnd, 0, true);
+                }
+
+                LastDiagnostics = $"connected hwnd=0x{hwnd:X} subclass={subclassAttached} extendHr=0x{extendHr:X8} blurHr=0x{blurHr:X8}";
+            }
+            catch (Exception ex)
+            {
+                LastDiagnostics = $"connect-error: {ex.GetType().Name}: {ex.Message}";
+                throw;
+            }
         }
 
         protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
         {
-            base.OnTargetDisconnected(disconnectedTarget);
+            DetachSubclass();
             disconnectedTarget.SystemBackdrop = null;
             _transparentBrush?.Dispose();
             _transparentBrush = null;
-            _compositor?.Dispose();
-            _compositor = null;
+            base.OnTargetDisconnected(disconnectedTarget);
+        }
+
+        private nint HandleWindowMessage(
+            nint hWnd,
+            uint uMsg,
+            nuint wParam,
+            nint lParam,
+            nuint uIdSubclass,
+            nuint dwRefData)
+        {
+            if (uMsg == WmEraseBkgnd)
+            {
+                if (FillSurface((nint)wParam, hWnd))
+                {
+                    return 1;
+                }
+            }
+            else if (uMsg == WmDwmCompositionChanged)
+            {
+                ConfigureDwmForTransparency(hWnd);
+                return 0;
+            }
+            else if (uMsg == WmNcDestroy)
+            {
+                nint res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+                DetachSubclass();
+                return res;
+            }
+
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        private bool FillSurface(nint hdc, nint hwnd)
+        {
+            if (hdc == 0 || !GetClientRect(hwnd, out RECT rect))
+            {
+                return false;
+            }
+
+            if (_blackBrush == 0)
+            {
+                _blackBrush = CreateSolidBrush(0);
+            }
+
+            if (_blackBrush == 0)
+            {
+                return false;
+            }
+
+            FillRect(hdc, ref rect, _blackBrush);
+            return true;
+        }
+
+        private void ClearSurfaceWithCachedBrush(nint hwnd)
+        {
+            nint hdc = GetDC(hwnd);
+            if (hdc == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                FillSurface(hdc, hwnd);
+            }
+            finally
+            {
+                ReleaseDC(hwnd, hdc);
+            }
+        }
+
+        private void DetachSubclass()
+        {
+            if (_subclassedHwnd != 0 && _subclassProc is not null)
+            {
+                try
+                {
+                    RemoveWindowSubclass(_subclassedHwnd, _subclassProc, _subclassId);
+                }
+                catch
+                {
+                }
+
+                _subclassedHwnd = 0;
+            }
+
+            _subclassProc = null;
+
+            if (_blackBrush != 0)
+            {
+                DeleteObject(_blackBrush);
+                _blackBrush = 0;
+            }
         }
     }
 }

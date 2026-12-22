@@ -156,7 +156,6 @@ namespace RollCallSetupBootstrapper
                 return false;
             }
 
-            Directory.CreateDirectory(destinationDirectory);
             string fullDestRoot = Path.GetFullPath(destinationDirectory);
             if (!fullDestRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
             {
@@ -166,7 +165,7 @@ namespace RollCallSetupBootstrapper
             using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var slice = new SubReadOnlyStream(fs, offset, length))
             {
-                // Verify SHA-256 integrity of payload.zip BEFORE touching destinationDirectory
+                // Verify SHA-256 integrity of payload.zip BEFORE creating or touching destinationDirectory
                 byte[] actualSha256;
                 using (var sha = SHA256.Create())
                 {
@@ -178,6 +177,7 @@ namespace RollCallSetupBootstrapper
                     throw new InvalidDataException("Installer payload SHA-256 integrity verification failed.");
                 }
 
+                Directory.CreateDirectory(destinationDirectory);
                 slice.Seek(0, SeekOrigin.Begin);
 
                 using (var archive = new ZipArchive(slice, ZipArchiveMode.Read, leaveOpen: false))

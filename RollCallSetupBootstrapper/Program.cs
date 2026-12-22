@@ -102,6 +102,7 @@ namespace RollCallSetupBootstrapper
         /// <summary>
         /// Creates a fresh staging directory restricted to SYSTEM and Administrators so non-elevated
         /// processes cannot tamper with extracted DLLs prior to launching the elevated setup host.
+        /// Fails closed when elevated rather than silently falling back to user-writable %TEMP%.
         /// </summary>
         private static string CreateAdminRestrictedStagingDirectory()
         {
@@ -109,39 +110,80 @@ namespace RollCallSetupBootstrapper
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 "RollCallSetup");
             string stagingDir = Path.Combine(baseDir, "stage-" + Guid.NewGuid().ToString("N"));
+            bool isAdmin = IsRunningAsAdministrator();
 
             try
             {
-                Directory.CreateDirectory(baseDir);
-                var security = new DirectorySecurity();
-                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                DirectorySecurity security = BuildAdminOnlyDirectorySecurity();
 
-                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                if (Directory.Exists(baseDir))
+                {
+                    if ((File.GetAttributes(baseDir) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        throw new IOException("Refusing to stage installer into a reparse point directory: " + baseDir);
+                    }
 
-                security.AddAccessRule(new FileSystemAccessRule(
-                    admins,
-                    FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None,
-                    AccessControlType.Allow));
-                security.AddAccessRule(new FileSystemAccessRule(
-                    system,
-                    FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None,
-                    AccessControlType.Allow));
+                    Directory.SetAccessControl(baseDir, security);
+                }
+                else
+                {
+                    Directory.CreateDirectory(baseDir, security);
+                }
 
                 Directory.CreateDirectory(stagingDir, security);
                 return stagingDir;
             }
-            catch
+            catch (Exception ex)
             {
-                // Fallback when executed in restricted non-elevated environment
+                if (isAdmin)
+                {
+                    throw new IOException("无法创建仅管理员可写的安装暂存目录，已中止以保障安全：" + ex.Message, ex);
+                }
+
+                // Only allow %TEMP% fallback when explicitly running non-elevated (e.g. dev/CI without UAC)
                 string fallback = Path.Combine(Path.GetTempPath(), "RollCallSetup-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(fallback);
                 return fallback;
             }
+        }
+
+        private static bool IsRunningAsAdministrator()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static DirectorySecurity BuildAdminOnlyDirectorySecurity()
+        {
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+
+            security.AddAccessRule(new FileSystemAccessRule(
+                admins,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                system,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+
+            return security;
         }
     }
 }

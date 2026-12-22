@@ -100,6 +100,10 @@ public partial class App : Application
             string? sanitizedPayload = string.IsNullOrWhiteSpace(payloadDir)
                 ? null
                 : payloadDir.TrimEnd('\\', '/');
+            if (sanitizedPayload is not null && sanitizedPayload.Contains('"'))
+            {
+                sanitizedPayload = null;
+            }
 
             if (!InstallerEngine.IsRunningAsAdministrator() && !elevatedRetry)
             {
@@ -124,7 +128,20 @@ public partial class App : Application
 
             if (uninstallMode && quietMode)
             {
-                _ = RunQuietUninstallAsync();
+                int exitCode = 1;
+                try
+                {
+                    (bool ok, _) = InstallerEngine.UninstallAsync(
+                        AppContext.BaseDirectory,
+                        keepRoster: true).GetAwaiter().GetResult();
+                    exitCode = ok ? 0 : 1;
+                }
+                catch
+                {
+                    exitCode = 1;
+                }
+
+                Environment.Exit(exitCode);
                 return;
             }
 
@@ -136,26 +153,6 @@ public partial class App : Application
         _mainWindow = new MainWindow(_rollService, _rosterStore);
         _mainWindow.Closed += OnMainWindowClosed;
         _mainWindow.Activate();
-    }
-
-    private static async Task RunQuietUninstallAsync()
-    {
-        int exitCode = 1;
-        try
-        {
-            (bool ok, _) = await InstallerEngine.UninstallAsync(
-                AppContext.BaseDirectory,
-                keepRoster: true);
-            exitCode = ok ? 0 : 1;
-        }
-        catch
-        {
-            exitCode = 1;
-        }
-        finally
-        {
-            Environment.Exit(exitCode);
-        }
     }
 
     private async Task RunInstallerSmokeTestAsync(string sandboxRoot, string? rosterPath)

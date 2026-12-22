@@ -97,6 +97,8 @@ public static class SlotReelPhysics
         return (delta, vel);
     }
 
+    private static bool IsFiniteNumber(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
     /// <summary>
     /// Computes the underdamped spring coefficients so a rolling reel lands cleanly on <paramref name="targetCell"/>
     /// with a silk ~3px overshoot.
@@ -108,12 +110,14 @@ public static class SlotReelPhysics
         double zeta = SpringZeta,
         double omega = SpringOmega)
     {
-        double safeZeta = Math.Max(0.05, Math.Min(0.99, zeta));
-        double safeOmega = Math.Max(0.5, omega);
-        double x0 = currentPos - targetCell;
+        double safePos = IsFiniteNumber(currentPos) ? currentPos : targetCell;
+        double safeVel = IsFiniteNumber(currentVel) ? currentVel : 0.0;
+        double safeZeta = IsFiniteNumber(zeta) ? Math.Max(0.05, Math.Min(0.99, zeta)) : SpringZeta;
+        double safeOmega = IsFiniteNumber(omega) ? Math.Max(0.5, omega) : SpringOmega;
+        double x0 = safePos - targetCell;
         double wd = safeOmega * Math.Sqrt(1.0 - safeZeta * safeZeta);
         double a = x0;
-        double b = (currentVel + safeZeta * safeOmega * x0) / wd;
+        double b = (safeVel + safeZeta * safeOmega * x0) / wd;
         return (a, b, wd);
     }
 
@@ -124,12 +128,14 @@ public static class SlotReelPhysics
         double zeta = SpringZeta,
         double omega = SpringOmega)
     {
-        double safeZeta = Math.Max(0.05, Math.Min(0.99, zeta));
-        double safeOmega = Math.Max(0.5, omega);
-        double safeT = Math.Max(0.0, t);
+        double safeA = IsFiniteNumber(a) ? a : 0.0;
+        double safeB = IsFiniteNumber(b) ? b : 0.0;
+        double safeZeta = IsFiniteNumber(zeta) ? Math.Max(0.05, Math.Min(0.99, zeta)) : SpringZeta;
+        double safeOmega = IsFiniteNumber(omega) ? Math.Max(0.5, omega) : SpringOmega;
+        double safeT = IsFiniteNumber(t) ? Math.Max(0.0, t) : 0.0;
         double wd = safeOmega * Math.Sqrt(1.0 - safeZeta * safeZeta);
         double decay = Math.Exp(-safeZeta * safeOmega * safeT);
-        return decay * (a * Math.Cos(wd * safeT) + b * Math.Sin(wd * safeT));
+        return decay * (safeA * Math.Cos(wd * safeT) + safeB * Math.Sin(wd * safeT));
     }
 
     public static int ChooseNameStopTargetCell(double currentPos, double currentVel)
