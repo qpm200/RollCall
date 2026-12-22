@@ -13,6 +13,7 @@ namespace RollCallCore
         RosterEntry[] GetRoster();
         void StartRolling();
         void StopRolling();
+        void CancelRolling();
         string CurrentName { get; }
         event Action<string> NameChanged;
     }

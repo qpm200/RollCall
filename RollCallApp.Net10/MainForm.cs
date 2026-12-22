@@ -139,7 +139,7 @@ public sealed class MainForm : Form
     {
         _edgeAutoHide.Stop();
         _rollService.NameChanged -= OnNameChangedFromCore;
-        _rollService.StopRolling();
+        _rollService.CancelRolling();
         base.OnFormClosing(e);
     }
 
@@ -151,7 +151,7 @@ public sealed class MainForm : Form
             _resourcesDisposed = true;
             _edgeAutoHide.Dispose();
             _rollService.NameChanged -= OnNameChangedFromCore;
-            _rollService.StopRolling();
+            _rollService.CancelRolling();
             _rollService.Dispose();
         }
 

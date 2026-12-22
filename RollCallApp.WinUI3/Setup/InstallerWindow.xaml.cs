@@ -37,6 +37,21 @@ public sealed partial class InstallerWindow : Window
     private bool _isBusyAction;
     private bool _isDarkDesktop;
 
+    private readonly SolidColorBrush _accentBlueBrush = new(Color.FromArgb(255, 0, 103, 192));
+    private readonly SolidColorBrush _dangerRedBrush = new(Color.FromArgb(255, 196, 43, 28));
+    private readonly SolidColorBrush _tileIdleBorderBrush = new(Color.FromArgb(24, 15, 23, 42));
+    private readonly SolidColorBrush _tileIdleBadgeBrush = new(Color.FromArgb(255, 226, 232, 240));
+    private readonly SolidColorBrush _dotActiveLightBrush = new(Color.FromArgb(255, 0, 103, 192));
+    private readonly SolidColorBrush _dotDoneLightBrush = new(Color.FromArgb(135, 0, 103, 192));
+    private readonly SolidColorBrush _dotIdleLightBrush = new(Color.FromArgb(56, 15, 23, 42));
+    private readonly SolidColorBrush _dotActiveDarkBrush = new(Color.FromArgb(255, 96, 205, 255));
+    private readonly SolidColorBrush _dotDoneDarkBrush = new(Color.FromArgb(165, 96, 205, 255));
+    private readonly SolidColorBrush _dotIdleDarkBrush = new(Color.FromArgb(80, 255, 255, 255));
+    private readonly SolidColorBrush _bareTextBrush = new();
+    private readonly SolidColorBrush _bareMutedBrush = new();
+    private readonly SolidColorBrush _bareShadowBrush = new();
+    private readonly SolidColorBrush _trackBgBrush = new();
+
     private byte[]? _customRosterBytes;
     private string _loadedRosterInput = string.Empty;
     private string _installedExePath = string.Empty;
@@ -60,7 +75,7 @@ public sealed partial class InstallerWindow : Window
         TransparentWindowHelper.AttachEmptySpaceDrag(this, RootCanvas);
 
         LoadBrandIcons();
-        InstallPathBox.Text = InstallerEngine.DefaultInstallDirectory;
+        InstallPathBox.Text = InstallerEngine.PreferredDefaultInstallDirectory;
 
         _isDarkDesktop = RootCanvas.ActualTheme == ElementTheme.Dark;
         InstallReelPresenter.ConfigureInstallProgressMode(_isDarkDesktop);
@@ -75,6 +90,21 @@ public sealed partial class InstallerWindow : Window
                 ApplyAdaptiveBareTheme(_isDarkDesktop);
             }
         };
+
+        Step0Title.Foreground = _bareTextBrush;
+        Step1Title.Foreground = _bareTextBrush;
+        Step2Title.Foreground = _bareTextBrush;
+        Step4Title.Foreground = _bareTextBrush;
+        UninstallTitle.Foreground = _bareTextBrush;
+        InstallStageWord.Foreground = _bareMutedBrush;
+        SkipButton.Foreground = _bareMutedBrush;
+        Step0TitleShadow.Foreground = _bareShadowBrush;
+        Step1TitleShadow.Foreground = _bareShadowBrush;
+        Step2TitleShadow.Foreground = _bareShadowBrush;
+        Step4TitleShadow.Foreground = _bareShadowBrush;
+        UninstallTitleShadow.Foreground = _bareShadowBrush;
+        InstallStageWordShadow.Foreground = _bareShadowBrush;
+        ProgressThreadTrack.Background = _trackBgBrush;
 
         ApplyAdaptiveBareTheme(_isDarkDesktop);
         SyncOptionTilesVisual();
@@ -139,46 +169,25 @@ public sealed partial class InstallerWindow : Window
 
     private void ApplyAdaptiveBareTheme(bool isDark)
     {
-        Color bareText = isDark ? Colors.White : Color.FromArgb(255, 15, 23, 42);
-        Color bareMuted = isDark ? Color.FromArgb(190, 255, 255, 255) : Color.FromArgb(156, 15, 23, 42);
-        Color bareShadow = isDark ? Color.FromArgb(140, 0, 0, 0) : Color.FromArgb(52, 15, 35, 72);
-        Color trackBg = isDark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(34, 15, 23, 42);
+        _bareTextBrush.Color = isDark ? Colors.White : Color.FromArgb(255, 15, 23, 42);
+        _bareMutedBrush.Color = isDark ? Color.FromArgb(190, 255, 255, 255) : Color.FromArgb(156, 15, 23, 42);
+        _bareShadowBrush.Color = isDark ? Color.FromArgb(140, 0, 0, 0) : Color.FromArgb(52, 15, 35, 72);
+        _trackBgBrush.Color = isDark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(34, 15, 23, 42);
 
-        var textBrush = new SolidColorBrush(bareText);
-        var mutedBrush = new SolidColorBrush(bareMuted);
-        var shadowBrush = new SolidColorBrush(bareShadow);
-
-        Step0Title.Foreground = textBrush;
-        Step1Title.Foreground = textBrush;
-        Step2Title.Foreground = textBrush;
-        Step4Title.Foreground = textBrush;
-        UninstallTitle.Foreground = textBrush;
-        InstallStageWord.Foreground = mutedBrush;
-        SkipButton.Foreground = mutedBrush;
-
-        Step0TitleShadow.Foreground = shadowBrush;
-        Step1TitleShadow.Foreground = shadowBrush;
-        Step2TitleShadow.Foreground = shadowBrush;
-        Step4TitleShadow.Foreground = shadowBrush;
-        UninstallTitleShadow.Foreground = shadowBrush;
-        InstallStageWordShadow.Foreground = shadowBrush;
-
-        ProgressThreadTrack.Background = new SolidColorBrush(trackBg);
         InstallReelPresenter.SetDesktopSurfaceTheme(isDark);
         UpdateDots(animate: false);
     }
 
     private void UpdateDots(bool animate)
     {
-        Color activeColor = _isDarkDesktop ? Color.FromArgb(255, 96, 205, 255) : Color.FromArgb(255, 0, 103, 192);
-        Color doneColor = _isDarkDesktop ? Color.FromArgb(165, 96, 205, 255) : Color.FromArgb(135, 0, 103, 192);
-        Color idleColor = _isDarkDesktop ? Color.FromArgb(80, 255, 255, 255) : Color.FromArgb(56, 15, 23, 42);
+        SolidColorBrush activeBrush = _isDarkDesktop ? _dotActiveDarkBrush : _dotActiveLightBrush;
+        SolidColorBrush doneBrush = _isDarkDesktop ? _dotDoneDarkBrush : _dotDoneLightBrush;
+        SolidColorBrush idleBrush = _isDarkDesktop ? _dotIdleDarkBrush : _dotIdleLightBrush;
 
         for (int i = 0; i < _dots.Length; i++)
         {
             double targetW = i == _currentStep ? 30.0 : 8.0;
-            Color targetColor = i == _currentStep ? activeColor : (i < _currentStep ? doneColor : idleColor);
-            _dots[i].Background = new SolidColorBrush(targetColor);
+            _dots[i].Background = i == _currentStep ? activeBrush : (i < _currentStep ? doneBrush : idleBrush);
 
             if (animate)
             {
@@ -208,12 +217,11 @@ public sealed partial class InstallerWindow : Window
         SkipButton.Visibility = Visibility.Collapsed;
         PrimaryActionButton.Visibility = Visibility.Visible;
         PrimaryActionButton.IsEnabled = true;
-        PrimaryActionButton.Background = new SolidColorBrush(Color.FromArgb(255, 0, 103, 192));
+        PrimaryActionButton.Background = _accentBlueBrush;
 
         if (_uninstallMode)
         {
-            PrimaryActionButton.Background = new SolidColorBrush(
-                _uninstallDone ? Color.FromArgb(255, 0, 103, 192) : Color.FromArgb(255, 196, 43, 28));
+            PrimaryActionButton.Background = _uninstallDone ? _accentBlueBrush : _dangerRedBrush;
             PrimaryActionButton.Content = _uninstallDone ? "关闭" : "卸载";
             return;
         }
@@ -334,7 +342,7 @@ public sealed partial class InstallerWindow : Window
         UpdateFooterButtons();
 
         string targetDir = string.IsNullOrWhiteSpace(InstallPathBox.Text)
-            ? InstallerEngine.DefaultInstallDirectory
+            ? InstallerEngine.PreferredDefaultInstallDirectory
             : InstallPathBox.Text.Trim();
 
         InstallReelPresenter.StartInstallProgress();
@@ -387,7 +395,7 @@ public sealed partial class InstallerWindow : Window
             return;
         }
 
-        ProgressThreadFill.Width = 240.0 * Math.Clamp(pct / 100.0, 0.0, 1.0);
+        ProgressThreadScale.ScaleX = Math.Clamp(pct / 100.0, 0.0, 1.0);
         UpdateStageWord(pct);
     }
 
@@ -403,7 +411,7 @@ public sealed partial class InstallerWindow : Window
             _isInstalling = false;
             _installFinished = true;
             CloseOrbButton.IsEnabled = true;
-            ProgressThreadFill.Width = 240.0;
+            ProgressThreadScale.ScaleX = 1.0;
             SetStageWord("安装完成");
             UpdateFooterButtons();
 
@@ -448,14 +456,14 @@ public sealed partial class InstallerWindow : Window
     private void OnInstallPathTextChanged(object sender, TextChangedEventArgs e)
     {
         string text = InstallPathBox.Text.Trim();
-        bool isDefault = string.Equals(text, InstallerEngine.DefaultInstallDirectory, StringComparison.OrdinalIgnoreCase);
+        bool isDefault = string.Equals(text, InstallerEngine.PreferredDefaultInstallDirectory, StringComparison.OrdinalIgnoreCase);
         ResetPathButton.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
         PathErrorPill.Visibility = Visibility.Collapsed;
     }
 
     private void OnResetPathClick(object sender, RoutedEventArgs e)
     {
-        InstallPathBox.Text = InstallerEngine.DefaultInstallDirectory;
+        InstallPathBox.Text = InstallerEngine.PreferredDefaultInstallDirectory;
         PathErrorPill.Visibility = Visibility.Collapsed;
     }
 
@@ -531,15 +539,11 @@ public sealed partial class InstallerWindow : Window
         ApplyTileVisual(OptStartMenuBorder, OptStartMenuCheck, OptStartMenuTile, _createStartMenuShortcut);
     }
 
-    private static void ApplyTileVisual(Border border, Border checkBadge, UIElement tile, bool selected)
+    private void ApplyTileVisual(Border border, Border checkBadge, UIElement tile, bool selected)
     {
-        border.BorderBrush = new SolidColorBrush(selected
-            ? Color.FromArgb(255, 0, 103, 192)
-            : Color.FromArgb(24, 15, 23, 42));
+        border.BorderBrush = selected ? _accentBlueBrush : _tileIdleBorderBrush;
         border.BorderThickness = new Thickness(selected ? 2.2 : 1.0);
-        checkBadge.Background = new SolidColorBrush(selected
-            ? Color.FromArgb(255, 0, 103, 192)
-            : Color.FromArgb(255, 226, 232, 240));
+        checkBadge.Background = selected ? _accentBlueBrush : _tileIdleBadgeBrush;
         checkBadge.Opacity = selected ? 1.0 : 0.45;
         tile.Opacity = selected ? 1.0 : 0.74;
     }

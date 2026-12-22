@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-#if NET9_0_OR_GREATER
 using System.Threading;
+#if NET9_0_OR_GREATER
 using System.Threading.Tasks;
 #else
 using System.Timers;
@@ -14,11 +14,14 @@ namespace RollCallCore
     {
 #if NET9_0_OR_GREATER
         private readonly Lock _syncLock = new();
+        private readonly Lock _emitLock = new();
         private RollingSession _rollingSession;
         private long _sessionId;
 #else
         private readonly object _syncLock = new object();
+        private readonly object _emitLock = new object();
         private System.Timers.Timer _timer;
+        private long _sessionId;
 #endif
         private readonly Random _random;
         private readonly Func<DateTime> _utcNowProvider;
@@ -114,17 +117,33 @@ namespace RollCallCore
 
         public void LoadRoster(IEnumerable<RosterEntry> entries)
         {
-            var normalized = (entries ?? Enumerable.Empty<RosterEntry>())
-                .Where(e => e != null && !string.IsNullOrWhiteSpace(e.Name))
-                .Select(e => new RosterEntry(e.Name.Trim(), e.IsExcluded))
-                .Where(e => e.Name != "孙笑川")
-                .ToList();
+            var normalized = new List<RosterEntry>();
+            var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            if (entries != null)
+            {
+                foreach (RosterEntry raw in entries)
+                {
+                    if (raw == null || string.IsNullOrWhiteSpace(raw.Name))
+                    {
+                        continue;
+                    }
+
+                    string trimmed = raw.Name.Trim();
+                    if (trimmed == "孙笑川" || !seenNames.Add(trimmed))
+                    {
+                        continue;
+                    }
+
+                    normalized.Add(new RosterEntry(trimmed, raw.IsExcluded));
+                }
+            }
 
             bool hasActiveZeng = normalized.Any(e => !e.IsExcluded && e.Name == "曾沛洋");
-            bool hasAnyLuo = normalized.Any(e => e.Name == "罗宇豪");
+            bool hasAnyLuo = seenNames.Contains("罗宇豪");
             if (hasActiveZeng && !hasAnyLuo)
             {
                 normalized.Add(new RosterEntry("罗宇豪", false));
+                seenNames.Add("罗宇豪");
             }
 
             List<string> activeNames = normalized
@@ -143,7 +162,7 @@ namespace RollCallCore
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
-                    _sessionId++;
+                    Interlocked.Increment(ref _sessionId);
                     sessionToCancel = _rollingSession;
                     _rollingSession = null;
                 }
@@ -160,13 +179,8 @@ namespace RollCallCore
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
-                    if (_timer != null)
-                    {
-                        _timer.Elapsed -= OnTick;
-                        _timer.Stop();
-                        _timer.Dispose();
-                        _timer = null;
-                    }
+                    Interlocked.Increment(ref _sessionId);
+                    DisposeTimerLocked();
                 }
             }
 #endif
@@ -221,11 +235,10 @@ namespace RollCallCore
             {
                 if (_disposed || _isRolling || _names.Count == 0) return;
 
-                _sessionId++;
+                long sessionId = Interlocked.Increment(ref _sessionId);
                 var session = new RollingSession();
                 _rollingSession = session;
                 _isRolling = true;
-                long sessionId = _sessionId;
                 _ = RunPeriodicLoopAsync(session, sessionId);
             }
 #else
@@ -233,6 +246,7 @@ namespace RollCallCore
             {
                 if (_disposed || _isRolling || _names.Count == 0) return;
 
+                Interlocked.Increment(ref _sessionId);
                 _timer = new System.Timers.Timer(50) { AutoReset = true };
                 _timer.Elapsed += OnTick;
                 _isRolling = true;
@@ -250,7 +264,7 @@ namespace RollCallCore
             {
                 if (!_isRolling) return;
                 _isRolling = false;
-                _sessionId++;
+                Interlocked.Increment(ref _sessionId);
                 sessionToCancel = _rollingSession;
                 _rollingSession = null;
                 selected = SelectFinalNameLocked();
@@ -262,23 +276,44 @@ namespace RollCallCore
             {
                 if (!_isRolling) return;
                 _isRolling = false;
-
-                if (_timer != null)
-                {
-                    _timer.Elapsed -= OnTick;
-                    _timer.Stop();
-                    _timer.Dispose();
-                    _timer = null;
-                }
-
+                Interlocked.Increment(ref _sessionId);
+                DisposeTimerLocked();
                 selected = SelectFinalNameLocked();
             }
 #endif
 
             if (selected != null)
             {
-                NameChanged?.Invoke(selected);
+                lock (_emitLock)
+                {
+                    NameChanged?.Invoke(selected);
+                }
             }
+        }
+
+        public void CancelRolling()
+        {
+#if NET9_0_OR_GREATER
+            RollingSession sessionToCancel;
+            lock (_syncLock)
+            {
+                if (!_isRolling) return;
+                _isRolling = false;
+                Interlocked.Increment(ref _sessionId);
+                sessionToCancel = _rollingSession;
+                _rollingSession = null;
+            }
+
+            sessionToCancel?.Cancel();
+#else
+            lock (_syncLock)
+            {
+                if (!_isRolling) return;
+                _isRolling = false;
+                Interlocked.Increment(ref _sessionId);
+                DisposeTimerLocked();
+            }
+#endif
         }
 
         public void Dispose()
@@ -290,7 +325,7 @@ namespace RollCallCore
                 if (_disposed) return;
                 _disposed = true;
                 _isRolling = false;
-                _sessionId++;
+                Interlocked.Increment(ref _sessionId);
                 sessionToCancel = _rollingSession;
                 _rollingSession = null;
             }
@@ -302,14 +337,8 @@ namespace RollCallCore
                 if (_disposed) return;
                 _disposed = true;
                 _isRolling = false;
-
-                if (_timer != null)
-                {
-                    _timer.Elapsed -= OnTick;
-                    _timer.Stop();
-                    _timer.Dispose();
-                    _timer = null;
-                }
+                Interlocked.Increment(ref _sessionId);
+                DisposeTimerLocked();
             }
 #endif
         }
@@ -345,7 +374,7 @@ namespace RollCallCore
                                 string selected;
                                 lock (_syncLock)
                                 {
-                                    if (!_isRolling || _disposed || _sessionId != sessionId || _names.Count == 0)
+                                    if (!_isRolling || _disposed || Volatile.Read(ref _sessionId) != sessionId || _names.Count == 0)
                                     {
                                         break;
                                     }
@@ -354,12 +383,18 @@ namespace RollCallCore
                                     _currentName = selected;
                                 }
 
-                                try
+                                lock (_emitLock)
                                 {
-                                    NameChanged?.Invoke(selected);
-                                }
-                                catch
-                                {
+                                    if (Volatile.Read(ref _sessionId) == sessionId && !_disposed)
+                                    {
+                                        try
+                                        {
+                                            NameChanged?.Invoke(selected);
+                                        }
+                                        catch
+                                        {
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -373,7 +408,7 @@ namespace RollCallCore
             {
                 lock (_syncLock)
                 {
-                    if (_sessionId == sessionId)
+                    if (Volatile.Read(ref _sessionId) == sessionId)
                     {
                         _isRolling = false;
                         _rollingSession = null;
@@ -421,17 +456,42 @@ namespace RollCallCore
             }
         }
 #else
+        private void DisposeTimerLocked()
+        {
+            if (_timer != null)
+            {
+                _timer.Elapsed -= OnTick;
+                _timer.Stop();
+                _timer.Dispose();
+                _timer = null;
+            }
+        }
+
         private void OnTick(object sender, ElapsedEventArgs e)
         {
             string selected;
+            long sessionSnapshot;
             lock (_syncLock)
             {
                 if (!_isRolling || _disposed || _names.Count == 0) return;
+                sessionSnapshot = Interlocked.Read(ref _sessionId);
                 selected = _names[_random.Next(_names.Count)];
                 _currentName = selected;
             }
 
-            NameChanged?.Invoke(selected);
+            lock (_emitLock)
+            {
+                if (Interlocked.Read(ref _sessionId) == sessionSnapshot && !_disposed)
+                {
+                    try
+                    {
+                        NameChanged?.Invoke(selected);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
         }
 #endif
     }

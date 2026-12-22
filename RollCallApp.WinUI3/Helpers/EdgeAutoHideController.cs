@@ -118,6 +118,11 @@ internal sealed class EdgeAutoHideController : IDisposable
             return;
         }
 
+        if (WindowHelper.IsPrimaryMouseButtonPressed())
+        {
+            return;
+        }
+
         AppWindow appWindow = _window.AppWindow;
         if (!appWindow.IsVisible)
         {

@@ -1430,14 +1430,25 @@ public sealed class SlotReelPresenter : Grid
 
         foreach (ReelColumn r in _reels)
         {
-            r.Root.Height = h;
-            Canvas.SetLeft(r.Root, centerX - r.Width / 2.0);
-            Canvas.SetTop(r.Root, 0.0);
+            if (Math.Abs(r.Root.Height - h) > 0.1)
+            {
+                r.Root.Height = h;
+            }
+
+            double targetLeft = centerX - r.Width / 2.0;
+            if (Math.Abs(Canvas.GetLeft(r.Root) - targetLeft) > 0.1)
+            {
+                Canvas.SetLeft(r.Root, targetLeft);
+            }
 
             r.Transform.TranslateX = r.X * groupScale;
             r.Transform.ScaleX = r.ScaleX * groupScale;
             r.Transform.ScaleY = r.ScaleY * groupScale;
-            r.Root.Opacity = SlotReelPhysics.Clamp01(r.Opacity);
+            double rootOpacity = SlotReelPhysics.Clamp01(r.Opacity);
+            if (Math.Abs(r.Root.Opacity - rootOpacity) > 0.001)
+            {
+                r.Root.Opacity = rootOpacity;
+            }
 
             if (r.Kind is ColumnKind.Dot or ColumnKind.Percent)
             {
@@ -1453,13 +1464,21 @@ public sealed class SlotReelPresenter : Grid
                             gv.ShadowText.Text = r.FixedGlyph;
                         }
 
-                        gv.MainBrush.Color = staticColor;
-                        gv.ShadowBrush.Color = shadowColor;
+                        if (gv.MainBrush.Color != staticColor)
+                        {
+                            gv.MainBrush.Color = staticColor;
+                        }
+
+                        if (gv.ShadowBrush.Color != shadowColor)
+                        {
+                            gv.ShadowBrush.Color = shadowColor;
+                        }
+
                         gv.Container.Opacity = 1.0;
                         gv.Transform.TranslateY = r.Kind == ColumnKind.Percent ? 18.0 : 8.0;
                         gv.Transform.ScaleY = 1.0;
                     }
-                    else
+                    else if (gv.Container.Opacity != 0.0)
                     {
                         gv.Container.Opacity = 0.0;
                     }
@@ -1509,16 +1528,18 @@ public sealed class SlotReelPresenter : Grid
                 gv.Transform.ScaleY = scaleY;
                 gv.Container.Opacity = SlotReelPhysics.Clamp01(gOpacity);
 
-                if (idx == baseIdx && accentMix > 0.01)
+                Color targetMain = (idx == baseIdx && accentMix > 0.01)
+                    ? LerpColor(primaryColor, accentColor, accentMix)
+                    : primaryColor;
+                if (gv.MainBrush.Color != targetMain)
                 {
-                    gv.MainBrush.Color = LerpColor(primaryColor, accentColor, accentMix);
-                }
-                else
-                {
-                    gv.MainBrush.Color = primaryColor;
+                    gv.MainBrush.Color = targetMain;
                 }
 
-                gv.ShadowBrush.Color = shadowColor;
+                if (gv.ShadowBrush.Color != shadowColor)
+                {
+                    gv.ShadowBrush.Color = shadowColor;
+                }
             }
         }
     }

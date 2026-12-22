@@ -483,11 +483,16 @@
                         HorizontalAlignment="Center">
                         <Border
                             x:Name="ProgressThreadFill"
-                            Width="0"
+                            Width="240"
                             Height="4"
                             CornerRadius="2"
                             HorizontalAlignment="Left"
-                            Background="#0067C0" />
+                            Background="#0067C0"
+                            RenderTransformOrigin="0,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="ProgressThreadScale" ScaleX="0" />
+                            </Border.RenderTransform>
+                        </Border>
                     </Border>
 
                     <Grid HorizontalAlignment="Center">

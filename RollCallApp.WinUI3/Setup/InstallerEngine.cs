@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
@@ -40,7 +41,7 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.1.0";
+    public const string AppVersion = "3.1.1";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";
@@ -63,6 +64,12 @@ internal static class InstallerEngine
 
     public static string DefaultInstallDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppShortName);
+
+    public static string UserDefaultInstallDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppShortName);
+
+    public static string PreferredDefaultInstallDirectory =>
+        IsRunningAsAdministrator() ? DefaultInstallDirectory : UserDefaultInstallDirectory;
 
     public static bool IsRunningAsAdministrator()
     {
@@ -227,12 +234,53 @@ internal static class InstallerEngine
         return true;
     }
 
+    private static bool IsAllowedRosterUri(Uri uri)
+    {
+        if (uri.Scheme == Uri.UriSchemeHttps)
+        {
+            return true;
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+    }
+
+    private static bool IsSupportedRosterContentType(string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            return true;
+        }
+
+        return string.Equals(mediaType, "text/plain", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(mediaType, "text/csv", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(mediaType, "text/tab-separated-values", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(mediaType, "application/txt", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LooksLikeMarkupDocument(byte[] rawBytes)
+    {
+        int len = Math.Min(rawBytes.Length, 512);
+        string head = Encoding.UTF8.GetString(rawBytes, 0, len).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        return head.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<html", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<head", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<body", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<script", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<div", StringComparison.OrdinalIgnoreCase) ||
+               head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<RosterPreviewResult> FetchRosterFromUrlAsync(string url, CancellationToken ct)
     {
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return new RosterPreviewResult(false, "链接格式无效", null, [], "url");
+        }
+
+        if (!IsAllowedRosterUri(uri))
+        {
+            return new RosterPreviewResult(false, "请使用 HTTPS 链接", null, [], "url");
         }
 
         try
@@ -256,14 +304,9 @@ internal static class InstallerEngine
                         }
 
                         Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                        if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
+                        if (!IsAllowedRosterUri(nextUri))
                         {
-                            return new RosterPreviewResult(false, "不支持的重定向协议", null, [], "url");
-                        }
-
-                        if (currentUri.Scheme == Uri.UriSchemeHttps && nextUri.Scheme == Uri.UriSchemeHttp)
-                        {
-                            return new RosterPreviewResult(false, "拒绝 HTTPS 降级重定向", null, [], "url");
+                            return new RosterPreviewResult(false, "拒绝重定向到非 HTTPS 地址", null, [], "url");
                         }
 
                         currentUri = nextUri;
@@ -282,6 +325,12 @@ internal static class InstallerEngine
                 {
                     int code = response is null ? 0 : (int)response.StatusCode;
                     return new RosterPreviewResult(false, code > 0 ? $"连接失败 ({code})" : "连接失败", null, [], "url");
+                }
+
+                string? mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (!IsSupportedRosterContentType(mediaType))
+                {
+                    return new RosterPreviewResult(false, $"不支持的内容类型 ({mediaType})", null, [], "url");
                 }
 
                 if (response.Content.Headers.ContentLength is long len && len > MaxRosterBytes)
@@ -305,7 +354,13 @@ internal static class InstallerEngine
                     ms.Write(buffer, 0, read);
                 }
 
-                return ParseRosterBytes(ms.ToArray(), "url");
+                byte[] downloaded = ms.ToArray();
+                if (LooksLikeMarkupDocument(downloaded))
+                {
+                    return new RosterPreviewResult(false, "链接返回的是网页而非纯文本名单", null, [], "url");
+                }
+
+                return ParseRosterBytes(downloaded, "url");
             }
             finally
             {
@@ -352,11 +407,9 @@ internal static class InstallerEngine
 
     internal static RosterPreviewResult ParseRosterBytes(byte[] rawBytes, string sourceKind)
     {
-        string tempFile = Path.Combine(Path.GetTempPath(), $"rollcall-preview-{Guid.NewGuid():N}.txt");
         try
         {
-            File.WriteAllBytes(tempFile, rawBytes);
-            RosterFileData data = new TextFileNameLoader().LoadRoster(tempFile);
+            RosterFileData data = new TextFileNameLoader().ParseRosterBytes(rawBytes, fileExists: true);
             if (data.Entries.Length == 0)
             {
                 return new RosterPreviewResult(false, "未识别到姓名", null, [], sourceKind);
@@ -376,10 +429,6 @@ internal static class InstallerEngine
         catch
         {
             return new RosterPreviewResult(false, "解析失败", null, [], sourceKind);
-        }
-        finally
-        {
-            try { File.Delete(tempFile); } catch { }
         }
     }
 
@@ -408,7 +457,8 @@ internal static class InstallerEngine
         string manifestPath = Path.Combine(targetDir, InstallManifestFileName);
         var createdNewFiles = new List<string>();
         var overwrittenBackups = new List<(string OriginalPath, string BackupPath)>();
-        string rollbackBackupDir = Path.Combine(Path.GetTempPath(), $"rollcall-rollback-{Guid.NewGuid():N}");
+        bool isAdmin = IsRunningAsAdministrator();
+        string? rollbackBackupDir = null;
         bool targetDirPreExisted = Directory.Exists(targetDir);
 
         try
@@ -439,12 +489,31 @@ internal static class InstallerEngine
                 }
             }
 
-            Directory.CreateDirectory(targetDir);
             if (HasReparsePointInPath(targetDir))
             {
                 return new InstallResult(false, "目标目录包含符号链接，已中止安装", targetExe, targetRoster, false);
             }
 
+            try
+            {
+                Directory.CreateDirectory(targetDir);
+            }
+            catch (UnauthorizedAccessException) when (!isAdmin)
+            {
+                return new InstallResult(false, "当前未以管理员权限运行，无法写入该目录，请更换为用户可写路径", targetExe, targetRoster, false);
+            }
+
+            if (!HasWriteAccessToDirectory(targetDir))
+            {
+                return new InstallResult(
+                    false,
+                    isAdmin ? "没有写入目标安装目录的权限" : "当前未以管理员权限运行，无法写入该目录，请更换为用户可写路径",
+                    targetExe,
+                    targetRoster,
+                    false);
+            }
+
+            rollbackBackupDir = CreateRollbackBackupDirectory(isAdmin);
             TryStopRunningAppInDirectory(targetDir);
 
             long copiedBytes = 0;
@@ -460,7 +529,15 @@ internal static class InstallerEngine
 
                 if (File.Exists(destPath))
                 {
-                    Directory.CreateDirectory(rollbackBackupDir);
+                    if (isAdmin)
+                    {
+                        FileSystemAclExtensions.CreateDirectory(BuildAdminOnlyDirectorySecurity(), rollbackBackupDir);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(rollbackBackupDir);
+                    }
+
                     string backupFile = Path.Combine(rollbackBackupDir, Guid.NewGuid().ToString("N") + ".bak");
                     File.Copy(destPath, backupFile, overwrite: true);
                     overwrittenBackups.Add((destPath, backupFile));
@@ -566,7 +643,9 @@ internal static class InstallerEngine
 
                 if (options.CreateDesktopShortcut)
                 {
-                    string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+                    string desktopDir = isAdmin
+                        ? Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                        : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                     if (string.IsNullOrWhiteSpace(desktopDir) || !Directory.Exists(desktopDir))
                     {
                         desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -582,7 +661,9 @@ internal static class InstallerEngine
 
                 if (options.CreateStartMenuShortcut)
                 {
-                    string programsDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
+                    string programsDir = isAdmin
+                        ? Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+                        : Environment.GetFolderPath(Environment.SpecialFolder.Programs);
                     if (string.IsNullOrWhiteSpace(programsDir) || !Directory.Exists(programsDir))
                     {
                         programsDir = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
@@ -604,7 +685,7 @@ internal static class InstallerEngine
                         "编辑随机点名助手学生名单");
                 }
 
-                RegisterUninstallEntry(targetDir, targetExe, iconPath, totalBytes);
+                RegisterUninstallEntry(targetDir, targetExe, iconPath, totalBytes, isAdmin);
             }
 
             progress?.Report(1.0);
@@ -642,7 +723,7 @@ internal static class InstallerEngine
         }
         finally
         {
-            if (Directory.Exists(rollbackBackupDir))
+            if (!string.IsNullOrEmpty(rollbackBackupDir) && Directory.Exists(rollbackBackupDir))
             {
                 try { Directory.Delete(rollbackBackupDir, recursive: true); } catch { }
             }
@@ -722,6 +803,11 @@ internal static class InstallerEngine
                                 lockedFiles.Add(p);
                             }
                         }
+                    }
+
+                    if (!skipSystemIntegration)
+                    {
+                        CleanupLocalAppDataUserFiles();
                     }
                 }
 
@@ -1016,12 +1102,125 @@ internal static class InstallerEngine
         }
     }
 
+    private static bool HasWriteAccessToDirectory(string dir)
+    {
+        try
+        {
+            string probe = Path.Combine(dir, ".rollcall-write-probe-" + Guid.NewGuid().ToString("N"));
+            using (var fs = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+            }
+
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string CreateRollbackBackupDirectory(bool isAdmin)
+    {
+        if (!isAdmin)
+        {
+            return Path.Combine(Path.GetTempPath(), $"rollcall-rollback-{Guid.NewGuid():N}");
+        }
+
+        string baseDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "RollCallSetup");
+        if (HasReparsePointInPath(baseDir))
+        {
+            throw new IOException("安装备份根目录包含符号链接，已中止操作");
+        }
+
+        DirectorySecurity security = BuildAdminOnlyDirectorySecurity();
+        if (Directory.Exists(baseDir))
+        {
+            FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(baseDir), security);
+        }
+        else
+        {
+            FileSystemAclExtensions.CreateDirectory(security, baseDir);
+        }
+
+        return Path.Combine(baseDir, "rollback-" + Guid.NewGuid().ToString("N"));
+    }
+
+    private static DirectorySecurity BuildAdminOnlyDirectorySecurity()
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+
+        security.AddAccessRule(new FileSystemAccessRule(
+            admins,
+            FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(
+            system,
+            FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+
+        return security;
+    }
+
+    private static void CleanupLocalAppDataUserFiles()
+    {
+        try
+        {
+            string localDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "RollCall");
+            if (!Directory.Exists(localDir) || HasReparsePointInPath(localDir))
+            {
+                return;
+            }
+
+            foreach (string fileName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName })
+            {
+                string path = Path.Combine(localDir, fileName);
+                if (File.Exists(path) && !HasReparsePointInPath(path))
+                {
+                    try { File.Delete(path); } catch { }
+                }
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(localDir).Any())
+            {
+                Directory.Delete(localDir, false);
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private static string? ReadRegisteredInstallLocation()
     {
         try
         {
-            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(UninstallRegistryKeyPath);
-            return key?.GetValue("InstallLocation") as string;
+            using RegistryKey? userKey = Registry.CurrentUser.OpenSubKey(UninstallRegistryKeyPath);
+            if (userKey?.GetValue("InstallLocation") is string userLoc && !string.IsNullOrWhiteSpace(userLoc))
+            {
+                return userLoc;
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            using RegistryKey? machineKey = Registry.LocalMachine.OpenSubKey(UninstallRegistryKeyPath);
+            return machineKey?.GetValue("InstallLocation") as string;
         }
         catch
         {
@@ -1029,9 +1228,15 @@ internal static class InstallerEngine
         }
     }
 
-    private static void RegisterUninstallEntry(string targetDir, string targetExe, string iconPath, long sizeBytes)
+    private static void RegisterUninstallEntry(
+        string targetDir,
+        string targetExe,
+        string iconPath,
+        long sizeBytes,
+        bool isAdmin)
     {
-        using RegistryKey? key = Registry.LocalMachine.CreateSubKey(UninstallRegistryKeyPath);
+        RegistryKey rootHive = isAdmin ? Registry.LocalMachine : Registry.CurrentUser;
+        using RegistryKey? key = rootHive.CreateSubKey(UninstallRegistryKeyPath);
         if (key is null)
         {
             return;
@@ -1051,10 +1256,21 @@ internal static class InstallerEngine
 
     private static void TryDeleteUninstallRegistryIfMatches(string installDir)
     {
+        TryDeleteHiveUninstallEntry(Registry.CurrentUser, installDir);
+        TryDeleteHiveUninstallEntry(Registry.LocalMachine, installDir);
+    }
+
+    private static void TryDeleteHiveUninstallEntry(RegistryKey hive, string installDir)
+    {
         try
         {
-            string? registered = ReadRegisteredInstallLocation();
-            if (!string.IsNullOrWhiteSpace(registered))
+            using RegistryKey? key = hive.OpenSubKey(UninstallRegistryKeyPath);
+            if (key is null)
+            {
+                return;
+            }
+
+            if (key.GetValue("InstallLocation") is string registered && !string.IsNullOrWhiteSpace(registered))
             {
                 string normReg = Path.GetFullPath(registered.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 if (!string.Equals(normReg, installDir, StringComparison.OrdinalIgnoreCase))
@@ -1063,7 +1279,7 @@ internal static class InstallerEngine
                 }
             }
 
-            Registry.LocalMachine.DeleteSubKeyTree(UninstallRegistryKeyPath, throwOnMissingSubKey: false);
+            hive.DeleteSubKeyTree(UninstallRegistryKeyPath, throwOnMissingSubKey: false);
         }
         catch
         {
@@ -1098,8 +1314,9 @@ internal static class InstallerEngine
     }
 
     /// <summary>
-    /// Injection-free, Unicode-safe post-exit cleanup using full-path PowerShell with
-    /// environment-variable parameter passing and -LiteralPath manifest-only deletion.
+    /// Injection-free, Unicode-safe post-exit cleanup using full-path PowerShell.
+    /// Waits for the uninstaller process PID to exit (no hardcoded sleep race), retries locked deletions,
+    /// and removes the install manifest ONLY after all listed files have actually been deleted.
     /// </summary>
     private static bool SchedulePostExitPowerShellCleanup(string installDir, string manifestPath, bool keepRoster)
     {
@@ -1112,23 +1329,46 @@ internal static class InstallerEngine
             }
 
             const string script =
-                "Start-Sleep -Seconds 2; " +
+                "$waitPid = 0; [int]::TryParse($env:ROLLCALL_WAIT_PID, [ref]$waitPid) | Out-Null; " +
+                "if ($waitPid -gt 0) { " +
+                "  $deadline = [DateTime]::UtcNow.AddMinutes(10); " +
+                "  while ([DateTime]::UtcNow -lt $deadline -and (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) { " +
+                "    Start-Sleep -Milliseconds 300 " +
+                "  } " +
+                "}; " +
                 "$root = $env:ROLLCALL_CLEANUP_DIR; " +
                 "$mf = $env:ROLLCALL_CLEANUP_MANIFEST; " +
                 "$keep = ($env:ROLLCALL_KEEP_ROSTER -eq '1'); " +
                 "if (-not (Test-Path -LiteralPath $mf -PathType Leaf)) { exit 0 }; " +
                 "if (([System.IO.File]::GetAttributes($root) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { exit 0 }; " +
                 "$lines = Get-Content -LiteralPath $mf -Encoding UTF8 | Select-Object -Skip 1; " +
-                "foreach ($rel in $lines) { " +
-                "  if ([string]::IsNullOrWhiteSpace($rel)) { continue }; " +
-                "  $p = [System.IO.Path]::GetFullPath((Join-Path $root $rel)); " +
-                "  if ($p.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $p -PathType Leaf)) { " +
-                "    if (([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) { " +
-                "      Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue " +
+                "$allRemoved = $false; " +
+                "for ($attempt = 0; $attempt -lt 12; $attempt++) { " +
+                "  $anyRemaining = $false; " +
+                "  foreach ($rel in $lines) { " +
+                "    if ([string]::IsNullOrWhiteSpace($rel)) { continue }; " +
+                "    $p = [System.IO.Path]::GetFullPath((Join-Path $root $rel)); " +
+                "    if ($p.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $p -PathType Leaf)) { " +
+                "      if (([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) { " +
+                "        Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; " +
+                "        if (Test-Path -LiteralPath $p -PathType Leaf) { $anyRemaining = $true } " +
+                "      } " +
                 "    } " +
-                "  } " +
+                "  }; " +
+                "  if (-not $keep) { " +
+                "    foreach ($extra in @($env:ROLLCALL_ROSTER_FILE, $env:ROLLCALL_ROSTER_BAK, $env:ROLLCALL_WEIGHT_FILE)) { " +
+                "      if ([string]::IsNullOrWhiteSpace($extra)) { continue }; " +
+                "      $ep = Join-Path $root $extra; " +
+                "      if (Test-Path -LiteralPath $ep -PathType Leaf) { " +
+                "        Remove-Item -LiteralPath $ep -Force -ErrorAction SilentlyContinue; " +
+                "        if (Test-Path -LiteralPath $ep -PathType Leaf) { $anyRemaining = $true } " +
+                "      } " +
+                "    } " +
+                "  }; " +
+                "  if (-not $anyRemaining) { $allRemoved = $true; break }; " +
+                "  Start-Sleep -Milliseconds 300 " +
                 "}; " +
-                "Remove-Item -LiteralPath $mf -Force -ErrorAction SilentlyContinue; " +
+                "if ($allRemoved) { Remove-Item -LiteralPath $mf -Force -ErrorAction SilentlyContinue }; " +
                 "if (Test-Path -LiteralPath $root -PathType Container) { " +
                 "  Get-ChildItem -LiteralPath $root -Directory -Recurse -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object { " +
                 "    if ((($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } " +
@@ -1149,9 +1389,13 @@ internal static class InstallerEngine
             psi.ArgumentList.Add("Hidden");
             psi.ArgumentList.Add("-Command");
             psi.ArgumentList.Add(script);
+            psi.Environment["ROLLCALL_WAIT_PID"] = Environment.ProcessId.ToString();
             psi.Environment["ROLLCALL_CLEANUP_DIR"] = installDir;
             psi.Environment["ROLLCALL_CLEANUP_MANIFEST"] = manifestPath;
             psi.Environment["ROLLCALL_KEEP_ROSTER"] = keepRoster ? "1" : "0";
+            psi.Environment["ROLLCALL_ROSTER_FILE"] = RosterFileName;
+            psi.Environment["ROLLCALL_ROSTER_BAK"] = RosterBackupFileName;
+            psi.Environment["ROLLCALL_WEIGHT_FILE"] = WeightStateFileName;
 
             using Process? proc = Process.Start(psi);
             return proc is not null;

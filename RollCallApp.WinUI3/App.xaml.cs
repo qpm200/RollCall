@@ -150,7 +150,7 @@ public partial class App : Application
             return;
         }
 
-        _mainWindow = new MainWindow(_rollService, _rosterStore);
+        _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: rosterPath);
         _mainWindow.Closed += OnMainWindowClosed;
         _mainWindow.Activate();
     }
@@ -249,7 +249,7 @@ public partial class App : Application
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)
     {
-        _rollService.StopRolling();
+        _rollService.CancelRolling();
         _rollService.Dispose();
     }
 }

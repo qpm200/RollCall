@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     private Encoding _rosterEncoding = new UTF8Encoding(false);
     private string _rosterNewLine = "\r\n";
     private bool _rosterFileExists;
+    private bool _rosterReadBlocked;
+    private bool _weightReadBlocked;
     private bool _alwaysOnTop = true;
     private volatile bool _reelAnimationEnabled = true;
     private volatile bool _isRevealing;
@@ -55,11 +57,16 @@ public sealed partial class MainWindow : Window
     private Window? _activeChildWindow;
     private volatile bool _isClosed;
     private string _currentDisplayName = InitialDisplayText;
+    private string _preRollDisplayName = InitialDisplayText;
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
 
-    public MainWindow(IRollCallService rollService, IRosterStore rosterStore, IWeightStateStore? weightStateStore = null)
+    public MainWindow(
+        IRollCallService rollService,
+        IRosterStore rosterStore,
+        IWeightStateStore? weightStateStore = null,
+        string? initialRosterPath = null)
     {
         ArgumentNullException.ThrowIfNull(rollService);
         ArgumentNullException.ThrowIfNull(rosterStore);
@@ -67,7 +74,9 @@ public sealed partial class MainWindow : Window
         _rollService = rollService;
         _rosterStore = rosterStore;
         _weightStateStore = weightStateStore ?? new JsonWeightStateStore();
-        _rosterFilePath = RosterPathResolver.ResolveInitialRosterPath();
+        _rosterFilePath = !string.IsNullOrWhiteSpace(initialRosterPath)
+            ? Path.GetFullPath(initialRosterPath)
+            : RosterPathResolver.ResolveInitialRosterPath();
         _weightStateFilePath = RosterPathResolver.ResolveInitialWeightStatePath(_rosterFilePath);
 
         InitializeComponent();
@@ -202,7 +211,23 @@ public sealed partial class MainWindow : Window
         reelAnimItem.Click += (_, _) =>
         {
             _reelAnimationEnabled = reelAnimItem.IsChecked;
-            if (!_rollService.IsRolling && !_isRevealing)
+            if (_rollService.IsRolling)
+            {
+                if (ShouldUseReelAnimation)
+                {
+                    EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+                    DisplayNameText.Visibility = Visibility.Collapsed;
+                    ReelPresenter.Visibility = Visibility.Visible;
+                    ReelPresenter.StartRolling();
+                }
+                else
+                {
+                    ReelPresenter.ForceCompleteTo(string.Empty);
+                    ReelPresenter.Visibility = Visibility.Collapsed;
+                    DisplayNameText.Visibility = Visibility.Visible;
+                }
+            }
+            else if (!_isRevealing)
             {
                 ShowStaticDisplay(_currentDisplayName, isEmptyState: _rollService.NameCount == 0 && _currentDisplayName == "暂无可抽");
             }
@@ -339,23 +364,45 @@ public sealed partial class MainWindow : Window
 
     private void LoadRosterFromDisk()
     {
-        RosterFileData fileData = _rosterStore.LoadRoster(_rosterFilePath);
+        RosterFileData fileData;
+        bool loadedOk = true;
+        string? readError = null;
+        if (_rosterStore is TextFileNameLoader strictLoader)
+        {
+            loadedOk = strictLoader.TryLoadRoster(_rosterFilePath, out fileData, out readError);
+        }
+        else
+        {
+            fileData = _rosterStore.LoadRoster(_rosterFilePath);
+        }
+
         _rosterEncoding = fileData.DetectedEncoding;
         _rosterNewLine = fileData.NewLine;
         _rosterFileExists = fileData.FileExists;
+        _rosterReadBlocked = !loadedOk;
 
-        if (fileData.Entries.Length > 0)
+        if (loadedOk && fileData.Entries.Length > 0)
         {
             _rollService.LoadRoster(fileData.Entries);
         }
 
-        if (_rollService.TotalRosterCount == 0)
+        if (loadedOk && _rollService.TotalRosterCount == 0)
         {
             _rollService.LoadNames(DefaultStudents);
         }
 
         RefreshReelPools();
         UpdateRosterCountBadge();
+        if (!loadedOk)
+        {
+            ShowStaticDisplay("暂无可抽", isEmptyState: true);
+            string errTip = $"名单文件读取失败（已锁定保护原文件，避免误覆盖）：{readError}";
+            AppTitleBar.Subtitle = "读取失败";
+            ToolTipService.SetToolTip(AppTitleBar, errTip);
+            ToolTipService.SetToolTip(NameCardBorder, errTip);
+            return;
+        }
+
         ShowStaticDisplay(
             _rollService.NameCount == 0 ? "暂无可抽" : InitialDisplayText,
             isEmptyState: _rollService.NameCount == 0);
@@ -537,6 +584,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        _preRollDisplayName = _currentDisplayName;
         Interlocked.Increment(ref _drawGeneration);
         if (ShouldUseReelAnimation)
         {
@@ -556,15 +604,23 @@ public sealed partial class MainWindow : Window
 
     private void CancelActiveAnimationAndFinalize()
     {
+        bool abortedMidSpin = false;
         if (_rollService.IsRolling)
         {
-            _rollService.StopRolling();
-            SaveWeightStateWithFallback();
+            _rollService.CancelRolling();
+            abortedMidSpin = true;
         }
 
         Interlocked.Increment(ref _drawGeneration);
 
-        if (_isRevealing || ReelPresenter.IsBusy)
+        if (abortedMidSpin)
+        {
+            _isRevealing = false;
+            string restored = string.IsNullOrWhiteSpace(_preRollDisplayName) ? InitialDisplayText : _preRollDisplayName;
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ShowStaticDisplay(restored, isEmptyState: _rollService.NameCount == 0 && restored == "暂无可抽");
+        }
+        else if (_isRevealing || ReelPresenter.IsBusy)
         {
             _isRevealing = false;
             string settled = !string.IsNullOrWhiteSpace(_rollService.CurrentName)
@@ -580,6 +636,12 @@ public sealed partial class MainWindow : Window
     {
         if (_isSecondaryWindowOpen || _isClosed)
         {
+            return;
+        }
+
+        if (_rosterReadBlocked)
+        {
+            ShowStaticDisplay("暂无可抽", isEmptyState: true);
             return;
         }
 
@@ -626,6 +688,12 @@ public sealed partial class MainWindow : Window
         }
 
         CancelActiveAnimationAndFinalize();
+
+        if (_rosterReadBlocked)
+        {
+            await ShowSaveErrorNoticeAsync("原名单文件当前被占用或没有读取权限，已禁止打开编辑保存以防误覆盖原名单。请解除占用后重启程序。");
+            return;
+        }
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
@@ -699,6 +767,8 @@ public sealed partial class MainWindow : Window
                     _rosterStore.SaveRoster(localFallbackPath, updated, _rosterEncoding, _rosterNewLine);
                     _rosterFilePath = localFallbackPath;
                     _rosterFileExists = true;
+                    _weightStateFilePath = RosterPathResolver.GetWeightStateFilePath(localFallbackPath);
+                    SaveWeightStateWithFallback();
                     ToolTipService.SetToolTip(AppTitleBar, $"安装目录只读，名单已保存至：{localFallbackPath}");
                     return;
                 }
@@ -818,8 +888,32 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            DynamicWeightSnapshot snapshot = _weightStateStore.Load(_weightStateFilePath);
-            statsProvider.ImportWeightState(snapshot);
+            if (_weightStateStore is JsonWeightStateStore strictStore)
+            {
+                bool loadedOk = strictStore.TryLoad(
+                    _weightStateFilePath,
+                    out DynamicWeightSnapshot snapshot,
+                    out bool corruptBackedUp,
+                    out string? errorMessage);
+                if (!loadedOk)
+                {
+                    _weightReadBlocked = true;
+                    ToolTipService.SetToolTip(AppTitleBar, $"点名记录读取失败（已锁定保护原文件不被覆盖）：{errorMessage}");
+                    return;
+                }
+
+                _weightReadBlocked = false;
+                statsProvider.ImportWeightState(snapshot);
+                if (corruptBackedUp)
+                {
+                    ToolTipService.SetToolTip(AppTitleBar, "检测到旧点名记录损坏，已自动备份为 .corrupt 文件。");
+                }
+            }
+            else
+            {
+                DynamicWeightSnapshot snapshot = _weightStateStore.Load(_weightStateFilePath);
+                statsProvider.ImportWeightState(snapshot);
+            }
         }
         catch
         {
@@ -828,7 +922,7 @@ public sealed partial class MainWindow : Window
 
     private void SaveWeightStateWithFallback()
     {
-        if (_rollService is not IRollCallStatsProvider statsProvider)
+        if (_weightReadBlocked || _rollService is not IRollCallStatsProvider statsProvider)
         {
             return;
         }
@@ -901,6 +995,7 @@ public sealed partial class MainWindow : Window
                 statsProvider.TotalDrawCount,
                 onResetRequested: () =>
                 {
+                    _weightReadBlocked = false;
                     statsProvider.ResetWeightState();
                     SaveWeightStateWithFallback();
                     return (statsProvider.GetLeaderboard(), statsProvider.TotalDrawCount);
@@ -930,12 +1025,7 @@ public sealed partial class MainWindow : Window
         _edgeAutoHide.Dispose();
         _rollService.NameChanged -= OnNameChangedFromCore;
         ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
-        bool wasRolling = _rollService.IsRolling;
-        _rollService.StopRolling();
-        if (wasRolling)
-        {
-            SaveWeightStateWithFallback();
-        }
+        _rollService.CancelRolling();
     }
 
     internal Grid RootElement => RootGrid;

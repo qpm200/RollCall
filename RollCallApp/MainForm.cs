@@ -761,7 +761,7 @@ namespace RollCallApp
             if (rollService != null)
             {
                 rollService.NameChanged -= OnNameChangedFromCore;
-                rollService.StopRolling();
+                rollService.CancelRolling();
                 rollService.Dispose();
                 rollService = null;
             }

@@ -5,6 +5,11 @@
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>RollCallCore.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
   <!-- Compile items are driven by implicit items for multi-target builds -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net40'">
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net40" Version="1.0.3" PrivateAssets="all" />

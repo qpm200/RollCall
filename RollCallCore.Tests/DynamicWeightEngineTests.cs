@@ -397,6 +397,171 @@ namespace RollCallCore.Tests
             }
         }
 
+        [Fact]
+        public void MemoryRollCallService_CancelRolling_StopsWithoutRecordingDraw_AndDeduplicatesRoster()
+        {
+            var clock = new System.DateTime(2026, 12, 22, 12, 0, 0, System.DateTimeKind.Utc);
+            using (var service = new MemoryRollCallService(new Random(17), () => clock))
+            {
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("张三"),
+                    new RosterEntry("张三"),
+                    new RosterEntry("李四"),
+                    new RosterEntry(" 王五 ")
+                });
+                Assert.Equal(3, service.GetRoster().Length);
+                Assert.Equal(3, service.GetLeaderboard().Length);
+
+                int nameChangedCount = 0;
+                service.NameChanged += _ => System.Threading.Interlocked.Increment(ref nameChangedCount);
+
+                service.StartRolling();
+                Assert.True(service.IsRolling);
+                Assert.True(System.Threading.SpinWait.SpinUntil(() => System.Threading.Volatile.Read(ref nameChangedCount) >= 1, 1000));
+
+                service.CancelRolling();
+                int countAtCancel = System.Threading.Volatile.Read(ref nameChangedCount);
+                System.Threading.Thread.Sleep(80);
+                Assert.False(service.IsRolling);
+                Assert.Equal(0, service.TotalDrawCount);
+                Assert.Equal(countAtCancel, System.Threading.Volatile.Read(ref nameChangedCount));
+            }
+        }
+
+        [Fact]
+        public void DynamicWeightEngine_SelectNext_NormalizesWhitespaceConsistently()
+        {
+            var clock = new System.DateTime(2026, 12, 22, 12, 0, 0, System.DateTimeKind.Utc);
+            var engine = new DynamicWeightEngine();
+
+            string picked = engine.SelectNext(new[] { " 张三 ", "张三", " 李四 " }, new Random(23), clock);
+            Assert.False(string.IsNullOrWhiteSpace(picked));
+            Assert.DoesNotContain(picked, char.IsWhiteSpace);
+
+            var snapshot = engine.ExportSnapshot();
+            Assert.Equal(1, snapshot.TotalDraws);
+            Assert.Equal(2, snapshot.Students.Count);
+        }
+
+        [Fact]
+        public void TextFileNameLoader_ParseRosterBytes_AndTryLoadRoster_HandleInMemoryAndLocks()
+        {
+            var loader = new TextFileNameLoader();
+            byte[] raw = System.Text.Encoding.UTF8.GetBytes("# 已被排除\n 张三 \n李四\n");
+            RosterFileData inMemory = loader.ParseRosterBytes(raw, fileExists: true);
+            Assert.True(inMemory.FileExists);
+            Assert.Equal(2, inMemory.Entries.Count(e => !e.IsExcluded));
+            Assert.Single(inMemory.Entries, e => e.IsExcluded && e.Name == "已被排除");
+
+            RosterFileData virtualData = loader.ParseRosterBytes(raw, fileExists: false);
+            Assert.False(virtualData.FileExists);
+
+            string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "RollCallTests_" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempDir);
+            try
+            {
+                string missingPath = System.IO.Path.Combine(tempDir, "missing.txt");
+                Assert.True(loader.TryLoadRoster(missingPath, out RosterFileData missingData, out string missingErr));
+                Assert.False(missingData.FileExists);
+                Assert.True(string.IsNullOrEmpty(missingErr));
+
+                string lockedPath = System.IO.Path.Combine(tempDir, "locked.txt");
+                using (var fs = new System.IO.FileStream(lockedPath, System.IO.FileMode.Create, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                {
+                    byte[] content = System.Text.Encoding.UTF8.GetBytes("张三\n李四\n");
+                    fs.Write(content, 0, content.Length);
+                    fs.Flush();
+
+                    bool ok = loader.TryLoadRoster(lockedPath, out RosterFileData _, out string lockErr);
+                    Assert.False(ok);
+                    Assert.False(string.IsNullOrWhiteSpace(lockErr));
+                }
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                {
+                    System.IO.Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public void LegacyJsonCodec_AndJsonWeightStateStore_RoundTripValidateAndHandleErrors()
+        {
+            var clock = new System.DateTime(2026, 12, 22, 12, 0, 0, System.DateTimeKind.Utc);
+            DynamicWeightSnapshot exported;
+            using (var service = new MemoryRollCallService(new Random(99), () => clock))
+            {
+                service.LoadRoster(new[]
+                {
+                    new RosterEntry("陈文俊"),
+                    new RosterEntry("张三"),
+                    new RosterEntry("李四"),
+                    new RosterEntry("王五"),
+                    new RosterEntry("赵六")
+                });
+                for (int i = 0; i < 8; i++)
+                {
+                    clock = clock.AddSeconds(30);
+                    service.StartRolling();
+                    service.StopRolling();
+                }
+
+                exported = service.ExportWeightState();
+                exported.Students.Add(null); // verify null guard in LegacyJsonCodec.Serialize
+            }
+
+            string legacyJson = JsonWeightStateStore.LegacyJsonCodec.Serialize(exported);
+            Assert.True(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize(legacyJson, out DynamicWeightSnapshot roundTripped));
+            Assert.Equal(exported.TotalDraws, roundTripped.TotalDraws);
+            Assert.Equal(5, roundTripped.Students.Count);
+
+            // Trailing tokens / unmatched braces must fail strict validation
+            Assert.False(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize(legacyJson + " trailing", out _));
+            Assert.False(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize("{\"TotalDraws\": 3", out _));
+            Assert.False(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize("not-json", out _));
+
+            var store = new JsonWeightStateStore();
+            string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "RollCallWeightTests_" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempDir);
+            try
+            {
+                string corruptPath = System.IO.Path.Combine(tempDir, "weight_state.json");
+                System.IO.File.WriteAllText(corruptPath, "{broken-json", System.Text.Encoding.UTF8);
+
+                bool loadCorruptOk = store.TryLoad(corruptPath, out DynamicWeightSnapshot recovered, out bool corruptBackedUp, out string corruptErr);
+                Assert.True(loadCorruptOk);
+                Assert.True(corruptBackedUp);
+                Assert.NotNull(recovered);
+                Assert.Equal(0, recovered.TotalDraws);
+                Assert.False(string.IsNullOrWhiteSpace(corruptErr));
+                string[] backups = System.IO.Directory.GetFiles(tempDir, "weight_state.json.corrupt-*");
+                Assert.Single(backups);
+
+                string lockedPath = System.IO.Path.Combine(tempDir, "locked_state.json");
+                using (var fs = new System.IO.FileStream(lockedPath, System.IO.FileMode.Create, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                {
+                    byte[] payload = System.Text.Encoding.UTF8.GetBytes(legacyJson);
+                    fs.Write(payload, 0, payload.Length);
+                    fs.Flush();
+
+                    bool lockedOk = store.TryLoad(lockedPath, out _, out bool lockedCorrupt, out string lockErr);
+                    Assert.False(lockedOk);
+                    Assert.False(lockedCorrupt);
+                    Assert.False(string.IsNullOrWhiteSpace(lockErr));
+                }
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                {
+                    System.IO.Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
         private sealed class SequenceRandom : Random
         {
             private readonly double[] _doubles;

@@ -27,30 +27,109 @@ namespace RollCallCore
 
         public DynamicWeightSnapshot Load(string filePath)
         {
+            DynamicWeightSnapshot snapshot;
+            bool ignoredCorrupt;
+            string ignoredError;
+            TryLoad(filePath, out snapshot, out ignoredCorrupt, out ignoredError);
+            return snapshot;
+        }
+
+        public bool TryLoad(
+            string filePath,
+            out DynamicWeightSnapshot snapshot,
+            out bool corruptBackedUp,
+            out string errorMessage)
+        {
+            corruptBackedUp = false;
+            errorMessage = null;
+
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
-                return new DynamicWeightSnapshot();
+                snapshot = new DynamicWeightSnapshot();
+                return true;
+            }
+
+            string json = null;
+            const int maxAttempts = 3;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                try
+                {
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = new StreamReader(fs, Encoding.UTF8))
+                    {
+                        json = reader.ReadToEnd();
+                    }
+
+                    break;
+                }
+                catch (FileNotFoundException)
+                {
+                    snapshot = new DynamicWeightSnapshot();
+                    return true;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    snapshot = new DynamicWeightSnapshot();
+                    return true;
+                }
+                catch (IOException ex)
+                {
+                    if (attempt + 1 < maxAttempts)
+                    {
+                        System.Threading.Thread.Sleep(25 * (attempt + 1));
+                        continue;
+                    }
+
+                    errorMessage = ex.Message;
+                    snapshot = new DynamicWeightSnapshot();
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    errorMessage = ex.Message;
+                    snapshot = new DynamicWeightSnapshot();
+                    return false;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                snapshot = new DynamicWeightSnapshot();
+                return true;
             }
 
             try
             {
-                string json = File.ReadAllText(filePath, Encoding.UTF8);
-                if (string.IsNullOrWhiteSpace(json))
-                {
-                    return new DynamicWeightSnapshot();
-                }
-
 #if NET6_0_OR_GREATER
                 DynamicWeightSnapshot loaded = JsonSerializer.Deserialize<DynamicWeightSnapshot>(json, SerializerOptions);
-                return loaded ?? new DynamicWeightSnapshot();
+                if (loaded != null)
+                {
+                    snapshot = loaded;
+                    return true;
+                }
 #else
-                return LegacyJsonCodec.Deserialize(json) ?? new DynamicWeightSnapshot();
+                DynamicWeightSnapshot loaded;
+                if (LegacyJsonCodec.TryDeserialize(json, out loaded))
+                {
+                    snapshot = loaded;
+                    return true;
+                }
 #endif
             }
-            catch
+            catch (Exception ex)
             {
-                return new DynamicWeightSnapshot();
+                errorMessage = ex.Message;
             }
+
+            corruptBackedUp = TryBackupCorruptFile(filePath);
+            if (string.IsNullOrEmpty(errorMessage))
+            {
+                errorMessage = "权重记录文件格式损坏";
+            }
+
+            snapshot = new DynamicWeightSnapshot();
+            return true;
         }
 
         public void Save(string filePath, DynamicWeightSnapshot snapshot)
@@ -61,6 +140,14 @@ namespace RollCallCore
             }
 
             DynamicWeightSnapshot payload = snapshot ?? new DynamicWeightSnapshot();
+
+#if NET6_0_OR_GREATER
+            string json = JsonSerializer.Serialize(payload, SerializerOptions);
+#else
+            string json = LegacyJsonCodec.Serialize(payload);
+#endif
+            byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+
             string fullPath = Path.GetFullPath(filePath);
             string directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
@@ -68,16 +155,9 @@ namespace RollCallCore
                 Directory.CreateDirectory(directory);
             }
 
-#if NET6_0_OR_GREATER
-            string json = JsonSerializer.Serialize(payload, SerializerOptions);
-#else
-            string json = LegacyJsonCodec.Serialize(payload);
-#endif
-
             string tempPath = fullPath + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                byte[] bytes = new UTF8Encoding(false).GetBytes(json);
                 using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     fs.Write(bytes, 0, bytes.Length);
@@ -93,6 +173,16 @@ namespace RollCallCore
                     File.Move(tempPath, fullPath);
                 }
             }
+            catch (UnauthorizedAccessException) when (File.Exists(fullPath))
+            {
+                // Installed directory denies CreateFiles (temp files), while per-file ACL grants Modify on fullPath.
+                using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.SetLength(bytes.Length);
+                    fs.Flush(true);
+                }
+            }
             finally
             {
                 if (File.Exists(tempPath))
@@ -102,31 +192,57 @@ namespace RollCallCore
             }
         }
 
-#if !NET6_0_OR_GREATER
-        private static class LegacyJsonCodec
+        private static bool TryBackupCorruptFile(string filePath)
+        {
+            try
+            {
+                string backupPath = filePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+                if (!File.Exists(backupPath))
+                {
+                    File.Copy(filePath, backupPath, overwrite: false);
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+
+        internal static class LegacyJsonCodec
         {
             public static string Serialize(DynamicWeightSnapshot s)
             {
+                DynamicWeightSnapshot payload = s ?? new DynamicWeightSnapshot();
                 var sb = new StringBuilder(512);
                 sb.AppendLine("{");
-                sb.Append("  \"Version\": ").Append(s.Version).AppendLine(",");
-                sb.Append("  \"TotalDraws\": ").Append(s.TotalDraws).AppendLine(",");
+                sb.Append("  \"Version\": ").Append(payload.Version).AppendLine(",");
+                sb.Append("  \"TotalDraws\": ").Append(payload.TotalDraws).AppendLine(",");
                 sb.Append("  \"LastSelectedName\": ");
-                AppendJsonString(sb, s.LastSelectedName ?? string.Empty);
+                AppendJsonString(sb, payload.LastSelectedName ?? string.Empty);
                 sb.AppendLine(",");
 
                 sb.Append("  \"RecentDraws\": [");
-                if (s.RecentDraws != null)
+                if (payload.RecentDraws != null)
                 {
-                    for (int i = 0; i < s.RecentDraws.Count; i++)
+                    bool firstRecent = true;
+                    for (int i = 0; i < payload.RecentDraws.Count; i++)
                     {
-                        if (i > 0) sb.Append(", ");
-                        AppendJsonString(sb, s.RecentDraws[i] ?? string.Empty);
+                        string entry = payload.RecentDraws[i];
+                        if (entry == null)
+                        {
+                            continue;
+                        }
+
+                        if (!firstRecent) sb.Append(", ");
+                        firstRecent = false;
+                        AppendJsonString(sb, entry);
                     }
                 }
                 sb.AppendLine("],");
 
-                ChenEasterEggState c = s.ChenState ?? new ChenEasterEggState();
+                ChenEasterEggState c = payload.ChenState ?? new ChenEasterEggState();
                 sb.AppendLine("  \"ChenState\": {");
                 sb.Append("    \"CurrentProbability\": ").Append(c.CurrentProbability.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
                 sb.Append("    \"ConsecutiveMisses\": ").Append(c.ConsecutiveMisses).AppendLine(",");
@@ -143,11 +259,20 @@ namespace RollCallCore
                 sb.AppendLine("  },");
 
                 sb.AppendLine("  \"Students\": [");
-                if (s.Students != null)
+                if (payload.Students != null)
                 {
-                    for (int i = 0; i < s.Students.Count; i++)
+                    var validStudents = new List<StudentDrawRecord>(payload.Students.Count);
+                    for (int i = 0; i < payload.Students.Count; i++)
                     {
-                        StudentDrawRecord r = s.Students[i];
+                        if (payload.Students[i] != null)
+                        {
+                            validStudents.Add(payload.Students[i]);
+                        }
+                    }
+
+                    for (int i = 0; i < validStudents.Count; i++)
+                    {
+                        StudentDrawRecord r = validStudents[i];
                         sb.Append("    { \"Name\": ");
                         AppendJsonString(sb, r.Name ?? string.Empty);
                         sb.Append(", \"DrawCount\": ").Append(r.DrawCount);
@@ -162,7 +287,7 @@ namespace RollCallCore
                         {
                             sb.Append("null");
                         }
-                        sb.Append(i + 1 < s.Students.Count ? " }," : " }");
+                        sb.Append(i + 1 < validStudents.Count ? " }," : " }");
                         sb.AppendLine();
                     }
                 }
@@ -173,17 +298,32 @@ namespace RollCallCore
 
             public static DynamicWeightSnapshot Deserialize(string json)
             {
-                // Minimal fallback on net40: returns fresh state if malformed
-                var snap = new DynamicWeightSnapshot();
-                if (string.IsNullOrEmpty(json)) return snap;
-                int pos = 0;
-                object root = ParseValue(json, ref pos);
-                var dict = root as Dictionary<string, object>;
-                if (dict == null) return snap;
+                DynamicWeightSnapshot snap;
+                TryDeserialize(json, out snap);
+                return snap;
+            }
 
-                snap.Version = GetInt(dict, "Version", DynamicWeightSnapshot.CurrentVersion);
-                snap.TotalDraws = GetInt(dict, "TotalDraws", 0);
-                snap.LastSelectedName = GetString(dict, "LastSelectedName", string.Empty);
+            public static bool TryDeserialize(string json, out DynamicWeightSnapshot snapshot)
+            {
+                snapshot = new DynamicWeightSnapshot();
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    return true;
+                }
+
+                int pos = 0;
+                bool ok;
+                object root = ParseValue(json, ref pos, out ok);
+                SkipWs(json, ref pos);
+                var dict = root as Dictionary<string, object>;
+                if (!ok || dict == null || pos != json.Length)
+                {
+                    return false;
+                }
+
+                snapshot.Version = GetInt(dict, "Version", DynamicWeightSnapshot.CurrentVersion);
+                snapshot.TotalDraws = GetInt(dict, "TotalDraws", 0);
+                snapshot.LastSelectedName = GetString(dict, "LastSelectedName", string.Empty);
 
                 var recent = GetList(dict, "RecentDraws");
                 if (recent != null)
@@ -191,14 +331,14 @@ namespace RollCallCore
                     foreach (object item in recent)
                     {
                         string str = item as string;
-                        if (!string.IsNullOrEmpty(str)) snap.RecentDraws.Add(str);
+                        if (!string.IsNullOrEmpty(str)) snapshot.RecentDraws.Add(str);
                     }
                 }
 
                 var chenDict = GetDict(dict, "ChenState");
                 if (chenDict != null)
                 {
-                    snap.ChenState = new ChenEasterEggState
+                    snapshot.ChenState = new ChenEasterEggState
                     {
                         CurrentProbability = GetDouble(chenDict, "CurrentProbability", ChenEasterEggState.BaseProbability),
                         ConsecutiveMisses = GetInt(chenDict, "ConsecutiveMisses", 0),
@@ -215,7 +355,7 @@ namespace RollCallCore
                         if (sd == null) continue;
                         string name = GetString(sd, "Name", string.Empty);
                         if (string.IsNullOrEmpty(name)) continue;
-                        snap.Students.Add(new StudentDrawRecord(
+                        snapshot.Students.Add(new StudentDrawRecord(
                             name,
                             GetInt(sd, "DrawCount", 0),
                             GetDouble(sd, "EffectiveCountOffset", 0.0),
@@ -224,7 +364,7 @@ namespace RollCallCore
                     }
                 }
 
-                return snap;
+                return true;
             }
 
             private static void AppendJsonString(StringBuilder sb, string value)
@@ -262,70 +402,86 @@ namespace RollCallCore
                 while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
             }
 
-            private static object ParseValue(string s, ref int p)
+            private static object ParseValue(string s, ref int p, out bool ok)
             {
                 SkipWs(s, ref p);
-                if (p >= s.Length) return null;
+                if (p >= s.Length) { ok = false; return null; }
                 char c = s[p];
-                if (c == '{') return ParseObject(s, ref p);
-                if (c == '[') return ParseArray(s, ref p);
-                if (c == '"') return ParseString(s, ref p);
-                if (c == 't' && p + 4 <= s.Length && s.Substring(p, 4) == "true") { p += 4; return true; }
-                if (c == 'f' && p + 5 <= s.Length && s.Substring(p, 5) == "false") { p += 5; return false; }
-                if (c == 'n' && p + 4 <= s.Length && s.Substring(p, 4) == "null") { p += 4; return null; }
-                return ParseNumber(s, ref p);
+                if (c == '{') return ParseObject(s, ref p, out ok);
+                if (c == '[') return ParseArray(s, ref p, out ok);
+                if (c == '"') return ParseString(s, ref p, out ok);
+                if (c == 't' && p + 4 <= s.Length && string.CompareOrdinal(s, p, "true", 0, 4) == 0) { p += 4; ok = true; return true; }
+                if (c == 'f' && p + 5 <= s.Length && string.CompareOrdinal(s, p, "false", 0, 5) == 0) { p += 5; ok = true; return false; }
+                if (c == 'n' && p + 4 <= s.Length && string.CompareOrdinal(s, p, "null", 0, 4) == 0) { p += 4; ok = true; return null; }
+                if (c == '-' || char.IsDigit(c)) return ParseNumber(s, ref p, out ok);
+                ok = false;
+                return null;
             }
 
-            private static Dictionary<string, object> ParseObject(string s, ref int p)
+            private static Dictionary<string, object> ParseObject(string s, ref int p, out bool ok)
             {
                 var d = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                 p++; // '{'
                 SkipWs(s, ref p);
-                if (p < s.Length && s[p] == '}') { p++; return d; }
+                if (p < s.Length && s[p] == '}') { p++; ok = true; return d; }
                 while (p < s.Length)
                 {
                     SkipWs(s, ref p);
-                    string key = ParseString(s, ref p);
+                    bool keyOk;
+                    string key = ParseString(s, ref p, out keyOk);
+                    if (!keyOk || key == null) { ok = false; return d; }
                     SkipWs(s, ref p);
-                    if (p < s.Length && s[p] == ':') p++;
-                    object val = ParseValue(s, ref p);
-                    if (key != null) d[key] = val;
+                    if (p >= s.Length || s[p] != ':') { ok = false; return d; }
+                    p++; // ':'
+                    bool valOk;
+                    object val = ParseValue(s, ref p, out valOk);
+                    if (!valOk) { ok = false; return d; }
+                    d[key] = val;
                     SkipWs(s, ref p);
                     if (p < s.Length && s[p] == ',') { p++; continue; }
-                    if (p < s.Length && s[p] == '}') { p++; break; }
-                    break;
+                    if (p < s.Length && s[p] == '}') { p++; ok = true; return d; }
+                    ok = false;
+                    return d;
                 }
+
+                ok = false;
                 return d;
             }
 
-            private static List<object> ParseArray(string s, ref int p)
+            private static List<object> ParseArray(string s, ref int p, out bool ok)
             {
                 var list = new List<object>();
                 p++; // '['
                 SkipWs(s, ref p);
-                if (p < s.Length && s[p] == ']') { p++; return list; }
+                if (p < s.Length && s[p] == ']') { p++; ok = true; return list; }
                 while (p < s.Length)
                 {
-                    list.Add(ParseValue(s, ref p));
+                    bool itemOk;
+                    list.Add(ParseValue(s, ref p, out itemOk));
+                    if (!itemOk) { ok = false; return list; }
                     SkipWs(s, ref p);
                     if (p < s.Length && s[p] == ',') { p++; continue; }
-                    if (p < s.Length && s[p] == ']') { p++; break; }
-                    break;
+                    if (p < s.Length && s[p] == ']') { p++; ok = true; return list; }
+                    ok = false;
+                    return list;
                 }
+
+                ok = false;
                 return list;
             }
 
-            private static string ParseString(string s, ref int p)
+            private static string ParseString(string s, ref int p, out bool ok)
             {
-                if (p >= s.Length || s[p] != '"') return null;
+                if (p >= s.Length || s[p] != '"') { ok = false; return null; }
                 p++;
                 var sb = new StringBuilder();
                 while (p < s.Length)
                 {
                     char c = s[p++];
-                    if (c == '"') return sb.ToString();
-                    if (c == '\\' && p < s.Length)
+                    if (c == '"') { ok = true; return sb.ToString(); }
+                    if (c == '\\')
                     {
+                        if (p >= s.Length) { ok = false; return null; }
                         char e = s[p++];
                         switch (e)
                         {
@@ -338,16 +494,19 @@ namespace RollCallCore
                             case 'r': sb.Append('\r'); break;
                             case 't': sb.Append('\t'); break;
                             case 'u':
-                                if (p + 4 <= s.Length)
+                                if (p + 4 > s.Length) { ok = false; return null; }
+                                int code;
+                                if (!int.TryParse(s.Substring(p, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
                                 {
-                                    int code;
-                                    if (int.TryParse(s.Substring(p, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
-                                    {
-                                        sb.Append((char)code);
-                                    }
-                                    p += 4;
+                                    ok = false;
+                                    return null;
                                 }
+                                sb.Append((char)code);
+                                p += 4;
                                 break;
+                            default:
+                                ok = false;
+                                return null;
                         }
                     }
                     else
@@ -355,21 +514,27 @@ namespace RollCallCore
                         sb.Append(c);
                     }
                 }
-                return sb.ToString();
+
+                ok = false;
+                return null;
             }
 
-            private static double ParseNumber(string s, ref int p)
+            private static double ParseNumber(string s, ref int p, out bool ok)
             {
                 int start = p;
                 while (p < s.Length && (char.IsDigit(s[p]) || s[p] == '-' || s[p] == '+' || s[p] == '.' || s[p] == 'e' || s[p] == 'E'))
                 {
                     p++;
                 }
+
                 double val;
-                if (double.TryParse(s.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+                if (p > start && double.TryParse(s.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
                 {
+                    ok = true;
                     return val;
                 }
+
+                ok = false;
                 return 0.0;
             }
 
@@ -415,6 +580,5 @@ namespace RollCallCore
                 return null;
             }
         }
-#endif
     }
 }

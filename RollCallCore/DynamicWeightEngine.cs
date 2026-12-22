@@ -135,9 +135,13 @@ namespace RollCallCore
             for (int i = 0; i < activeNames.Count; i++)
             {
                 string n = activeNames[i];
-                if (!string.IsNullOrWhiteSpace(n) && seen.Add(n))
+                if (!string.IsNullOrWhiteSpace(n))
                 {
-                    uniqueActive.Add(n);
+                    string trimmed = n.Trim();
+                    if (seen.Add(trimmed))
+                    {
+                        uniqueActive.Add(trimmed);
+                    }
                 }
             }
 

@@ -472,7 +472,7 @@ internal static class TransparentWindowHelper
 
             try
             {
-                hwnd = (nint)xamlRoot.ContentIslandEnvironment.AppWindowId.Value;
+                hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(xamlRoot.ContentIslandEnvironment.AppWindowId);
                 if (hwnd != 0)
                 {
                     DetachSubclass();
@@ -526,26 +526,40 @@ internal static class TransparentWindowHelper
             nuint uIdSubclass,
             nuint dwRefData)
         {
-            if (uMsg == WmEraseBkgnd)
+            try
             {
-                if (FillSurface((nint)wParam, hWnd))
+                if (uMsg == WmEraseBkgnd)
                 {
-                    return 1;
+                    if (FillSurface((nint)wParam, hWnd))
+                    {
+                        return 1;
+                    }
+                }
+                else if (uMsg == WmDwmCompositionChanged)
+                {
+                    ConfigureDwmForTransparency(hWnd);
+                    return 0;
+                }
+                else if (uMsg == WmNcDestroy)
+                {
+                    nint res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+                    DetachSubclass();
+                    return res;
                 }
             }
-            else if (uMsg == WmDwmCompositionChanged)
+            catch
             {
-                ConfigureDwmForTransparency(hWnd);
-                return 0;
-            }
-            else if (uMsg == WmNcDestroy)
-            {
-                nint res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                DetachSubclass();
-                return res;
+                // Never propagate managed exceptions across native comctl32 SubclassProc boundary.
             }
 
-            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            try
+            {
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         private bool FillSurface(nint hdc, nint hwnd)

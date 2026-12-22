@@ -28,36 +28,98 @@ namespace RollCallCore
 
         public RosterFileData LoadRoster(string filePath)
         {
+            RosterFileData data;
+            string ignored;
+            TryLoadRoster(filePath, out data, out ignored);
+            return data;
+        }
+
+        public bool TryLoadRoster(string filePath, out RosterFileData data, out string errorMessage)
+        {
             Encoding defaultUtf8 = new UTF8Encoding(false);
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            errorMessage = null;
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
-                return new RosterFileData(new RosterEntry[0], false, defaultUtf8, "\r\n");
+                data = new RosterFileData(new RosterEntry[0], false, defaultUtf8, "\r\n");
+                return true;
             }
 
-            try
+            const int maxAttempts = 3;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
             {
-                byte[] bytes = File.ReadAllBytes(filePath);
-                if (bytes.Length == 0)
+                try
                 {
-                    return new RosterFileData(new RosterEntry[0], true, defaultUtf8, "\r\n");
-                }
+                    byte[] bytes;
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var ms = new MemoryStream())
+                    {
+                        byte[] buf = new byte[8192];
+                        int read;
+                        while ((read = fs.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            ms.Write(buf, 0, read);
+                        }
 
-                Encoding detectedEncoding;
-                string content = DecodeBytes(bytes, out detectedEncoding);
-                if (string.IsNullOrEmpty(content))
+                        bytes = ms.ToArray();
+                    }
+
+                    data = ParseRosterBytes(bytes, fileExists: true);
+                    return true;
+                }
+                catch (FileNotFoundException)
                 {
-                    return new RosterFileData(new RosterEntry[0], true, detectedEncoding, "\r\n");
+                    data = new RosterFileData(new RosterEntry[0], false, defaultUtf8, "\r\n");
+                    return true;
                 }
+                catch (DirectoryNotFoundException)
+                {
+                    data = new RosterFileData(new RosterEntry[0], false, defaultUtf8, "\r\n");
+                    return true;
+                }
+                catch (IOException ex)
+                {
+                    if (attempt + 1 < maxAttempts)
+                    {
+                        System.Threading.Thread.Sleep(25 * (attempt + 1));
+                        continue;
+                    }
 
-                string newLine = DetectNewLine(content);
-                content = content.TrimStart('\uFEFF');
-                RosterEntry[] entries = ParseRosterLines(content);
-                return new RosterFileData(entries, true, detectedEncoding, newLine);
+                    errorMessage = ex.Message;
+                    data = new RosterFileData(new RosterEntry[0], File.Exists(filePath), defaultUtf8, "\r\n");
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    errorMessage = ex.Message;
+                    data = new RosterFileData(new RosterEntry[0], File.Exists(filePath), defaultUtf8, "\r\n");
+                    return false;
+                }
             }
-            catch
+
+            errorMessage = "读取名单失败";
+            data = new RosterFileData(new RosterEntry[0], File.Exists(filePath), defaultUtf8, "\r\n");
+            return false;
+        }
+
+        public RosterFileData ParseRosterBytes(byte[] bytes, bool fileExists = true)
+        {
+            Encoding defaultUtf8 = new UTF8Encoding(false);
+            if (bytes == null || bytes.Length == 0)
             {
-                return new RosterFileData(new RosterEntry[0], File.Exists(filePath), defaultUtf8, "\r\n");
+                return new RosterFileData(new RosterEntry[0], fileExists, defaultUtf8, "\r\n");
             }
+
+            Encoding detectedEncoding;
+            string content = DecodeBytes(bytes, out detectedEncoding);
+            if (string.IsNullOrEmpty(content))
+            {
+                return new RosterFileData(new RosterEntry[0], fileExists, detectedEncoding, "\r\n");
+            }
+
+            string newLine = DetectNewLine(content);
+            content = content.TrimStart('\uFEFF');
+            RosterEntry[] entries = ParseRosterLines(content);
+            return new RosterFileData(entries, fileExists, detectedEncoding, newLine);
         }
 
         public void SaveRoster(string filePath, IEnumerable<RosterEntry> entries, Encoding encoding = null, string newLine = null)
@@ -70,18 +132,11 @@ namespace RollCallCore
             Encoding targetEncoding = encoding ?? new UTF8Encoding(false);
             string targetNewLine = string.IsNullOrEmpty(newLine) ? "\r\n" : newLine;
 
-            string fullPath = Path.GetFullPath(filePath);
-            string directory = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            // Materialize complete output bytes in memory before touching disk
+            byte[] payloadBytes;
+            using (var ms = new MemoryStream())
             {
-                Directory.CreateDirectory(directory);
-            }
-
-            string tempPath = fullPath + ".tmp." + Guid.NewGuid().ToString("N");
-            try
-            {
-                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                using (var writer = new StreamWriter(fs, targetEncoding))
+                using (var writer = new StreamWriter(ms, targetEncoding))
                 {
                     writer.NewLine = targetNewLine;
                     if (entries != null)
@@ -99,6 +154,23 @@ namespace RollCallCore
                     }
 
                     writer.Flush();
+                    payloadBytes = ms.ToArray();
+                }
+            }
+
+            string fullPath = Path.GetFullPath(filePath);
+            string directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            string tempPath = fullPath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(payloadBytes, 0, payloadBytes.Length);
                     fs.Flush(true);
                 }
 
@@ -109,6 +181,16 @@ namespace RollCallCore
                 else
                 {
                     File.Move(tempPath, fullPath);
+                }
+            }
+            catch (UnauthorizedAccessException) when (File.Exists(fullPath))
+            {
+                // Installed directory denies CreateFiles (temp files), while per-file ACL grants Modify on fullPath.
+                using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(payloadBytes, 0, payloadBytes.Length);
+                    fs.SetLength(payloadBytes.Length);
+                    fs.Flush(true);
                 }
             }
             finally
