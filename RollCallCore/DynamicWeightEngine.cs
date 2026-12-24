@@ -15,10 +15,14 @@ namespace RollCallCore
     ///          c_i in [-0.31, -0.124] (top-K above-average draw counts descending),
     ///          mid-term 100-round multiplier n_i in [0.75, 1.25] (prop_2mu relative to expected window count),
     ///          hard anti-repeat (0 weight for immediately previous pick when M > 1), then normalized.
+    /// Easter egg: "陈文俊" priority pool can be toggled on/off via SetChenEasterEggEnabled (default on).
+    ///             While enabled, 陈文俊's anti-repeat exemption covers the last 5 draws: he is exempt from
+    ///             hard anti-repeat zeroing and the a_i contributions from draws within the last 5 positions.
     /// </summary>
     public sealed class DynamicWeightEngine
     {
         public const string PriorityStudentName = "陈文俊";
+        public const int ChenAntiRepeatExemptionWindow = 5;
         public const int RecentWindowSize = 20;
         public const int MidTermWindowSize = 100;
         public const double PerturbationRatio = 0.14;
@@ -40,6 +44,12 @@ namespace RollCallCore
 
         public int TotalDraws => _totalDraws;
         public string LastSelectedName => _lastSelectedName;
+        public bool IsChenEasterEggEnabled => _chenState.IsEnabled;
+
+        public void SetChenEasterEggEnabled(bool enabled)
+        {
+            _chenState.IsEnabled = enabled;
+        }
 
         public double GetCurrentChenProbability(DateTime nowUtc)
         {
@@ -155,7 +165,7 @@ namespace RollCallCore
             if (uniqueActive.Count == 1)
             {
                 string only = uniqueActive[0];
-                if (string.Equals(only, PriorityStudentName, StringComparison.Ordinal))
+                if (string.Equals(only, PriorityStudentName, StringComparison.Ordinal) && _chenState.IsEnabled)
                 {
                     RecordChenHit(nowUtc);
                 }
@@ -164,8 +174,8 @@ namespace RollCallCore
                 return only;
             }
 
-            // Stage 1: Independent priority probability pool for 陈文俊
-            bool hasChen = seen.Contains(PriorityStudentName);
+            // Stage 1: Independent priority probability pool for 陈文俊 (skipped when easter egg disabled)
+            bool hasChen = _chenState.IsEnabled && seen.Contains(PriorityStudentName);
             IList<string> stage2Pool = uniqueActive;
             if (hasChen)
             {
@@ -252,14 +262,22 @@ namespace RollCallCore
             double[] deltas = GenerateZeroSumPerturbations(m, maxAbsDelta, timeSeed);
 
             // Precompute parameter a_i in [-0.67, 0] from recent 20 draws
+            // Easter-egg exemption: while enabled, Chen Wenjun is exempt from a_i contributions in the last 5 draws.
             var recentPenalties = new Dictionary<string, double>(StringComparer.Ordinal);
             int recentPenaltyCount = Math.Min(RecentWindowSize, _recentDraws.Count);
             for (int idx = 0; idx < recentPenaltyCount; idx++)
             {
                 // idx == 0 is the most recent draw (rank k = 1), idx == 19 is oldest in a-window (rank k = 20)
                 int k = idx + 1;
-                double contribution = MaxRecentPenalty * ((RecentWindowSize + 1 - k) / (double)RecentWindowSize);
                 string recentName = _recentDraws[idx];
+                if (_chenState.IsEnabled &&
+                    k <= ChenAntiRepeatExemptionWindow &&
+                    string.Equals(recentName, PriorityStudentName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                double contribution = MaxRecentPenalty * ((RecentWindowSize + 1 - k) / (double)RecentWindowSize);
                 double acc;
                 if (recentPenalties.TryGetValue(recentName, out acc))
                 {
@@ -374,7 +392,11 @@ namespace RollCallCore
                 bArr[i] = bVal;
                 nArr[i] = nVal;
 
-                if (hardAntiRepeatApplies && string.Equals(name, _lastSelectedName, StringComparison.Ordinal))
+                bool exemptFromHardAntiRepeat = _chenState.IsEnabled &&
+                    string.Equals(name, PriorityStudentName, StringComparison.Ordinal);
+                if (hardAntiRepeatApplies &&
+                    !exemptFromHardAntiRepeat &&
+                    string.Equals(name, _lastSelectedName, StringComparison.Ordinal))
                 {
                     rawWeights[i] = 0.0;
                 }
@@ -581,6 +603,7 @@ namespace RollCallCore
             {
                 _chenState = new ChenEasterEggState
                 {
+                    IsEnabled = snapshot.ChenState.IsEnabled,
                     CurrentProbability = SanitizeProbability(snapshot.ChenState.CurrentProbability),
                     ConsecutiveMisses = Math.Max(0, snapshot.ChenState.ConsecutiveMisses),
                     LastHitUtc = snapshot.ChenState.LastHitUtc
@@ -609,9 +632,10 @@ namespace RollCallCore
 
         public void Reset()
         {
+            bool chenEnabled = _chenState == null || _chenState.IsEnabled;
             _records.Clear();
             _recentDraws.Clear();
-            _chenState = new ChenEasterEggState();
+            _chenState = new ChenEasterEggState { IsEnabled = chenEnabled };
             _totalDraws = 0;
             _lastSelectedName = string.Empty;
         }

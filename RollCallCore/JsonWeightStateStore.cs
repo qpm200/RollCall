@@ -244,6 +244,7 @@ namespace RollCallCore
 
                 ChenEasterEggState c = payload.ChenState ?? new ChenEasterEggState();
                 sb.AppendLine("  \"ChenState\": {");
+                sb.Append("    \"IsEnabled\": ").Append(c.IsEnabled ? "true" : "false").AppendLine(",");
                 sb.Append("    \"CurrentProbability\": ").Append(c.CurrentProbability.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
                 sb.Append("    \"ConsecutiveMisses\": ").Append(c.ConsecutiveMisses).AppendLine(",");
                 sb.Append("    \"LastHitUtc\": ");
@@ -340,6 +341,7 @@ namespace RollCallCore
                 {
                     snapshot.ChenState = new ChenEasterEggState
                     {
+                        IsEnabled = GetBool(chenDict, "IsEnabled", true),
                         CurrentProbability = GetDouble(chenDict, "CurrentProbability", ChenEasterEggState.BaseProbability),
                         ConsecutiveMisses = GetInt(chenDict, "ConsecutiveMisses", 0),
                         LastHitUtc = GetDateTime(chenDict, "LastHitUtc")
@@ -542,6 +544,12 @@ namespace RollCallCore
             {
                 object v;
                 return d.TryGetValue(k, out v) && v is double ? (int)Math.Round((double)v) : def;
+            }
+
+            private static bool GetBool(Dictionary<string, object> d, string k, bool def)
+            {
+                object v;
+                return d.TryGetValue(k, out v) && v is bool ? (bool)v : def;
             }
 
             private static double GetDouble(Dictionary<string, object> d, string k, double def)
