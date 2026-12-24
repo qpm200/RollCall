@@ -329,6 +329,51 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
+        public void ToggleChenEasterEgg_SwitchesStage1AndSurvivesResetAndSnapshotImport()
+        {
+            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            using (var service = new MemoryRollCallService(deterministicRandom))
+            {
+                service.LoadNames(new[] { "张三", "陈文俊", "李四" });
+                Assert.True(service.IsChenEasterEggEnabled);
+
+                service.StartRolling();
+                service.StopRolling();
+                Assert.Equal("陈文俊", service.CurrentName);
+
+                IRollCallStatsProvider stats = service;
+                Assert.False(stats.ToggleChenEasterEgg());
+                Assert.False(service.IsChenEasterEggEnabled);
+
+                // Make Chen the last selected so hard anti-repeat zeroes him in Stage 2
+                DynamicWeightSnapshot snap = stats.ExportWeightState();
+                snap.LastSelectedName = "陈文俊";
+                stats.ImportWeightState(snap);
+
+                service.StartRolling();
+                service.StopRolling();
+                Assert.NotEqual("陈文俊", service.CurrentName);
+
+                // Resetting stats must not silently re-enable the easter egg
+                stats.ResetWeightState();
+                Assert.False(service.IsChenEasterEggEnabled);
+
+                DynamicWeightSnapshot exported = stats.ExportWeightState();
+                using (var restored = new MemoryRollCallService(new FixedDoubleRandom(0.10, 0)))
+                {
+                    restored.LoadNames(new[] { "张三", "陈文俊", "李四" });
+                    restored.ImportWeightState(exported);
+                    Assert.False(restored.IsChenEasterEggEnabled);
+                }
+
+                Assert.True(stats.ToggleChenEasterEgg());
+                service.StartRolling();
+                service.StopRolling();
+                Assert.Equal("陈文俊", service.CurrentName);
+            }
+        }
+
+        [Fact]
         public void LoadRoster_CrossedOutLuoYuhaoWithZengPeiyangPresent_DoesNotResurrectLuoYuhao()
         {
             using (var service = new MemoryRollCallService(new Random(29)))

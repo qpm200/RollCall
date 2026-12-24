@@ -21,6 +21,8 @@ public sealed partial class MainWindow : Window
     private const string HomepageUrl = "http://hi.baidu.com/penglaoshi";
     private const string InitialDisplayText = "准备点名";
     private const string DefaultWindowTitle = "随机点名助手";
+    private const int HiddenEasterEggToggleTaps = 5;
+    private static readonly TimeSpan HiddenEasterEggToggleWindow = TimeSpan.FromSeconds(3);
 
     private enum ActionButtonVisualState
     {
@@ -61,6 +63,8 @@ public sealed partial class MainWindow : Window
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
+    private readonly List<DateTime> _hiddenEasterEggTapTimestampsUtc = new List<DateTime>();
+    private DispatcherTimer? _easterEggNoticeTimer;
 
     public MainWindow(
         IRollCallService rollService,
@@ -146,10 +150,9 @@ public sealed partial class MainWindow : Window
                 : (File.Exists(pngPath) ? pngPath : (File.Exists(icoPath) ? icoPath : null));
             if (iconPath is not null)
             {
-                AppTitleBar.IconSource = new ImageIconSource
-                {
-                    ImageSource = new BitmapImage(new Uri(iconPath))
-                };
+                AppTitleBar.IconSource = new BitmapImage(new Uri(iconPath)) is BitmapImage bmp
+                    ? new BitmapImage(bmp.UriSource)
+                    : null;
             }
         }
         catch
@@ -469,6 +472,7 @@ public sealed partial class MainWindow : Window
             case ActionButtonVisualState.Revealing:
                 ActionButton.IsEnabled = false;
                 ActionButtonIcon.Visibility = Visibility.Collapsed;
+                ActionButtonIcon.Glyph = "\uE715";
                 ActionButtonText.Text = "揭晓中…";
                 ActionButton.ClearValue(Control.BackgroundProperty);
                 ActionButton.ClearValue(Control.ForegroundProperty);
@@ -521,6 +525,55 @@ public sealed partial class MainWindow : Window
     private void OnActionButtonClick(object sender, RoutedEventArgs e)
     {
         ToggleRolling();
+    }
+
+    // Hidden easter-egg switch: tap the name card 5 times within 3 seconds to toggle the Chen Wenjun easter egg.
+    private void OnNameCardTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (_isClosed || _rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        DateTime nowUtc = DateTime.UtcNow;
+        _hiddenEasterEggTapTimestampsUtc.RemoveAll(t => nowUtc - t > HiddenEasterEggToggleWindow);
+        _hiddenEasterEggTapTimestampsUtc.Add(nowUtc);
+
+        if (_hiddenEasterEggTapTimestampsUtc.Count < HiddenEasterEggToggleTaps)
+        {
+            return;
+        }
+
+        _hiddenEasterEggTapTimestampsUtc.Clear();
+        bool enabled = statsProvider.ToggleChenEasterEgg();
+        SaveWeightStateWithFallback();
+        ShowEasterEggToggleNotice(enabled);
+    }
+
+    private void ShowEasterEggToggleNotice(bool enabled)
+    {
+        string message = enabled ? "彩蛋已开启（防连抽豁免近5次）" : "彩蛋已关闭";
+        ToolTipService.SetToolTip(NameCardBorder, message);
+        AppTitleBar.Subtitle = message;
+
+        if (_easterEggNoticeTimer == null)
+        {
+            _easterEggNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _easterEggNoticeTimer.Tick += OnEasterEggNoticeTimerTick;
+        }
+
+        _easterEggNoticeTimer.Stop();
+        _easterEggNoticeTimer.Start();
+    }
+
+    private void OnEasterEggNoticeTimerTick(object sender, object e)
+    {
+        _easterEggNoticeTimer?.Stop();
+        if (!_isClosed)
+        {
+            ToolTipService.SetToolTip(NameCardBorder, null);
+            UpdateRosterCountBadge();
+        }
     }
 
     private void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
@@ -765,7 +818,6 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     _rosterStore.SaveRoster(localFallbackPath, updated, _rosterEncoding, _rosterNewLine);
-                    _rosterFilePath = localFallbackPath;
                     _rosterFileExists = true;
                     _weightStateFilePath = RosterPathResolver.GetWeightStateFilePath(localFallbackPath);
                     SaveWeightStateWithFallback();
@@ -1017,6 +1069,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _easterEggNoticeTimer?.Stop();
         _isRevealing = false;
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
         ReelPresenter.ForceCompleteTo(string.Empty);
