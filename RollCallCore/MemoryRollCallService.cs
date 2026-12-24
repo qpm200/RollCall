@@ -444,10 +444,6 @@ namespace RollCallCore
             private readonly CancellationTokenSource _cts = new();
             private bool _disposed;
 
-            public RollingSession()
-            {
-            }
-
             public CancellationToken Token => _cts.Token;
 
             public bool IsCancellationRequested

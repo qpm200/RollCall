@@ -99,7 +99,8 @@
                 x:Name="NameCardBorder"
                 Grid.Column="0"
                 Style="{StaticResource FluentCardStyle}"
-                Padding="0">
+                Padding="0"
+                Tapped="OnNameCardTapped">
                 <Grid>
                     <controls:SlotReelPresenter
                         x:Name="ReelPresenter"
