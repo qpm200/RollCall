@@ -150,9 +150,10 @@ public sealed partial class MainWindow : Window
                 : (File.Exists(pngPath) ? pngPath : (File.Exists(icoPath) ? icoPath : null));
             if (iconPath is not null)
             {
-                AppTitleBar.IconSource = new BitmapImage(new Uri(iconPath)) is BitmapImage bmp
-                    ? new BitmapImage(bmp.UriSource)
-                    : null;
+                AppTitleBar.IconSource = new ImageIconSource
+                {
+                    ImageSource = new BitmapImage(new Uri(iconPath))
+                };
             }
         }
         catch
@@ -472,7 +473,6 @@ public sealed partial class MainWindow : Window
             case ActionButtonVisualState.Revealing:
                 ActionButton.IsEnabled = false;
                 ActionButtonIcon.Visibility = Visibility.Collapsed;
-                ActionButtonIcon.Glyph = "\uE715";
                 ActionButtonText.Text = "揭晓中…";
                 ActionButton.ClearValue(Control.BackgroundProperty);
                 ActionButton.ClearValue(Control.ForegroundProperty);
