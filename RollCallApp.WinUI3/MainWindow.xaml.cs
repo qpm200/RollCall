@@ -818,6 +818,7 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     _rosterStore.SaveRoster(localFallbackPath, updated, _rosterEncoding, _rosterNewLine);
+                    _rosterFilePath = localFallbackPath;
                     _rosterFileExists = true;
                     _weightStateFilePath = RosterPathResolver.GetWeightStateFilePath(localFallbackPath);
                     SaveWeightStateWithFallback();
