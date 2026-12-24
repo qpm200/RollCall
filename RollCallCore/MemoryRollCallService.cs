@@ -228,6 +228,27 @@ namespace RollCallCore
             }
         }
 
+        public bool IsChenEasterEggEnabled
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _weightEngine.IsChenEasterEggEnabled;
+                }
+            }
+        }
+
+        public bool ToggleChenEasterEgg()
+        {
+            lock (_syncLock)
+            {
+                bool next = !_weightEngine.IsChenEasterEggEnabled;
+                _weightEngine.SetChenEasterEggEnabled(next);
+                return next;
+            }
+        }
+
         public void StartRolling()
         {
 #if NET9_0_OR_GREATER
@@ -422,6 +443,10 @@ namespace RollCallCore
             private readonly Lock _ctsLock = new();
             private readonly CancellationTokenSource _cts = new();
             private bool _disposed;
+
+            public RollingSession()
+            {
+            }
 
             public CancellationToken Token => _cts.Token;
 

@@ -21,9 +21,11 @@ namespace RollCallCore
     public interface IRollCallStatsProvider
     {
         int TotalDrawCount { get; }
+        bool IsChenEasterEggEnabled { get; }
         LeaderboardItem[] GetLeaderboard();
         DynamicWeightSnapshot ExportWeightState();
         void ImportWeightState(DynamicWeightSnapshot snapshot);
         void ResetWeightState();
+        bool ToggleChenEasterEgg();
     }
 }

@@ -48,12 +48,14 @@ namespace RollCallCore
         public const int BoostMissThreshold = 4;
         public static readonly TimeSpan CooldownRecoveryDuration = TimeSpan.FromMinutes(10);
 
+        public bool IsEnabled { get; set; }
         public double CurrentProbability { get; set; }
         public int ConsecutiveMisses { get; set; }
         public DateTime? LastHitUtc { get; set; }
 
         public ChenEasterEggState()
         {
+            IsEnabled = true;
             CurrentProbability = BaseProbability;
             ConsecutiveMisses = 0;
             LastHitUtc = null;
@@ -63,6 +65,7 @@ namespace RollCallCore
         {
             return new ChenEasterEggState
             {
+                IsEnabled = IsEnabled,
                 CurrentProbability = CurrentProbability,
                 ConsecutiveMisses = ConsecutiveMisses,
                 LastHitUtc = LastHitUtc
