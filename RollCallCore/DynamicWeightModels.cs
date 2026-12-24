@@ -122,6 +122,8 @@ namespace RollCallCore
         public double GapBonusB { get; }
         public double FrequencyPenaltyC { get; }
         public double MidTermMultiplierN { get; }
+        public double CooldownFactor { get; }
+        public double BalanceMultiplier { get; }
         public double FinalProbability { get; }
 
         public CandidateProbability(
@@ -132,7 +134,9 @@ namespace RollCallCore
             double gapBonusB,
             double frequencyPenaltyC,
             double finalProbability,
-            double midTermMultiplierN = 1.0)
+            double midTermMultiplierN = 1.0,
+            double cooldownFactor = 1.0,
+            double balanceMultiplier = 1.0)
         {
             Name = name ?? string.Empty;
             BaseProbability = baseProbability;
@@ -141,6 +145,8 @@ namespace RollCallCore
             GapBonusB = gapBonusB;
             FrequencyPenaltyC = frequencyPenaltyC;
             MidTermMultiplierN = midTermMultiplierN;
+            CooldownFactor = cooldownFactor;
+            BalanceMultiplier = balanceMultiplier;
             FinalProbability = finalProbability;
         }
     }

@@ -9,46 +9,81 @@ namespace RollCallCore
     /// Stage 1: Independent priority probability pool for "陈文俊" when present and active
     ///          (15% base, drops to 5% after hit, recovers to 15% after 10 min, +5% per miss,
     ///           boosts to 30% at 4 consecutive misses, capped at 30%).
-    /// Stage 2: Remaining active students enter a single dynamic weighted pool:
-    ///          P_base = 1/M, bounded zero-sum time-seed perturbation delta_i in [-0.14*P_base, +0.14*P_base],
-    ///          relative multipliers a_i in [-0.67, 0] (recent 20 draws), b_i in [0, +0.30] (round gap),
-    ///          c_i in [-0.31, -0.124] (top-K above-average draw counts descending),
-    ///          mid-term 100-round multiplier n_i in [0.75, 1.25] (prop_2mu relative to expected window count),
-    ///          hard anti-repeat (0 weight for immediately previous pick when M > 1), then normalized.
+    /// Stage 2: Remaining active students enter a unified maximum-entropy Boltzmann pool:
+    ///          - Base + session/day fortune perturbation: P_base = 1/M, name-bound zero-sum delta_i
+    ///            in [-0.35*P_base, +0.35*P_base], fixed per app session (refreshes on restart or new day).
+    ///          - Unified bilateral equilibrium multiplier (merges long-term count &amp; wait-gap):
+    ///            E_i = exp(-0.50 * clamp(effectiveCount_i - avgEffective, -4, +4)).
+    ///          - Smooth exponential short-term cooldown (replaces fixed-window penalty):
+    ///            C_i = 0 for immediately previous pick when M &gt; 1, else 1 - 0.70 * 0.82^(gap - 1).
+    ///          - Final weight w_i = max(0, P_base + delta_i) * E_i * C_i, then normalized.
     /// Easter egg: "陈文俊" priority pool can be toggled on/off via SetChenEasterEggEnabled (default on).
-    ///             While enabled, 陈文俊's anti-repeat exemption covers the last 5 draws: he is exempt from
-    ///             hard anti-repeat zeroing and the a_i contributions from draws within the last 5 positions.
+    ///             While enabled, 陈文俊 bypasses hard anti-repeat and cooldown suppression for the
+    ///             most recent 5 draws; disabling the toggle restores the normal pool rules.
     /// </summary>
     public sealed class DynamicWeightEngine
     {
         public const string PriorityStudentName = "陈文俊";
         public const int ChenAntiRepeatExemptionWindow = 5;
-        public const int RecentWindowSize = 20;
-        public const int MidTermWindowSize = 100;
-        public const double PerturbationRatio = 0.14;
-        public const double MaxRecentPenalty = -0.67;
-        public const double MaxGapBonus = 0.30;
-        public const double MaxFrequencyPenalty = -0.31;
-        public const double MinFrequencyPenalty = -0.124;
-        public const int MaxFrequencyPenaltyRankCount = 10;
-        public const double MinMultiplierFloor = 0.10;
-        public const double MidTermMinMultiplier = 0.75;
-        public const double MidTermMaxMultiplier = 1.25;
+        public const int RecentHistoryLimit = 100;
+        public const double PerturbationRatio = 0.35;
+        public const double BalanceStrengthBeta = 0.50;
+        public const double MaxBalanceDeviation = 4.0;
+        public const double CooldownAmplitude = 0.70;
+        public const double CooldownDecay = 0.82;
 
         private readonly Dictionary<string, StudentDrawRecord> _records =
             new Dictionary<string, StudentDrawRecord>(StringComparer.Ordinal);
-        private readonly List<string> _recentDraws = new List<string>(MidTermWindowSize);
+        private readonly List<string> _recentDraws = new List<string>(RecentHistoryLimit);
         private ChenEasterEggState _chenState = new ChenEasterEggState();
+        private long _sessionSalt;
         private int _totalDraws;
         private string _lastSelectedName = string.Empty;
 
+        public DynamicWeightEngine()
+            : this(GenerateSessionSalt())
+        {
+        }
+
+        public DynamicWeightEngine(long sessionSalt)
+        {
+            _sessionSalt = sessionSalt == 0 ? unchecked((long)0x9E3779B97F4A7C15UL) : sessionSalt;
+        }
+
         public int TotalDraws => _totalDraws;
         public string LastSelectedName => _lastSelectedName;
+        public long SessionSalt => _sessionSalt;
         public bool IsChenEasterEggEnabled => _chenState.IsEnabled;
 
         public void SetChenEasterEggEnabled(bool enabled)
         {
             _chenState.IsEnabled = enabled;
+        }
+
+        /// <summary>
+        /// Refreshes the in-memory session salt used by the zero-sum fortune perturbation.
+        /// Called automatically on every process restart (salt is never persisted).
+        /// </summary>
+        public void RefreshSessionPerturbation()
+        {
+            long next = GenerateSessionSalt();
+            if (next == _sessionSalt)
+            {
+                next = unchecked(_sessionSalt ^ (long)0x9E3779B97F4A7C15UL);
+            }
+
+            _sessionSalt = next == 0 ? 1L : next;
+        }
+
+        /// <summary>
+        /// Combines the per-restart session salt with the local calendar date so the perturbation
+        /// stays fixed within a session on the same day, refreshes on restart, and also refreshes
+        /// automatically across midnight if the app stays open overnight.
+        /// </summary>
+        public long ComputeSessionDaySeed(DateTime nowUtc)
+        {
+            long dayTicks = GetLocalDateTicks(nowUtc);
+            return MixSessionDaySeed(_sessionSalt, dayTicks);
         }
 
         public double GetCurrentChenProbability(DateTime nowUtc)
@@ -144,14 +179,16 @@ namespace RollCallCore
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < activeNames.Count; i++)
             {
-                string n = activeNames[i];
-                if (!string.IsNullOrWhiteSpace(n))
+                string raw = activeNames[i];
+                if (string.IsNullOrWhiteSpace(raw))
                 {
-                    string trimmed = n.Trim();
-                    if (seen.Add(trimmed))
-                    {
-                        uniqueActive.Add(trimmed);
-                    }
+                    continue;
+                }
+
+                string trimmed = raw.Trim();
+                if (seen.Add(trimmed))
+                {
+                    uniqueActive.Add(trimmed);
                 }
             }
 
@@ -174,7 +211,7 @@ namespace RollCallCore
                 return only;
             }
 
-            // Stage 1: Independent priority probability pool for 陈文俊 (skipped when easter egg disabled)
+            // Stage 1: Independent priority probability pool for 陈文俊 (skipped when disabled)
             bool hasChen = _chenState.IsEnabled && seen.Contains(PriorityStudentName);
             IList<string> stage2Pool = uniqueActive;
             if (hasChen)
@@ -216,9 +253,9 @@ namespace RollCallCore
                 return onlyRemaining;
             }
 
-            // Stage 2: Dynamic weighted pool for remaining students
-            long timeSeed = MixTimeSeed(nowUtc.Ticks, _totalDraws, stage2Pool.Count);
-            CandidateProbability[] distribution = ComputePoolProbabilities(stage2Pool, timeSeed);
+            // Stage 2: Unified Boltzmann equilibrium + smooth cooldown + session-fixed perturbation
+            long sessionDaySeed = ComputeSessionDaySeed(nowUtc);
+            CandidateProbability[] distribution = ComputePoolProbabilities(stage2Pool, sessionDaySeed);
 
             double sample = random.NextDouble();
             double cumulative = 0.0;
@@ -253,144 +290,37 @@ namespace RollCallCore
             {
                 return new[]
                 {
-                    new CandidateProbability(candidates[0], 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+                    new CandidateProbability(candidates[0], 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
                 };
             }
 
             double baseProb = 1.0 / m;
             double maxAbsDelta = baseProb * PerturbationRatio;
-            double[] deltas = GenerateZeroSumPerturbations(m, maxAbsDelta, timeSeed);
+            double[] deltas = GenerateNameBoundZeroSumPerturbations(candidates, maxAbsDelta, timeSeed);
 
-            // Precompute parameter a_i in [-0.67, 0] from recent 20 draws
-            // Easter-egg exemption: while enabled, Chen Wenjun is exempt from a_i contributions in the last 5 draws.
-            var recentPenalties = new Dictionary<string, double>(StringComparer.Ordinal);
-            int recentPenaltyCount = Math.Min(RecentWindowSize, _recentDraws.Count);
-            for (int idx = 0; idx < recentPenaltyCount; idx++)
-            {
-                // idx == 0 is the most recent draw (rank k = 1), idx == 19 is oldest in a-window (rank k = 20)
-                int k = idx + 1;
-                string recentName = _recentDraws[idx];
-                if (_chenState.IsEnabled &&
-                    k <= ChenAntiRepeatExemptionWindow &&
-                    string.Equals(recentName, PriorityStudentName, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                double contribution = MaxRecentPenalty * ((RecentWindowSize + 1 - k) / (double)RecentWindowSize);
-                double acc;
-                if (recentPenalties.TryGetValue(recentName, out acc))
-                {
-                    recentPenalties[recentName] = Math.Max(MaxRecentPenalty, acc + contribution);
-                }
-                else
-                {
-                    recentPenalties[recentName] = Math.Max(MaxRecentPenalty, contribution);
-                }
-            }
-
-            // Precompute mid-term 100-round counts for n_i in [0.75, 1.25] (prop_2mu)
-            var candidateSet = new HashSet<string>(candidates, StringComparer.Ordinal);
-            var midTermCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            int midTermPoolDraws = 0;
-            int midTermWindowCount = Math.Min(MidTermWindowSize, _recentDraws.Count);
-            for (int idx = 0; idx < midTermWindowCount; idx++)
-            {
-                string drawName = _recentDraws[idx];
-                if (!candidateSet.Contains(drawName))
-                {
-                    continue;
-                }
-
-                midTermPoolDraws++;
-                int existingCnt;
-                midTermCounts[drawName] = midTermCounts.TryGetValue(drawName, out existingCnt)
-                    ? existingCnt + 1
-                    : 1;
-            }
-
-            double midTermExpected = midTermPoolDraws > 0 ? (midTermPoolDraws / (double)m) : 0.0;
-
-            // Precompute parameter c_i in [-0.31, -0.124] for top-K above-average total draw counts (descending)
             double[] effectiveCounts = new double[m];
             double totalEffective = 0.0;
             for (int i = 0; i < m; i++)
             {
+                string lookup = (candidates[i] ?? string.Empty).Trim();
                 StudentDrawRecord rec;
-                double eff = _records.TryGetValue(candidates[i], out rec) ? GetEffectiveCount(rec) : 0.0;
+                double eff = _records.TryGetValue(lookup, out rec) ? GetEffectiveCount(rec) : 0.0;
                 effectiveCounts[i] = eff;
                 totalEffective += eff;
             }
 
             double avgEffective = totalEffective / m;
-            var highFreqIndices = new List<int>();
-            for (int i = 0; i < m; i++)
-            {
-                if (effectiveCounts[i] > avgEffective + 1e-9 && effectiveCounts[i] > 0.0)
-                {
-                    highFreqIndices.Add(i);
-                }
-            }
-
-            highFreqIndices.Sort((i1, i2) =>
-            {
-                int cmp = effectiveCounts[i2].CompareTo(effectiveCounts[i1]);
-                if (cmp != 0) return cmp;
-
-                int r1 = GetLastDrawRound(candidates[i1]);
-                int r2 = GetLastDrawRound(candidates[i2]);
-                cmp = r2.CompareTo(r1);
-                if (cmp != 0) return cmp;
-
-                return StringComparer.Ordinal.Compare(candidates[i1], candidates[i2]);
-            });
-
-            int maxPenaltySlots = Math.Min(MaxFrequencyPenaltyRankCount, Math.Max(1, m / 3));
-            int penaltyCount = Math.Min(maxPenaltySlots, highFreqIndices.Count);
-            double[] cPenalties = new double[m];
-            for (int rank = 0; rank < penaltyCount; rank++)
-            {
-                int idx = highFreqIndices[rank];
-                cPenalties[idx] = penaltyCount == 1
-                    ? MaxFrequencyPenalty
-                    : MaxFrequencyPenalty + (MinFrequencyPenalty - MaxFrequencyPenalty) * (rank / (double)(penaltyCount - 1));
-            }
-
-            // Compute raw weights w_i = (P_base + delta_i) * max(0.10, 1 + a_i + b_i + c_i) * n_i
-            // Hard anti-repeat: if M > 1 and candidate was just selected in the immediately previous draw, weight = 0
-            double[] aArr = new double[m];
-            double[] bArr = new double[m];
-            double[] nArr = new double[m];
+            double[] balanceArr = new double[m];
+            double[] cooldownArr = new double[m];
             double[] rawWeights = new double[m];
             double totalWeight = 0.0;
 
             bool hardAntiRepeatApplies = m > 1 && !string.IsNullOrEmpty(_lastSelectedName);
             for (int i = 0; i < m; i++)
             {
-                string name = candidates[i];
-                double aVal;
-                if (!recentPenalties.TryGetValue(name, out aVal))
-                {
-                    aVal = 0.0;
-                }
-
-                double bVal = ComputeGapBonus(name, m);
-                double cVal = cPenalties[i];
-
-                double nVal = 1.0;
-                if (midTermExpected > 0.0)
-                {
-                    int cnt100;
-                    midTermCounts.TryGetValue(name, out cnt100);
-                    nVal = Clamp(
-                        1.0 + 0.25 * (midTermExpected - cnt100) / midTermExpected,
-                        MidTermMinMultiplier,
-                        MidTermMaxMultiplier);
-                }
-
-                aArr[i] = aVal;
-                bArr[i] = bVal;
-                nArr[i] = nVal;
+                string name = (candidates[i] ?? string.Empty).Trim();
+                double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective);
+                double cooldown;
 
                 bool exemptFromHardAntiRepeat = _chenState.IsEnabled &&
                     string.Equals(name, PriorityStudentName, StringComparison.Ordinal);
@@ -398,15 +328,19 @@ namespace RollCallCore
                     !exemptFromHardAntiRepeat &&
                     string.Equals(name, _lastSelectedName, StringComparison.Ordinal))
                 {
+                    cooldown = 0.0;
                     rawWeights[i] = 0.0;
                 }
                 else
                 {
+                    cooldown = ComputeCooldownFactor(name);
                     double p0 = Math.Max(0.0, baseProb + deltas[i]);
-                    double multiplier = Math.Max(MinMultiplierFloor, 1.0 + aVal + bVal + cVal);
-                    rawWeights[i] = p0 * multiplier * nVal;
+                    rawWeights[i] = p0 * balance * cooldown;
                     totalWeight += rawWeights[i];
                 }
+
+                balanceArr[i] = balance;
+                cooldownArr[i] = cooldown;
             }
 
             // Defensive fallback if all weights somehow evaluated to 0
@@ -423,18 +357,74 @@ namespace RollCallCore
             var result = new CandidateProbability[m];
             for (int i = 0; i < m; i++)
             {
+                double balance = balanceArr[i];
+                double cooldown = cooldownArr[i];
                 result[i] = new CandidateProbability(
                     candidates[i],
                     baseProb,
                     deltas[i],
-                    aArr[i],
-                    bArr[i],
-                    cPenalties[i],
+                    cooldown - 1.0,
+                    Math.Max(0.0, balance - 1.0),
+                    Math.Min(0.0, balance - 1.0),
                     rawWeights[i] / totalWeight,
-                    nArr[i]);
+                    balance,
+                    cooldown,
+                    balance);
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Generates name-bound bounded zero-sum perturbations so every entry strictly satisfies
+        /// |delta_i| &lt;= maxAbsDelta and sum(delta_i) == 0, while excluding/restoring a student
+        /// does not reshuffle other students' fortunes within the same session.
+        /// </summary>
+        public static double[] GenerateNameBoundZeroSumPerturbations(IList<string> candidates, double maxAbsDelta, long seed)
+        {
+            if (candidates == null || candidates.Count == 0)
+            {
+                return new double[0];
+            }
+
+            int count = candidates.Count;
+            double[] deltas = new double[count];
+            if (count == 1 || maxAbsDelta <= 0.0 || double.IsNaN(maxAbsDelta) || double.IsInfinity(maxAbsDelta))
+            {
+                return deltas;
+            }
+
+            double[] raw = new double[count];
+            double sum = 0.0;
+            for (int i = 0; i < count; i++)
+            {
+                string key = (candidates[i] ?? string.Empty).Trim();
+                ulong state = MixNameSeed(seed, key);
+                double u = NextUnitDouble(ref state) * 2.0 - 1.0; // [-1.0, +1.0)
+                raw[i] = u;
+                sum += u;
+            }
+
+            double mean = sum / count;
+            double maxAbs = 0.0;
+            for (int i = 0; i < count; i++)
+            {
+                double centered = raw[i] - mean;
+                raw[i] = centered;
+                double abs = Math.Abs(centered);
+                if (abs > maxAbs)
+                {
+                    maxAbs = abs;
+                }
+            }
+
+            double scale = maxAbs > 1.0 ? (1.0 / maxAbs) : 1.0;
+            for (int i = 0; i < count; i++)
+            {
+                deltas[i] = raw[i] * scale * maxAbsDelta;
+            }
+
+            return deltas;
         }
 
         /// <summary>
@@ -466,7 +456,6 @@ namespace RollCallCore
                 order[i] = i;
             }
 
-            // Fisher-Yates shuffle driven by SplitMix64 time seed
             for (int i = count - 1; i > 0; i--)
             {
                 int j = (int)(NextUInt64(ref state) % (ulong)(i + 1));
@@ -478,7 +467,6 @@ namespace RollCallCore
             int pairEnd = count;
             if ((count & 1) == 1 && count >= 3)
             {
-                // Last 3 shuffled elements form a strictly bounded zero-sum triple
                 pairEnd = count - 3;
                 double r1 = (NextUnitDouble(ref state) * 2.0 - 1.0) * maxAbsDelta;
                 double lowR2 = Math.Max(-maxAbsDelta, -maxAbsDelta - r1);
@@ -584,11 +572,13 @@ namespace RollCallCore
             }
 
             _totalDraws = Math.Max(0, snapshot.TotalDraws);
-            _lastSelectedName = snapshot.LastSelectedName ?? string.Empty;
+            _lastSelectedName = string.IsNullOrWhiteSpace(snapshot.LastSelectedName)
+                ? string.Empty
+                : snapshot.LastSelectedName.Trim();
 
             if (snapshot.RecentDraws != null)
             {
-                int take = Math.Min(MidTermWindowSize, snapshot.RecentDraws.Count);
+                int take = Math.Min(RecentHistoryLimit, snapshot.RecentDraws.Count);
                 for (int i = 0; i < take; i++)
                 {
                     string n = snapshot.RecentDraws[i];
@@ -638,6 +628,37 @@ namespace RollCallCore
             _chenState = new ChenEasterEggState { IsEnabled = chenEnabled };
             _totalDraws = 0;
             _lastSelectedName = string.Empty;
+        }
+
+        private static double ComputeBalanceMultiplier(double effectiveCount, double avgEffective)
+        {
+            double diff = Clamp(effectiveCount - avgEffective, -MaxBalanceDeviation, MaxBalanceDeviation);
+            return Math.Exp(-BalanceStrengthBeta * diff);
+        }
+
+        private double ComputeCooldownFactor(string name)
+        {
+            if (_totalDraws <= 0)
+            {
+                return 1.0;
+            }
+
+            int lastRound = GetLastDrawRound(name);
+            if (lastRound < 0)
+            {
+                return 1.0;
+            }
+
+            int gap = Math.Max(1, _totalDraws - lastRound);
+            if (_chenState.IsEnabled &&
+                string.Equals(name, PriorityStudentName, StringComparison.Ordinal) &&
+                gap < ChenAntiRepeatExemptionWindow)
+            {
+                return 1.0;
+            }
+
+            double suppression = CooldownAmplitude * Math.Pow(CooldownDecay, gap - 1);
+            return Clamp(1.0 - suppression, 0.05, 1.0);
         }
 
         private double PrepareChenProbabilityForEvaluation(DateTime nowUtc)
@@ -700,36 +721,10 @@ namespace RollCallCore
             rec.LastDrawUtc = nowUtc;
 
             _recentDraws.Insert(0, winner);
-            if (_recentDraws.Count > MidTermWindowSize)
+            if (_recentDraws.Count > RecentHistoryLimit)
             {
                 _recentDraws.RemoveAt(_recentDraws.Count - 1);
             }
-        }
-
-        private double ComputeGapBonus(string name, int poolSize)
-        {
-            if (_totalDraws <= 0)
-            {
-                return 0.0;
-            }
-
-            int lastRound = GetLastDrawRound(name);
-            int gap;
-            if (lastRound < 0)
-            {
-                // Never drawn yet: if newly joined student carries an effective count offset,
-                // cap initial gap to half pool size so newcomers don't get spammed immediately.
-                StudentDrawRecord rec;
-                bool isNewcomerWithOffset = _records.TryGetValue(name, out rec) && rec.EffectiveCountOffset > 0.0;
-                gap = isNewcomerWithOffset ? Math.Min(_totalDraws, Math.Max(1, poolSize / 2)) : _totalDraws;
-            }
-            else
-            {
-                gap = Math.Max(0, _totalDraws - lastRound);
-            }
-
-            double normalized = gap / (double)Math.Max(1, poolSize);
-            return Clamp(MaxGapBonus * normalized, 0.0, MaxGapBonus);
         }
 
         private int GetLastDrawRound(string name)
@@ -760,14 +755,56 @@ namespace RollCallCore
             return value;
         }
 
-        private static long MixTimeSeed(long ticks, int totalDraws, int poolSize)
+        private static long GenerateSessionSalt()
+        {
+            byte[] guidBytes = Guid.NewGuid().ToByteArray();
+            long lo = BitConverter.ToInt64(guidBytes, 0);
+            long hi = BitConverter.ToInt64(guidBytes, 8);
+            long salt = MixSessionDaySeed(lo ^ DateTime.UtcNow.Ticks, hi);
+            return salt == 0 ? 1L : salt;
+        }
+
+        private static long GetLocalDateTicks(DateTime nowUtc)
+        {
+            if (nowUtc.Ticks > TimeSpan.TicksPerDay && nowUtc.Ticks < DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay)
+            {
+                DateTime utc = nowUtc.Kind == DateTimeKind.Utc
+                    ? nowUtc
+                    : DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+                return utc.ToLocalTime().Date.Ticks;
+            }
+
+            return nowUtc.Date.Ticks;
+        }
+
+        private static long MixSessionDaySeed(long a, long b)
         {
             unchecked
             {
-                ulong z = (ulong)ticks ^ ((ulong)(uint)totalDraws * 0x9E3779B97F4A7C15UL) ^ ((ulong)(uint)poolSize * 0xBF58476D1CE4E5B9UL);
+                ulong z = (ulong)a ^ ((ulong)b * 0x9E3779B97F4A7C15UL) ^ 0xBF58476D1CE4E5B9UL;
                 z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
                 z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
                 return (long)(z ^ (z >> 31));
+            }
+        }
+
+        private static ulong MixNameSeed(long seed, string name)
+        {
+            unchecked
+            {
+                // Deterministic 64-bit FNV-1a hash of UTF-16 chars mixed with session seed
+                ulong h = 14695981039346656037UL;
+                for (int i = 0; i < name.Length; i++)
+                {
+                    char c = name[i];
+                    h ^= (byte)(c & 0xFF);
+                    h *= 1099511628211UL;
+                    h ^= (byte)(c >> 8);
+                    h *= 1099511628211UL;
+                }
+
+                ulong state = ((ulong)seed ^ (h * 0x9E3779B97F4A7C15UL));
+                return state == 0 ? 0x9E3779B97F4A7C15UL : state;
             }
         }
 
