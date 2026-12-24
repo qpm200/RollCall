@@ -221,6 +221,120 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
+        public void ChenAntiRepeatExemptionWindow_Is5AndExemptsOnlyRecent5FromPenaltiesAndHardRepeat()
+        {
+            Assert.Equal(5, DynamicWeightEngine.ChenAntiRepeatExemptionWindow);
+
+            var engine = new DynamicWeightEngine();
+            engine.ImportSnapshot(new DynamicWeightSnapshot
+            {
+                TotalDraws = 7,
+                LastSelectedName = "陈文俊",
+                RecentDraws = new List<string>
+                {
+                    "陈文俊", // k=1 (exempt)
+                    "陈文俊", // k=2 (exempt)
+                    "张三",   // k=3
+                    "李四",   // k=4
+                    "陈文俊", // k=5 (exempt)
+                    "陈文俊", // k=6 -> contribution -0.67 * 15/20 = -0.5025
+                    "张三"    // k=7
+                }
+            });
+
+            string[] candidates = { "陈文俊", "张三", "李四" };
+            CandidateProbability[] on = engine.ComputePoolProbabilities(candidates, timeSeed: 777L);
+            var onByName = on.ToDictionary(p => p.Name, StringComparer.Ordinal);
+
+            Assert.True(engine.IsChenEasterEggEnabled);
+            Assert.Equal(-0.5025, onByName["陈文俊"].RecentPenaltyA, 6);
+            Assert.True(onByName["陈文俊"].FinalProbability > 0.0, "Chen should bypass hard anti-repeat while easter egg is enabled");
+            Assert.Equal(1.0, on.Sum(p => p.FinalProbability), 10);
+
+            // Turning the easter egg off removes both exemptions for Chen
+            engine.SetChenEasterEggEnabled(false);
+            CandidateProbability[] off = engine.ComputePoolProbabilities(candidates, timeSeed: 777L);
+            var offByName = off.ToDictionary(p => p.Name, StringComparer.Ordinal);
+            Assert.False(engine.IsChenEasterEggEnabled);
+            Assert.Equal(-0.67, offByName["陈文俊"].RecentPenaltyA, 6);
+            Assert.Equal(0.0, offByName["陈文俊"].FinalProbability, 12);
+        }
+
+        [Fact]
+        public void ChenEasterEggToggle_DisabledSkipsStage1AndFreezesProbabilityState()
+        {
+            var engine = new DynamicWeightEngine();
+            string[] roster = { "陈文俊", "张三", "李四" };
+            var t0 = new DateTime(2026, 12, 24, 8, 0, 0, DateTimeKind.Utc);
+
+            string hit = engine.SelectNext(roster, new SequenceRandom(0.01), t0);
+            Assert.Equal("陈文俊", hit);
+            Assert.Equal(0.05, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
+
+            engine.SetChenEasterEggEnabled(false);
+            string pickedWhileOff = engine.SelectNext(roster, new SequenceRandom(0.01, 0.99), t0.AddMinutes(20));
+            Assert.NotEqual("陈文俊", pickedWhileOff); // 0.01 would have hit Stage 1, and sample 0.99 avoids anti-repeat
+
+            // Drawn within cooldown window so recovery cannot interfere; internal state stays frozen
+            DynamicWeightSnapshot snap = engine.ExportSnapshot();
+            Assert.Equal(0, snap.ChenState.ConsecutiveMisses);
+            Assert.Equal(0.05, snap.ChenState.CurrentProbability, 6);
+            Assert.Equal(t0, snap.ChenState.LastHitUtc);
+
+            // Re-enable resumes the saved state
+            engine.SetChenEasterEggEnabled(true);
+            string hitAgain = engine.SelectNext(roster, new SequenceRandom(0.01), t0.AddMinutes(25));
+            Assert.Equal("陈文俊", hitAgain);
+            Assert.Equal(0.05, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
+        }
+
+        [Fact]
+        public void ChenEasterEggToggle_PersistsInBothCodecsAndDefaultsToTrueForLegacySnapshots()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "RollCallChenToggleTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var store = new JsonWeightStateStore();
+                string jsonPath = Path.Combine(tempDir, "weights.json");
+                var snapshot = new DynamicWeightSnapshot
+                {
+                    TotalDraws = 3,
+                    ChenState = new ChenEasterEggState
+                    {
+                        IsEnabled = false,
+                        CurrentProbability = 0.10,
+                        ConsecutiveMisses = 1
+                    }
+                };
+
+                store.Save(jsonPath, snapshot);
+                DynamicWeightSnapshot loaded = store.Load(jsonPath);
+                Assert.False(loaded.ChenState.IsEnabled);
+
+                string legacy = JsonWeightStateStore.LegacyJsonCodec.Serialize(snapshot);
+                Assert.True(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize(legacy, out DynamicWeightSnapshot legacyLoaded));
+                Assert.False(legacyLoaded.ChenState.IsEnabled);
+
+                // Legacy snapshots without IsEnabled default to enabled (true)
+                string oldJson = "{\"Version\":1,\"ChenState\":{\"CurrentProbability\":0.15,\"ConsecutiveMisses\":0,\"LastHitUtc\":null}}";
+                string oldPath = Path.Combine(tempDir, "old.json");
+                File.WriteAllText(oldPath, oldJson);
+                Assert.True(store.Load(oldPath).ChenState.IsEnabled);
+
+                Assert.True(JsonWeightStateStore.LegacyJsonCodec.TryDeserialize(oldJson, out DynamicWeightSnapshot oldLegacy));
+                Assert.True(oldLegacy.ChenState.IsEnabled);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        }
+
+        [Fact]
         public void SyncRosterStudents_NewcomerGetsEffectiveOffsetAndZeroLeaderboardCount()
         {
             var engine = new DynamicWeightEngine();
