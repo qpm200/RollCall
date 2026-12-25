@@ -197,43 +197,60 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void Stage1ChenWenjun_StateMachine_HitCooldownRecoveryAndMissEscalation()
+        public void Stage1ChenWenjun_StateMachine_HitDropsToMinAndRecoversAfterCooldown()
         {
             var engine = new DynamicWeightEngine();
             var roster = new[] { "陈文俊", "张三" };
             var t0 = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
 
-            Assert.Equal(0.15, engine.GetCurrentChenProbability(t0), 6);
+            Assert.Equal(ChenEasterEggState.BaseProbability, engine.GetCurrentChenProbability(t0), 6);
+            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0), 6);
 
-            string pick1 = engine.SelectNext(roster, new SequenceRandom(0.10), t0);
+            // A roll below the base probability takes him straight away.
+            string pick1 = engine.SelectNext(roster, new SequenceRandom(0.01), t0);
             Assert.Equal("陈文俊", pick1);
-            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0.AddMinutes(1)), 6);
-            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0.AddMinutes(9)), 6);
-            Assert.Equal(0.15, engine.GetCurrentChenProbability(t0.AddMinutes(10)), 6);
+            Assert.Equal(ChenEasterEggState.MinProbability, engine.GetCurrentChenProbability(t0.AddMinutes(1)), 6);
+            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddMinutes(1)), 6);
 
-            string m1 = engine.SelectNext(roster, new SequenceRandom(0.99, 0.0), t0.AddMinutes(1));
-            Assert.Equal("张三", m1);
-            Assert.Equal(0.10, engine.GetCurrentChenProbability(t0.AddMinutes(2)), 6);
+            // Still at the floor right before the recovery mark...
+            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddMinutes(9)), 6);
+            // ...and back to base once the 10-minute cooldown has elapsed.
+            Assert.Equal(ChenEasterEggState.BaseProbability, engine.GetCurrentChenProbability(t0.AddMinutes(10)), 6);
+            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0.AddMinutes(10)), 6);
+        }
 
-            string m2 = engine.SelectNext(roster, new SequenceRandom(0.99, 0.0), t0.AddMinutes(2));
-            Assert.Equal("张三", m2);
-            Assert.Equal(0.15, engine.GetCurrentChenProbability(t0.AddMinutes(3)), 6);
+        [Fact]
+        public void Stage1ChenWenjun_SitsOutFiveDrawsAfterHitThenEscalatesOnMiss()
+        {
+            var engine = new DynamicWeightEngine();
+            var roster = new[] { "陈文俊", "张三", "李四" };
+            var t0 = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
 
-            string m3 = engine.SelectNext(roster, new SequenceRandom(0.99, 0.0), t0.AddMinutes(3));
-            Assert.Equal("张三", m3);
-            Assert.Equal(0.20, engine.GetCurrentChenProbability(t0.AddMinutes(4)), 6);
+            Assert.Equal("陈文俊", engine.SelectNext(roster, new SequenceRandom(0.01), t0));
 
-            string m4 = engine.SelectNext(roster, new SequenceRandom(0.99, 0.0), t0.AddMinutes(4));
-            Assert.Equal("张三", m4);
-            Assert.Equal(0.30, engine.GetCurrentChenProbability(t0.AddMinutes(5)), 6);
+            // The next five draws must never land on him, even with a roll of exactly 0.
+            for (int i = 1; i <= DynamicWeightEngine.ChenAntiRepeatExemptionWindow; i++)
+            {
+                string picked = engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(i));
+                Assert.NotEqual("陈文俊", picked);
+            }
 
-            string m5 = engine.SelectNext(roster, new SequenceRandom(0.99, 0.0), t0.AddMinutes(5));
-            Assert.Equal("张三", m5);
-            Assert.Equal(0.30, engine.GetCurrentChenProbability(t0.AddMinutes(6)), 6);
+            // While he sits out, the priority probability is frozen at the floor.
+            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddSeconds(6)), 6);
 
-            string hitAfterBoost = engine.SelectNext(roster, new SequenceRandom(0.28), t0.AddMinutes(6));
-            Assert.Equal("陈文俊", hitAfterBoost);
-            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0.AddMinutes(7)), 6);
+            // The draw right after the window puts him back in the priority pool.
+            Assert.Equal("陈文俊", engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(7)));
+
+            // Skip the window again, then a miss escalates the probability by one step.
+            for (int i = 8; i <= 12; i++)
+            {
+                engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(i));
+            }
+
+            engine.SelectNext(roster, new SequenceRandom(0.99), t0.AddSeconds(13));
+            Assert.Equal(ChenEasterEggState.MinProbability + ChenEasterEggState.MissIncrement,
+                engine.GetCurrentChenProbability(t0.AddSeconds(14)), 6);
+            Assert.Equal(0.04, engine.GetCurrentChenProbability(t0.AddSeconds(14)), 6);
         }
 
         [Fact]
