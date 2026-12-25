@@ -1,9 +1,11 @@
 using System;
+using System.Globalization;
 
 namespace RollCallCore
 {
     /// <summary>
-    /// Timetable that decides whether the 陈文俊 easter egg may run at a given local time.
+    /// Timetable that decides whether the 陈文俊 easter egg may run at a given local time
+    /// and maps each 40-minute class period to a stable, restart-persistent LessonId.
     /// Every window is half-open, i.e. [start, end): 08:10 is open, 08:50 is already closed.
     ///
     /// 周一至周五: 08:10-08:50 / 09:00-09:40 / 10:30-11:10 / 11:20-12:00
@@ -26,9 +28,39 @@ namespace RollCallCore
         /// </summary>
         public static bool IsActiveAt(DateTime localNow)
         {
+            string _;
+            return TryGetActiveLessonId(localNow, out _);
+        }
+
+        /// <summary>
+        /// Returns true and outputs a deterministic per-period LessonId (e.g. "2026-12-25-W01"
+        /// or "2026-12-26-S03") when localNow falls inside a scheduled class window.
+        /// Returns false and empty string outside class hours (breaks, after school, Sunday).
+        /// </summary>
+        public static bool TryGetActiveLessonId(DateTime localNow, out string lessonId)
+        {
+            TimeSpan _;
+            TimeSpan __;
+            return TryGetActiveLessonWindow(localNow, out lessonId, out _, out __);
+        }
+
+        /// <summary>
+        /// Returns the active lesson ID and half-open [start, end) time-of-day bounds for localNow.
+        /// </summary>
+        public static bool TryGetActiveLessonWindow(
+            DateTime localNow,
+            out string lessonId,
+            out TimeSpan windowStart,
+            out TimeSpan windowEnd)
+        {
+            lessonId = string.Empty;
+            windowStart = TimeSpan.Zero;
+            windowEnd = TimeSpan.Zero;
+
             int[] starts;
             int[] ends;
-            if (!TryGetWindows(localNow.DayOfWeek, out starts, out ends))
+            string dayPrefix;
+            if (!TryGetWindows(localNow.DayOfWeek, out starts, out ends, out dayPrefix))
             {
                 return false;
             }
@@ -38,6 +70,14 @@ namespace RollCallCore
             {
                 if (minutes >= starts[i] && minutes < ends[i])
                 {
+                    lessonId = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0:yyyy-MM-dd}-{1}{2:00}",
+                        localNow.Date,
+                        dayPrefix,
+                        i + 1);
+                    windowStart = TimeSpan.FromMinutes(starts[i]);
+                    windowEnd = TimeSpan.FromMinutes(ends[i]);
                     return true;
                 }
             }
@@ -52,15 +92,17 @@ namespace RollCallCore
         {
             int[] starts;
             int[] ends;
-            return TryGetWindows(day, out starts, out ends);
+            string dayPrefix;
+            return TryGetWindows(day, out starts, out ends, out dayPrefix);
         }
 
-        private static bool TryGetWindows(DayOfWeek day, out int[] starts, out int[] ends)
+        private static bool TryGetWindows(DayOfWeek day, out int[] starts, out int[] ends, out string dayPrefix)
         {
             if (day >= DayOfWeek.Monday && day <= DayOfWeek.Friday)
             {
                 starts = WeekdayStarts;
                 ends = WeekdayEnds;
+                dayPrefix = "W";
                 return true;
             }
 
@@ -68,11 +110,13 @@ namespace RollCallCore
             {
                 starts = SaturdayStarts;
                 ends = SaturdayEnds;
+                dayPrefix = "S";
                 return true;
             }
 
             starts = null;
             ends = null;
+            dayPrefix = string.Empty;
             return false;
         }
     }

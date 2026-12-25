@@ -105,6 +105,10 @@ namespace RollCallCore
                 DynamicWeightSnapshot loaded = JsonSerializer.Deserialize<DynamicWeightSnapshot>(json, SerializerOptions);
                 if (loaded != null)
                 {
+                    if (loaded.RecentDraws == null) loaded.RecentDraws = new List<string>();
+                    if (loaded.ChenState == null) loaded.ChenState = new ChenEasterEggState();
+                    if (loaded.LessonState == null) loaded.LessonState = new LessonState();
+                    if (loaded.Students == null) loaded.Students = new List<StudentDrawRecord>();
                     snapshot = loaded;
                     return true;
                 }
@@ -244,20 +248,23 @@ namespace RollCallCore
 
                 ChenEasterEggState c = payload.ChenState ?? new ChenEasterEggState();
                 sb.AppendLine("  \"ChenState\": {");
-                sb.Append("    \"IsEnabled\": ").Append(c.IsEnabled ? "true" : "false").AppendLine(",");
-                sb.Append("    \"CurrentProbability\": ").Append(c.CurrentProbability.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
-                sb.Append("    \"ConsecutiveMisses\": ").Append(c.ConsecutiveMisses).AppendLine(",");
-                sb.Append("    \"LastHitUtc\": ");
-                if (c.LastHitUtc.HasValue)
-                {
-                    AppendJsonString(sb, c.LastHitUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    sb.Append("null");
-                }
-                sb.AppendLine();
+                sb.Append("    \"IsEnabled\": ").Append(c.IsEnabled ? "true" : "false").AppendLine();
                 sb.AppendLine("  },");
+
+                LessonState l = payload.LessonState ?? new LessonState();
+                sb.AppendLine("  \"LessonState\": {");
+                sb.Append("    \"LessonId\": ");
+                AppendJsonString(sb, l.LessonId ?? string.Empty);
+                sb.AppendLine(",");
+                sb.Append("    \"TotalDrawCount\": ").Append(l.TotalDrawCount).AppendLine(",");
+                sb.Append("    \"CwjHasBeenSelected\": ").Append(l.CwjHasBeenSelected ? "true" : "false").AppendLine(",");
+                sb.Append("    \"CwjMissCount\": ").Append(l.CwjMissCount).AppendLine(",");
+                sb.Append("    \"LessonDrawTarget\": ").Append(l.LessonDrawTarget).AppendLine(",");
+                sb.Append("    \"IsActive\": ").Append(l.IsActive ? "true" : "false").AppendLine();
+                sb.AppendLine("  },");
+
+                sb.Append("  \"LearnedLessonDrawTarget\": ").Append(payload.LearnedLessonDrawTarget.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("  \"CompletedLessonCount\": ").Append(payload.CompletedLessonCount).AppendLine(",");
 
                 sb.AppendLine("  \"Students\": [");
                 if (payload.Students != null)
@@ -322,7 +329,7 @@ namespace RollCallCore
                     return false;
                 }
 
-                snapshot.Version = GetInt(dict, "Version", DynamicWeightSnapshot.CurrentVersion);
+                snapshot.Version = GetInt(dict, "Version", 1);
                 snapshot.TotalDraws = GetInt(dict, "TotalDraws", 0);
                 snapshot.LastSelectedName = GetString(dict, "LastSelectedName", string.Empty);
 
@@ -341,12 +348,29 @@ namespace RollCallCore
                 {
                     snapshot.ChenState = new ChenEasterEggState
                     {
-                        IsEnabled = GetBool(chenDict, "IsEnabled", true),
-                        CurrentProbability = GetDouble(chenDict, "CurrentProbability", ChenEasterEggState.BaseProbability),
-                        ConsecutiveMisses = GetInt(chenDict, "ConsecutiveMisses", 0),
-                        LastHitUtc = GetDateTime(chenDict, "LastHitUtc")
+                        IsEnabled = GetBool(chenDict, "IsEnabled", true)
                     };
                 }
+
+                var lessonDict = GetDict(dict, "LessonState");
+                if (lessonDict != null)
+                {
+                    snapshot.LessonState = new LessonState
+                    {
+                        LessonId = GetString(lessonDict, "LessonId", string.Empty),
+                        TotalDrawCount = GetInt(lessonDict, "TotalDrawCount", 0),
+                        CwjHasBeenSelected = GetBool(lessonDict, "CwjHasBeenSelected", false),
+                        CwjMissCount = GetInt(lessonDict, "CwjMissCount", 0),
+                        LessonDrawTarget = GetInt(lessonDict, "LessonDrawTarget", 0),
+                        IsActive = GetBool(lessonDict, "IsActive", false)
+                    };
+                }
+
+                snapshot.LearnedLessonDrawTarget = GetDouble(
+                    dict,
+                    "LearnedLessonDrawTarget",
+                    CwjDynamicWeightConfig.Default.DefaultLessonDrawTarget);
+                snapshot.CompletedLessonCount = GetInt(dict, "CompletedLessonCount", 0);
 
                 var students = GetList(dict, "Students");
                 if (students != null)

@@ -257,6 +257,33 @@ namespace RollCallCore
             }
         }
 
+        public string CurrentLessonId
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _weightEngine.CurrentLessonId;
+                }
+            }
+        }
+
+        public bool BeginLesson(string lessonId, int drawTarget = 0)
+        {
+            lock (_syncLock)
+            {
+                return _weightEngine.BeginLesson(lessonId, drawTarget);
+            }
+        }
+
+        public bool EndLesson(string lessonId = null)
+        {
+            lock (_syncLock)
+            {
+                return _weightEngine.EndLesson(lessonId);
+            }
+        }
+
         public void StartRolling()
         {
 #if NET9_0_OR_GREATER

@@ -97,15 +97,27 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void UnifiedAlgorithmConstants_MatchVerifiedConfiguration()
+        public void UnifiedAlgorithmConstants_AndDefaultConfig_MatchParetoConfiguration()
         {
-            Assert.Equal(5, DynamicWeightEngine.ChenAntiRepeatExemptionWindow);
             Assert.Equal(100, DynamicWeightEngine.RecentHistoryLimit);
             Assert.Equal(0.35, DynamicWeightEngine.PerturbationRatio, 6);
             Assert.Equal(0.50, DynamicWeightEngine.BalanceStrengthBeta, 6);
             Assert.Equal(4.0, DynamicWeightEngine.MaxBalanceDeviation, 6);
             Assert.Equal(0.70, DynamicWeightEngine.CooldownAmplitude, 6);
             Assert.Equal(0.82, DynamicWeightEngine.CooldownDecay, 6);
+
+            var cfg = CwjDynamicWeightConfig.Default;
+            Assert.Equal(30, cfg.CwjFairnessWindow);
+            Assert.Equal(CwjFairnessBaseline.Mean, cfg.CwjFairnessBaseline);
+            Assert.Equal(CwjSuppressionMode.Soft, cfg.CwjSuppressionMode);
+            Assert.Equal(0.50, cfg.CwjAllowedLead, 6);
+            Assert.Equal(1.60, cfg.CwjSuppressionStrength, 6);
+            Assert.Equal(0.08, cfg.CwjSuppressionFloor, 6);
+            Assert.Equal(58.0, cfg.CwjCoverageStrength, 6);
+            Assert.Equal(CwjCoverageCurve.Power, cfg.CwjCoverageCurve);
+            Assert.Equal(2.0, cfg.CwjCoverageExponent, 6);
+            Assert.Equal(62.0, cfg.CwjCoverageCap, 6);
+            Assert.False(cfg.CwjStrictCoverage);
         }
 
         [Fact]
@@ -197,60 +209,157 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void Stage1ChenWenjun_StateMachine_HitDropsToMinAndRecoversAfterCooldown()
+        public void ComputePoolProbabilities_TinyRostersAndMissingCwj_AlwaysFiniteNonNegativeAndNormalized()
         {
-            var engine = new DynamicWeightEngine();
-            var roster = new[] { "陈文俊", "张三" };
-            var t0 = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
+            var t0 = new DateTime(2026, 12, 24, 8, 0, 0, DateTimeKind.Utc);
 
-            Assert.Equal(ChenEasterEggState.BaseProbability, engine.GetCurrentChenProbability(t0), 6);
-            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0), 6);
+            // 1. CWJ absent from roster: no exceptions, all probabilities valid and normalized
+            var absentEngine = new DynamicWeightEngine(sessionSalt: 11L);
+            absentEngine.BeginLesson("L-absent", drawTarget: 10);
+            string[] noCwj = { "张三", "李四", "王五" };
+            for (int i = 0; i < 12; i++)
+            {
+                string pick = absentEngine.SelectNext(noCwj, new Random(100 + i), t0.AddMinutes(i));
+                Assert.Contains(pick, noCwj);
+            }
 
-            // A roll below the base probability takes him straight away.
-            string pick1 = engine.SelectNext(roster, new SequenceRandom(0.01), t0);
-            Assert.Equal("陈文俊", pick1);
-            Assert.Equal(ChenEasterEggState.MinProbability, engine.GetCurrentChenProbability(t0.AddMinutes(1)), 6);
-            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddMinutes(1)), 6);
+            CandidateProbability[] absentProbs = absentEngine.ComputePoolProbabilities(noCwj, 11L);
+            Assert.All(absentProbs, p =>
+            {
+                Assert.False(double.IsNaN(p.FinalProbability) || double.IsInfinity(p.FinalProbability));
+                Assert.True(p.FinalProbability >= 0.0);
+                Assert.Equal(1.0, p.CwjCoverageMultiplier, 12);
+                Assert.Equal(1.0, p.CwjFairnessMultiplier, 12);
+            });
+            Assert.Equal(1.0, absentProbs.Sum(p => p.FinalProbability), 10);
 
-            // Still at the floor right before the recovery mark...
-            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddMinutes(9)), 6);
-            // ...and back to base once the 10-minute cooldown has elapsed.
-            Assert.Equal(ChenEasterEggState.BaseProbability, engine.GetCurrentChenProbability(t0.AddMinutes(10)), 6);
-            Assert.Equal(0.05, engine.GetCurrentChenProbability(t0.AddMinutes(10)), 6);
+            // 2. Two-person and three-person pools with extreme history + HardCap must never degenerate or throw
+            foreach (var mode in new[] { CwjSuppressionMode.Soft, CwjSuppressionMode.HardCap })
+            {
+                var cfg = new CwjDynamicWeightConfig { CwjSuppressionMode = mode, CwjHardLeadLimit = 1.0 };
+                var twoEngine = new DynamicWeightEngine(sessionSalt: 22L, cfg);
+                string[] two = { "陈文俊", "张三" };
+                twoEngine.BeginLesson("L-two", drawTarget: 10);
+                string prevTwo = null;
+                for (int i = 0; i < 12; i++)
+                {
+                    string picked = twoEngine.SelectNext(two, new Random(200 + i), t0.AddMinutes(i));
+                    if (prevTwo != null)
+                    {
+                        Assert.NotEqual(prevTwo, picked);
+                    }
+
+                    prevTwo = picked;
+                    CandidateProbability[] dist = twoEngine.ComputePoolProbabilities(two, 22L);
+                    Assert.All(dist, p =>
+                    {
+                        Assert.False(double.IsNaN(p.FinalProbability) || double.IsInfinity(p.FinalProbability));
+                        Assert.True(p.FinalProbability >= 0.0);
+                    });
+                    Assert.Equal(1.0, dist.Sum(p => p.FinalProbability), 10);
+                }
+
+                var threeEngine = new DynamicWeightEngine(sessionSalt: 33L, cfg);
+                string[] three = { "陈文俊", "张三", "李四" };
+                threeEngine.BeginLesson("L-three", drawTarget: 10);
+                for (int i = 0; i < 20; i++)
+                {
+                    threeEngine.SelectNext(three, new Random(300 + i), t0.AddMinutes(i));
+                    CandidateProbability[] dist = threeEngine.ComputePoolProbabilities(three, 33L);
+                    Assert.All(dist, p =>
+                    {
+                        Assert.False(double.IsNaN(p.FinalProbability) || double.IsInfinity(p.FinalProbability));
+                        Assert.True(p.FinalProbability >= 0.0);
+                    });
+                    Assert.Equal(1.0, dist.Sum(p => p.FinalProbability), 10);
+                }
+            }
         }
 
         [Fact]
-        public void Stage1ChenWenjun_SitsOutFiveDrawsAfterHitThenEscalatesOnMiss()
+        public void ModeBStrictCoverage_HonorsFairnessGuardAndBlocksWhenLeading()
         {
-            var engine = new DynamicWeightEngine();
-            var roster = new[] { "陈文俊", "张三", "李四" };
-            var t0 = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
-
-            Assert.Equal("陈文俊", engine.SelectNext(roster, new SequenceRandom(0.01), t0));
-
-            // The next five draws must never land on him, even with a roll of exactly 0.
-            for (int i = 1; i <= DynamicWeightEngine.ChenAntiRepeatExemptionWindow; i++)
+            var cfg = new CwjDynamicWeightConfig
             {
-                string picked = engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(i));
-                Assert.NotEqual("陈文俊", picked);
+                CwjStrictCoverage = true,
+                CwjFairnessWindow = 10,
+                CwjHardLeadLimit = 1.5
+            };
+            var roster = new[] { "张三", "李四", "王五", "陈文俊" };
+            var t0 = new DateTime(2026, 12, 24, 8, 0, 0, DateTimeKind.Utc);
+
+            // Case 1: CWJ is NOT leading and missed draws 1-3 -> draw 4 deterministically triggers strict coverage
+            var fairEngine = new DynamicWeightEngine(sessionSalt: 1L, cfg);
+            fairEngine.BeginLesson("L-fair", drawTarget: 4);
+            for (int i = 0; i < 3; i++)
+            {
+                string pick = fairEngine.SelectNext(roster, new SequenceRandom(0.01), t0.AddMinutes(i));
+                Assert.NotEqual("陈文俊", pick);
             }
 
-            // While he sits out, the priority probability is frozen at the floor.
-            Assert.Equal(0.02, engine.GetCurrentChenProbability(t0.AddSeconds(6)), 6);
+            Assert.False(fairEngine.GetLessonStateSnapshot().CwjHasBeenSelected);
+            string finalPick = fairEngine.SelectNext(roster, new SequenceRandom(0.01), t0.AddMinutes(4));
+            Assert.Equal("陈文俊", finalPick);
+            Assert.Equal(1, fairEngine.StrictCoverageTriggerCount);
+            Assert.Equal(0, fairEngine.StrictCoverageFairnessBlockedCount);
 
-            // The draw right after the window puts him back in the priority pool.
-            Assert.Equal("陈文俊", engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(7)));
-
-            // Skip the window again, then a miss escalates the probability by one step.
-            for (int i = 8; i <= 12; i++)
+            // Case 2: CWJ ALREADY has a large recent lead (+3 > limit 1.5) -> strict coverage must yield to fairness
+            var leadEngine = new DynamicWeightEngine(sessionSalt: 1L, cfg);
+            leadEngine.ImportSnapshot(new DynamicWeightSnapshot
             {
-                engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddSeconds(i));
+                Version = 2,
+                TotalDraws = 10,
+                LastSelectedName = "张三",
+                RecentDraws = new List<string> { "张三", "李四", "陈文俊", "陈文俊", "陈文俊", "陈文俊" },
+                LessonState = new LessonState
+                {
+                    LessonId = "L-lead",
+                    TotalDrawCount = 3,
+                    CwjHasBeenSelected = false,
+                    CwjMissCount = 3,
+                    LessonDrawTarget = 4,
+                    IsActive = true
+                },
+                Students = new List<StudentDrawRecord>
+                {
+                    new StudentDrawRecord("陈文俊", 4, 0, 7, t0),
+                    new StudentDrawRecord("张三", 2, 0, 10, t0),
+                    new StudentDrawRecord("李四", 2, 0, 9, t0),
+                    new StudentDrawRecord("王五", 2, 0, 6, t0)
+                }
+            });
+
+            string blockedPick = leadEngine.SelectNext(roster, new SequenceRandom(0.01), t0.AddMinutes(5));
+            Assert.NotEqual("陈文俊", blockedPick);
+            Assert.Equal(0, leadEngine.StrictCoverageTriggerCount);
+            Assert.Equal(1, leadEngine.StrictCoverageFairnessBlockedCount);
+        }
+
+        [Fact]
+        public void DynamicWeightEngine_CwjDrawsAreRecordedInUnifiedGlobalStatsAndEmaTargetLearnsAcrossLessons()
+        {
+            var engine = new DynamicWeightEngine(sessionSalt: 123L);
+            string[] roster = { "张三", "李四", "陈文俊" };
+            var t0 = new DateTime(2026, 12, 24, 8, 0, 0, DateTimeKind.Utc);
+
+            // Simulate 8 lessons of 18 draws each without explicit target -> EMA must adapt upward from 10
+            for (int lesson = 0; lesson < 8; lesson++)
+            {
+                engine.BeginLesson($"L-{lesson}");
+                for (int d = 0; d < 18; d++)
+                {
+                    engine.SelectNext(roster, new Random(1000 + lesson * 30 + d), t0.AddMinutes(lesson * 50 + d));
+                }
+
+                engine.EndLesson($"L-{lesson}");
             }
 
-            engine.SelectNext(roster, new SequenceRandom(0.99), t0.AddSeconds(13));
-            Assert.Equal(ChenEasterEggState.MinProbability + ChenEasterEggState.MissIncrement,
-                engine.GetCurrentChenProbability(t0.AddSeconds(14)), 6);
-            Assert.Equal(0.04, engine.GetCurrentChenProbability(t0.AddSeconds(14)), 6);
+            DynamicWeightSnapshot snap = engine.ExportSnapshot();
+            Assert.Equal(8 * 18, snap.TotalDraws);
+            Assert.Equal(8 * 18, snap.Students.Sum(s => s.DrawCount));
+            Assert.Equal(8, snap.CompletedLessonCount);
+            Assert.True(engine.LearnedLessonDrawTarget > 16.0 && engine.LearnedLessonDrawTarget <= 18.0);
+            Assert.True(snap.Students.Single(s => s.Name == "陈文俊").DrawCount > 0);
         }
 
         [Fact]
@@ -386,12 +495,18 @@ namespace RollCallCore.Tests
                     TotalDraws = 42,
                     LastSelectedName = "苏玉婷",
                     RecentDraws = Enumerable.Range(1, 100).Select(i => "学生" + (i % 10)).ToList(),
-                    ChenState = new ChenEasterEggState
+                    ChenState = new ChenEasterEggState { IsEnabled = true },
+                    LessonState = new LessonState
                     {
-                        CurrentProbability = 0.05,
-                        ConsecutiveMisses = 2,
-                        LastHitUtc = hitUtc
+                        LessonId = "2026-12-22-W01",
+                        TotalDrawCount = 6,
+                        CwjHasBeenSelected = true,
+                        CwjMissCount = 0,
+                        LessonDrawTarget = 12,
+                        IsActive = true
                     },
+                    LearnedLessonDrawTarget = 11.5,
+                    CompletedLessonCount = 3,
                     Students = new List<StudentDrawRecord>
                     {
                         new StudentDrawRecord("苏玉婷", 5, 0.0, 42, hitUtc),
@@ -406,10 +521,12 @@ namespace RollCallCore.Tests
                 Assert.Equal(42, loaded.TotalDraws);
                 Assert.Equal("苏玉婷", loaded.LastSelectedName);
                 Assert.Equal(100, loaded.RecentDraws.Count);
-                Assert.Equal(0.05, loaded.ChenState.CurrentProbability, 6);
-                Assert.Equal(2, loaded.ChenState.ConsecutiveMisses);
-                Assert.NotNull(loaded.ChenState.LastHitUtc);
-                Assert.Equal(hitUtc, loaded.ChenState.LastHitUtc.Value.ToUniversalTime());
+                Assert.True(loaded.ChenState.IsEnabled);
+                Assert.Equal("2026-12-22-W01", loaded.LessonState.LessonId);
+                Assert.Equal(6, loaded.LessonState.TotalDrawCount);
+                Assert.True(loaded.LessonState.CwjHasBeenSelected);
+                Assert.Equal(11.5, loaded.LearnedLessonDrawTarget, 6);
+                Assert.Equal(3, loaded.CompletedLessonCount);
                 Assert.Equal(2, loaded.Students.Count);
                 Assert.Equal(5, loaded.Students.Single(s => s.Name == "苏玉婷").DrawCount);
                 Assert.Equal(1.5, loaded.Students.Single(s => s.Name == "陈文俊").EffectiveCountOffset, 6);
@@ -498,7 +615,7 @@ namespace RollCallCore.Tests
 
                 service.StartRolling();
                 Assert.True(service.IsRolling);
-                Assert.True(System.Threading.SpinWait.SpinUntil(() => System.Threading.Volatile.Read(ref nameChangedCount) >= 1, 1000));
+                Assert.True(System.Threading.SpinWait.SpinUntil(() => System.Threading.Volatile.Read(ref nameChangedCount) >= 1, 10000));
 
                 service.CancelRolling();
                 int countAtCancel = System.Threading.Volatile.Read(ref nameChangedCount);

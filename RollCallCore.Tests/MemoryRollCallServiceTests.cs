@@ -115,10 +115,21 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void StopRolling_WithChenWenjunAndLowRandomDouble_SelectsChenWenjun()
+        public void StopRolling_WithChenWenjunAndHighRandomDouble_SelectsChenWenjunWithoutStage1Override()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
-            using (var service = new MemoryRollCallService(deterministicRandom))
+            var lowRollRandom = new FixedDoubleRandom(0.01, 0);
+            using (var service = new MemoryRollCallService(lowRollRandom))
+            {
+                service.LoadNames(new[] { "张三", "李四", "陈文俊" });
+                service.StartRolling();
+                service.StopRolling();
+
+                // Unified pool does not hijack low random rolls via Stage 1.
+                Assert.Equal("张三", service.CurrentName);
+            }
+
+            var highRollRandom = new FixedDoubleRandom(0.99, 0);
+            using (var service = new MemoryRollCallService(highRollRandom))
             {
                 string lastEventName = null;
                 service.NameChanged += name => lastEventName = name;
@@ -133,7 +144,7 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void StopRolling_WithChenWenjun_StaysAboveUniformRateAfterSoftening()
+        public void StopRolling_WithChenWenjun_StaysLowProfileNearUniformShareAcrossLessons()
         {
             string[] names = Enumerable.Range(1, 19)
                 .Select(i => "学生" + i)
@@ -144,23 +155,29 @@ namespace RollCallCore.Tests
             {
                 service.LoadNames(names);
 
-                const int iterations = 1000;
+                const int lessons = 100;
+                const int drawsPerLesson = 10;
                 int chenHits = 0;
-                for (int i = 0; i < iterations; i++)
+                for (int lesson = 0; lesson < lessons; lesson++)
                 {
-                    service.StartRolling();
-                    service.StopRolling();
-                    if (service.CurrentName == "陈文俊")
+                    service.BeginLesson("L-" + lesson, drawsPerLesson);
+                    for (int i = 0; i < drawsPerLesson; i++)
                     {
-                        chenHits++;
+                        service.StartRolling();
+                        service.StopRolling();
+                        if (service.CurrentName == "陈文俊")
+                        {
+                            chenHits++;
+                        }
                     }
+
+                    service.EndLesson("L-" + lesson);
                 }
 
-                // Uniform share in a 20-name roster is 1/20 = 5%. With the softened pool
-                // (base 5% / cap 10%) plus the 5-draw sit-out window the easter egg still
-                // shows up a bit more often than pure chance, but no longer dominates.
-                double rate = (double)chenHits / iterations;
-                Assert.InRange(rate, 0.04, 0.14);
+                // Uniform share in a 20-name roster is 1/20 = 5%. In low-profile mode CWJ stays
+                // modestly close to uniform (< 1.5x, i.e. 3.5%-8.5%) while lifting per-lesson coverage.
+                double rate = (double)chenHits / (lessons * drawsPerLesson);
+                Assert.InRange(rate, 0.035, 0.09);
             }
         }
 
@@ -302,9 +319,9 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void LoadRoster_CrossedOutChenWenjun_DisablesPriorityHitUntilRestored()
+        public void LoadRoster_CrossedOutChenWenjun_DisablesHitUntilRestored()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
+            var deterministicRandom = new FixedDoubleRandom(0.99, 0);
             using (var service = new MemoryRollCallService(deterministicRandom))
             {
                 service.LoadRoster(new[]
@@ -316,7 +333,7 @@ namespace RollCallCore.Tests
 
                 service.StartRolling();
                 service.StopRolling();
-                Assert.Equal("张三", service.CurrentName);
+                Assert.Equal("李四", service.CurrentName);
 
                 service.LoadRoster(new[]
                 {
@@ -332,23 +349,24 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void ToggleChenEasterEgg_SwitchesStage1AndSurvivesResetAndSnapshotImport()
+        public void ToggleChenEasterEgg_SwitchesStateAndSurvivesResetAndSnapshotImport()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
+            var deterministicRandom = new FixedDoubleRandom(0.99, 0);
             using (var service = new MemoryRollCallService(deterministicRandom))
             {
-                service.LoadNames(new[] { "张三", "陈文俊", "李四" });
+                service.LoadNames(new[] { "张三", "李四", "陈文俊" });
                 Assert.True(service.IsChenEasterEggEnabled);
 
                 service.StartRolling();
                 service.StopRolling();
                 Assert.Equal("陈文俊", service.CurrentName);
+                Assert.Equal(1, service.TotalDrawCount);
 
                 IRollCallStatsProvider stats = service;
                 Assert.False(stats.ToggleChenEasterEgg());
                 Assert.False(service.IsChenEasterEggEnabled);
 
-                // Make Chen the last selected so hard anti-repeat zeroes him in Stage 2
+                // Make Chen the last selected so hard anti-repeat zeroes him cleanly when off
                 DynamicWeightSnapshot snap = stats.ExportWeightState();
                 snap.LastSelectedName = "陈文俊";
                 stats.ImportWeightState(snap);
@@ -362,18 +380,12 @@ namespace RollCallCore.Tests
                 Assert.False(service.IsChenEasterEggEnabled);
 
                 DynamicWeightSnapshot exported = stats.ExportWeightState();
-                using (var restored = new MemoryRollCallService(new FixedDoubleRandom(0.01, 0)))
+                using (var restored = new MemoryRollCallService(new FixedDoubleRandom(0.99, 0)))
                 {
-                    restored.LoadNames(new[] { "张三", "陈文俊", "李四" });
+                    restored.LoadNames(new[] { "张三", "李四", "陈文俊" });
                     restored.ImportWeightState(exported);
                     Assert.False(restored.IsChenEasterEggEnabled);
                 }
-
-                // Fast-forward so his last hit is already outside the 5-draw sit-out window,
-                // otherwise the priority pool would (correctly) keep him out.
-                DynamicWeightSnapshot warm = stats.ExportWeightState();
-                warm.TotalDraws = Math.Max(warm.TotalDraws, 7);
-                stats.ImportWeightState(warm);
 
                 Assert.True(stats.ToggleChenEasterEgg());
                 service.StartRolling();

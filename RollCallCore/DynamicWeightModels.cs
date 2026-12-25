@@ -39,49 +39,81 @@ namespace RollCallCore
         }
     }
 
+    /// <summary>
+    /// Per-lesson coverage tracking state for the unified CWJ dynamic weight engine.
+    /// </summary>
+    public sealed class LessonState
+    {
+        public string LessonId { get; set; }
+        public int TotalDrawCount { get; set; }
+        public bool CwjHasBeenSelected { get; set; }
+        public int CwjMissCount { get; set; }
+        /// <summary>
+        /// Explicit draw target for this lesson. Values &lt;= 0 delegate to the engine's
+        /// EMA-learned lesson draw target.
+        /// </summary>
+        public int LessonDrawTarget { get; set; }
+        public bool IsActive { get; set; }
+
+        public LessonState()
+        {
+            LessonId = string.Empty;
+            TotalDrawCount = 0;
+            CwjHasBeenSelected = false;
+            CwjMissCount = 0;
+            LessonDrawTarget = 0;
+            IsActive = false;
+        }
+
+        public LessonState Clone()
+        {
+            return new LessonState
+            {
+                LessonId = LessonId ?? string.Empty,
+                TotalDrawCount = TotalDrawCount < 0 ? 0 : TotalDrawCount,
+                CwjHasBeenSelected = CwjHasBeenSelected,
+                CwjMissCount = CwjMissCount < 0 ? 0 : CwjMissCount,
+                LessonDrawTarget = LessonDrawTarget < 0 ? 0 : LessonDrawTarget,
+                IsActive = IsActive
+            };
+        }
+    }
+
+    /// <summary>
+    /// Persisted toggle state for the CWJ dynamic weight mechanism.
+    /// Legacy v1 fixed-probability fields have been removed from runtime state and are safely
+    /// ignored during v1 -&gt; v2 snapshot migration.
+    /// </summary>
     public sealed class ChenEasterEggState
     {
-        public const double BaseProbability = 0.05;
-        public const double MinProbability = 0.02;
-        public const double MaxProbability = 0.10;
-        public const double MissIncrement = 0.02;
-        public const int BoostMissThreshold = 6;
-        public static readonly TimeSpan CooldownRecoveryDuration = TimeSpan.FromMinutes(10);
-
         public bool IsEnabled { get; set; }
-        public double CurrentProbability { get; set; }
-        public int ConsecutiveMisses { get; set; }
-        public DateTime? LastHitUtc { get; set; }
 
         public ChenEasterEggState()
         {
             IsEnabled = true;
-            CurrentProbability = BaseProbability;
-            ConsecutiveMisses = 0;
-            LastHitUtc = null;
         }
 
         public ChenEasterEggState Clone()
         {
             return new ChenEasterEggState
             {
-                IsEnabled = IsEnabled,
-                CurrentProbability = CurrentProbability,
-                ConsecutiveMisses = ConsecutiveMisses,
-                LastHitUtc = LastHitUtc
+                IsEnabled = IsEnabled
             };
         }
     }
 
     public sealed class DynamicWeightSnapshot
     {
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = 2;
 
         public int Version { get; set; }
         public int TotalDraws { get; set; }
         public string LastSelectedName { get; set; }
         public List<string> RecentDraws { get; set; }
         public ChenEasterEggState ChenState { get; set; }
+        public LessonState LessonState { get; set; }
+        public double LearnedLessonDrawTarget { get; set; }
+        public int CompletedLessonCount { get; set; }
         public List<StudentDrawRecord> Students { get; set; }
 
         public DynamicWeightSnapshot()
@@ -91,6 +123,9 @@ namespace RollCallCore
             LastSelectedName = string.Empty;
             RecentDraws = new List<string>();
             ChenState = new ChenEasterEggState();
+            LessonState = new LessonState();
+            LearnedLessonDrawTarget = CwjDynamicWeightConfig.Default.DefaultLessonDrawTarget;
+            CompletedLessonCount = 0;
             Students = new List<StudentDrawRecord>();
         }
     }
@@ -124,6 +159,8 @@ namespace RollCallCore
         public double MidTermMultiplierN { get; }
         public double CooldownFactor { get; }
         public double BalanceMultiplier { get; }
+        public double CwjCoverageMultiplier { get; }
+        public double CwjFairnessMultiplier { get; }
         public double FinalProbability { get; }
 
         public CandidateProbability(
@@ -136,7 +173,9 @@ namespace RollCallCore
             double finalProbability,
             double midTermMultiplierN = 1.0,
             double cooldownFactor = 1.0,
-            double balanceMultiplier = 1.0)
+            double balanceMultiplier = 1.0,
+            double cwjCoverageMultiplier = 1.0,
+            double cwjFairnessMultiplier = 1.0)
         {
             Name = name ?? string.Empty;
             BaseProbability = baseProbability;
@@ -147,6 +186,8 @@ namespace RollCallCore
             MidTermMultiplierN = midTermMultiplierN;
             CooldownFactor = cooldownFactor;
             BalanceMultiplier = balanceMultiplier;
+            CwjCoverageMultiplier = cwjCoverageMultiplier;
+            CwjFairnessMultiplier = cwjFairnessMultiplier;
             FinalProbability = finalProbability;
         }
     }

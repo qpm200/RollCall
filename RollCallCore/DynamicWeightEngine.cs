@@ -1,36 +1,33 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace RollCallCore
 {
     /// <summary>
-    /// Two-stage dynamic weight selection engine:
-    /// Stage 1: Independent priority probability pool for "陈文俊" when present and active
-    ///          (15% base, drops to 5% after hit, recovers to 15% after 10 min, +5% per miss,
-    ///           boosts to 30% at 4 consecutive misses, capped at 30%).
-    /// Stage 2: Remaining active students enter a unified maximum-entropy Boltzmann pool:
-    ///          - Base + session/day fortune perturbation: P_base = 1/M, name-bound zero-sum delta_i
-    ///            in [-0.35*P_base, +0.35*P_base], fixed per app session (refreshes on restart or new day).
-    ///          - Unified bilateral equilibrium multiplier (merges long-term count &amp; wait-gap):
-    ///            E_i = exp(-0.50 * clamp(effectiveCount_i - avgEffective, -4, +4)).
-    ///          - Smooth exponential short-term cooldown (replaces fixed-window penalty):
-    ///            C_i = 0 for immediately previous pick when M &gt; 1, else 1 - 0.70 * 0.82^(gap - 1).
-    ///          - Final weight w_i = max(0, P_base + delta_i) * E_i * C_i, then normalized.
-    /// Easter egg: "陈文俊" priority pool can be toggled on/off via SetChenEasterEggEnabled (default on).
-    ///             When enabled, 陈文俊 only enters the Stage 1 priority pool once he has been
-    ///             absent from the last ChenAntiRepeatExemptionWindow draws; right after a hit he
-    ///             sits out that window and competes in the normal Stage 2 pool instead, so the
-    ///             easter egg can never fire twice inside 5 consecutive draws.
+    /// Unified single-stage dynamic weight selection engine:
+    /// - All active students (including "陈文俊") share the same Boltzmann dynamic weight pool:
+    ///     W_i = max(0, P_base + delta_i) * E_i * C_i * R_i * F_i
+    ///   where:
+    ///     * P_base = 1/M, name-bound zero-sum delta_i in [-0.35*P_base, +0.35*P_base],
+    ///       fixed per app session and refreshed on restart or midnight rollover.
+    ///     * E_i = exp(-0.50 * clamp(effectiveCount_i - avgEffective, -4, +4))
+    ///       (unified bilateral long-term equilibrium).
+    ///     * C_i = 0 for immediately previous pick when M &gt; 1 (hard anti-repeat),
+    ///       else clamp(1 - 0.70 * 0.82^(gap - 1), 0.05, 1.0) (smooth exponential cooldown).
+    /// - For ordinary students, or whenever the CWJ easter egg is disabled, R_i = 1 and F_i = 1.
+    /// - For "陈文俊" when the easter egg is enabled:
+    ///     * F_i (short-term fairness suppression): computed over the rolling window of recent valid
+    ///       draws to curb short-term lead above peers.
+    ///     * R_i (lesson coverage compensation): gentle progress-driven boost ONLY while CWJ has
+    ///       not yet been selected in the current lesson; resets to 1.0 immediately once selected.
+    /// - Lesson expected draw count is explicitly configurable per lesson or dynamically learned
+    ///   via persisted EMA across completed lessons.
     /// </summary>
     public sealed class DynamicWeightEngine
     {
         public const string PriorityStudentName = "陈文俊";
-        /// <summary>
-        /// Number of draws 陈文俊 sits out after being selected: while the gap since his last
-        /// draw is smaller than this value he is not eligible for the Stage 1 priority pool.
-        /// </summary>
-        public const int ChenAntiRepeatExemptionWindow = 5;
         public const int RecentHistoryLimit = 100;
         public const double PerturbationRatio = 0.35;
         public const double BalanceStrengthBeta = 0.50;
@@ -41,18 +38,31 @@ namespace RollCallCore
         private readonly Dictionary<string, StudentDrawRecord> _records =
             new Dictionary<string, StudentDrawRecord>(StringComparer.Ordinal);
         private readonly List<string> _recentDraws = new List<string>(RecentHistoryLimit);
+        private readonly CwjDynamicWeightConfig _config;
         private ChenEasterEggState _chenState = new ChenEasterEggState();
+        private LessonState _lessonState = new LessonState();
+        private double _learnedLessonDrawTarget;
+        private int _completedLessonCount;
         private long _sessionSalt;
         private int _totalDraws;
         private string _lastSelectedName = string.Empty;
+        private int _strictCoverageTriggerCount;
+        private int _strictCoverageFairnessBlockedCount;
 
         public DynamicWeightEngine()
-            : this(GenerateSessionSalt())
+            : this(GenerateSessionSalt(), null)
         {
         }
 
         public DynamicWeightEngine(long sessionSalt)
+            : this(sessionSalt, null)
         {
+        }
+
+        public DynamicWeightEngine(long sessionSalt, CwjDynamicWeightConfig config)
+        {
+            _config = (config ?? CwjDynamicWeightConfig.Default).Sanitize();
+            _learnedLessonDrawTarget = _config.DefaultLessonDrawTarget;
             _sessionSalt = sessionSalt == 0 ? unchecked((long)0x9E3779B97F4A7C15UL) : sessionSalt;
         }
 
@@ -60,10 +70,100 @@ namespace RollCallCore
         public string LastSelectedName => _lastSelectedName;
         public long SessionSalt => _sessionSalt;
         public bool IsChenEasterEggEnabled => _chenState.IsEnabled;
+        public CwjDynamicWeightConfig Config => _config.Clone();
+        public string CurrentLessonId => _lessonState.IsActive ? _lessonState.LessonId : string.Empty;
+        public bool IsLessonActive => _lessonState.IsActive;
+        public double LearnedLessonDrawTarget => _learnedLessonDrawTarget;
+        public int CompletedLessonCount => _completedLessonCount;
+        public int StrictCoverageTriggerCount => _strictCoverageTriggerCount;
+        public int StrictCoverageFairnessBlockedCount => _strictCoverageFairnessBlockedCount;
+
+        public LessonState GetLessonStateSnapshot()
+        {
+            return _lessonState.Clone();
+        }
 
         public void SetChenEasterEggEnabled(bool enabled)
         {
             _chenState.IsEnabled = enabled;
+        }
+
+        /// <summary>
+        /// Begins a lesson period. Calling with the same active lessonId is idempotent (preserves
+        /// persisted draw count and coverage status across app restarts within the same class).
+        /// Switching to a different lessonId commits the previous active lesson into the EMA
+        /// draw-target learner and resets per-lesson coverage state.
+        /// </summary>
+        public bool BeginLesson(string lessonId, int drawTarget = 0)
+        {
+            string normalizedId = string.IsNullOrWhiteSpace(lessonId)
+                ? "lesson-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
+                : lessonId.Trim();
+
+            if (_lessonState.IsActive &&
+                string.Equals(_lessonState.LessonId, normalizedId, StringComparison.Ordinal))
+            {
+                if (drawTarget > 0)
+                {
+                    _lessonState.LessonDrawTarget = drawTarget;
+                }
+
+                return false;
+            }
+
+            if (_lessonState.IsActive)
+            {
+                CommitCompletedLesson();
+            }
+
+            _lessonState = new LessonState
+            {
+                LessonId = normalizedId,
+                TotalDrawCount = 0,
+                CwjHasBeenSelected = false,
+                CwjMissCount = 0,
+                LessonDrawTarget = drawTarget > 0 ? drawTarget : 0,
+                IsActive = true
+            };
+            return true;
+        }
+
+        /// <summary>
+        /// Ends the current lesson period and feeds its actual valid draw count into the EMA
+        /// lesson draw-target learner (if at least 1 valid draw occurred).
+        /// </summary>
+        public bool EndLesson(string lessonId = null)
+        {
+            if (!_lessonState.IsActive)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(lessonId) &&
+                !string.Equals(_lessonState.LessonId, lessonId.Trim(), StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            CommitCompletedLesson();
+            _lessonState.IsActive = false;
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves the effective expected draw count T_eff for coverage progress:
+        /// 1. Explicit per-lesson target if configured (&gt; 0);
+        /// 2. Persisted EMA-learned target (initialized to DefaultLessonDrawTarget);
+        /// 3. Strictly bounded in [MinLessonDrawTarget, MaxLessonDrawTarget] and &gt;= 1.0.
+        /// </summary>
+        public double GetEffectiveLessonDrawTarget()
+        {
+            if (_lessonState.IsActive && _lessonState.LessonDrawTarget > 0)
+            {
+                return Math.Max(1.0, (double)_lessonState.LessonDrawTarget);
+            }
+
+            return Clamp(_learnedLessonDrawTarget, Math.Max(1.0, _config.MinLessonDrawTarget), _config.MaxLessonDrawTarget);
         }
 
         /// <summary>
@@ -90,24 +190,6 @@ namespace RollCallCore
         {
             long dayTicks = GetLocalDateTicks(nowUtc);
             return MixSessionDaySeed(_sessionSalt, dayTicks);
-        }
-
-        public double GetCurrentChenProbability(DateTime nowUtc)
-        {
-            double p = SanitizeProbability(_chenState.CurrentProbability);
-            if (_chenState.LastHitUtc.HasValue &&
-                (nowUtc - _chenState.LastHitUtc.Value) >= ChenEasterEggState.CooldownRecoveryDuration &&
-                p < ChenEasterEggState.BaseProbability)
-            {
-                p = ChenEasterEggState.BaseProbability;
-            }
-
-            if (_chenState.ConsecutiveMisses >= ChenEasterEggState.BoostMissThreshold)
-            {
-                return ChenEasterEggState.MaxProbability;
-            }
-
-            return Clamp(p, ChenEasterEggState.MinProbability, ChenEasterEggState.MaxProbability);
         }
 
         public void SyncRosterStudents(IEnumerable<string> activeNames)
@@ -138,7 +220,6 @@ namespace RollCallCore
                 return;
             }
 
-            // Compute average effective draw count among existing known students in this roster
             double sumExisting = 0.0;
             int existingCount = 0;
             foreach (string name in incoming)
@@ -204,65 +285,45 @@ namespace RollCallCore
             }
 
             SyncRosterStudents(uniqueActive);
+            bool cwjPresent = seen.Contains(PriorityStudentName);
 
             if (uniqueActive.Count == 1)
             {
                 string only = uniqueActive[0];
-                if (string.Equals(only, PriorityStudentName, StringComparison.Ordinal) && _chenState.IsEnabled)
-                {
-                    RecordChenHit(nowUtc);
-                }
-
-                RecordDraw(only, nowUtc);
+                RecordDraw(only, cwjPresent, nowUtc);
                 return only;
             }
 
-            // Stage 1: Independent priority probability pool for 陈文俊
-            // (skipped when disabled, or while he is still sitting out the post-hit window)
-            bool hasChen = IsChenPriorityActive() && seen.Contains(PriorityStudentName);
-            IList<string> stage2Pool = uniqueActive;
-            if (hasChen)
+            // Optional Mode B (conditional strict coverage on the final draw of a lesson).
+            // Disabled by default (Mode A soft coverage is default). Short-term fairness and
+            // normal hard anti-repeat strictly take precedence over forced coverage.
+            if (_config.CwjStrictCoverage &&
+                _chenState.IsEnabled &&
+                cwjPresent &&
+                _lessonState.IsActive &&
+                !_lessonState.CwjHasBeenSelected)
             {
-                double pChen = PrepareChenProbabilityForEvaluation(nowUtc);
-                double roll = random.NextDouble();
-                if (roll < pChen)
+                int targetDraws = Math.Max(1, (int)Math.Round(GetEffectiveLessonDrawTarget()));
+                if (_lessonState.TotalDrawCount >= targetDraws - 1)
                 {
-                    RecordChenHit(nowUtc);
-                    RecordDraw(PriorityStudentName, nowUtc);
-                    return PriorityStudentName;
-                }
+                    bool blockedByAntiRepeat = string.Equals(_lastSelectedName, PriorityStudentName, StringComparison.Ordinal);
+                    double lead = ComputeShortTermLead(uniqueActive, PriorityStudentName);
+                    bool blockedByFairness = lead > _config.CwjHardLeadLimit;
 
-                RecordChenMiss(pChen);
-
-                // Stage 2 excludes 陈文俊 so independent判定 does not double-count into the weighted pool
-                var remaining = new List<string>(uniqueActive.Count - 1);
-                for (int i = 0; i < uniqueActive.Count; i++)
-                {
-                    if (!string.Equals(uniqueActive[i], PriorityStudentName, StringComparison.Ordinal))
+                    if (!blockedByAntiRepeat && !blockedByFairness)
                     {
-                        remaining.Add(uniqueActive[i]);
+                        _strictCoverageTriggerCount++;
+                        RecordDraw(PriorityStudentName, cwjPresent, nowUtc);
+                        return PriorityStudentName;
                     }
+
+                    _strictCoverageFairnessBlockedCount++;
                 }
-
-                stage2Pool = remaining;
             }
 
-            if (stage2Pool.Count == 0)
-            {
-                RecordDraw(uniqueActive[0], nowUtc);
-                return uniqueActive[0];
-            }
-
-            if (stage2Pool.Count == 1)
-            {
-                string onlyRemaining = stage2Pool[0];
-                RecordDraw(onlyRemaining, nowUtc);
-                return onlyRemaining;
-            }
-
-            // Stage 2: Unified Boltzmann equilibrium + smooth cooldown + session-fixed perturbation
+            // Unified single-stage dynamic weight sampling across all active candidates
             long sessionDaySeed = ComputeSessionDaySeed(nowUtc);
-            CandidateProbability[] distribution = ComputePoolProbabilities(stage2Pool, sessionDaySeed);
+            CandidateProbability[] distribution = ComputePoolProbabilities(uniqueActive, sessionDaySeed);
 
             double sample = random.NextDouble();
             double cumulative = 0.0;
@@ -277,12 +338,12 @@ namespace RollCallCore
                 }
             }
 
-            RecordDraw(winner, nowUtc);
+            RecordDraw(winner, cwjPresent, nowUtc);
             return winner;
         }
 
         /// <summary>
-        /// Computes the exact per-student dynamic probability breakdown for a candidate pool.
+        /// Computes the exact per-student dynamic probability breakdown for a unified candidate pool.
         /// Pure read-only calculation (does not mutate engine state).
         /// </summary>
         public CandidateProbability[] ComputePoolProbabilities(IList<string> candidates, long timeSeed)
@@ -297,7 +358,7 @@ namespace RollCallCore
             {
                 return new[]
                 {
-                    new CandidateProbability(candidates[0], 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
+                    new CandidateProbability(candidates[0], 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
                 };
             }
 
@@ -307,9 +368,15 @@ namespace RollCallCore
 
             double[] effectiveCounts = new double[m];
             double totalEffective = 0.0;
+            bool cwjInPool = false;
             for (int i = 0; i < m; i++)
             {
                 string lookup = (candidates[i] ?? string.Empty).Trim();
+                if (string.Equals(lookup, PriorityStudentName, StringComparison.Ordinal))
+                {
+                    cwjInPool = true;
+                }
+
                 StudentDrawRecord rec;
                 double eff = _records.TryGetValue(lookup, out rec) ? GetEffectiveCount(rec) : 0.0;
                 effectiveCounts[i] = eff;
@@ -317,8 +384,23 @@ namespace RollCallCore
             }
 
             double avgEffective = totalEffective / m;
+            double cwjFairness = 1.0;
+            double cwjCoverage = 1.0;
+            if (_chenState.IsEnabled && cwjInPool)
+            {
+                double lead = ComputeShortTermLead(candidates, PriorityStudentName);
+                cwjFairness = ComputeFairnessMultiplier(lead, m);
+                if (!_lessonState.CwjHasBeenSelected)
+                {
+                    double progress = ComputeEffectiveCoverageProgress();
+                    cwjCoverage = ComputeCoverageMultiplier(progress);
+                }
+            }
+
             double[] balanceArr = new double[m];
             double[] cooldownArr = new double[m];
+            double[] coverageArr = new double[m];
+            double[] fairnessArr = new double[m];
             double[] rawWeights = new double[m];
             double totalWeight = 0.0;
 
@@ -328,17 +410,11 @@ namespace RollCallCore
                 string name = (candidates[i] ?? string.Empty).Trim();
                 double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective);
                 double cooldown;
+                double coverage = 1.0;
+                double fairness = 1.0;
 
-                // 陈文俊 sits out the draws right after a hit: he is neither in the Stage 1
-                // priority pool nor eligible in Stage 2, so a hit can never repeat inside
-                // ChenAntiRepeatExemptionWindow consecutive draws.
-                bool chenSittingOut = _chenState.IsEnabled &&
-                    string.Equals(name, PriorityStudentName, StringComparison.Ordinal) &&
-                    !IsChenPriorityActive();
-
-                if (chenSittingOut ||
-                    (hardAntiRepeatApplies &&
-                     string.Equals(name, _lastSelectedName, StringComparison.Ordinal)))
+                if (hardAntiRepeatApplies &&
+                    string.Equals(name, _lastSelectedName, StringComparison.Ordinal))
                 {
                     cooldown = 0.0;
                     rawWeights[i] = 0.0;
@@ -346,24 +422,50 @@ namespace RollCallCore
                 else
                 {
                     cooldown = ComputeCooldownFactor(name);
+                    if (_chenState.IsEnabled && string.Equals(name, PriorityStudentName, StringComparison.Ordinal))
+                    {
+                        coverage = cwjCoverage;
+                        fairness = cwjFairness;
+                    }
+
                     double p0 = Math.Max(0.0, baseProb + deltas[i]);
-                    rawWeights[i] = p0 * balance * cooldown;
-                    totalWeight += rawWeights[i];
+                    double w = p0 * balance * cooldown * coverage * fairness;
+                    if (double.IsNaN(w) || double.IsInfinity(w) || w < 0.0)
+                    {
+                        w = 0.0;
+                    }
+
+                    rawWeights[i] = w;
+                    totalWeight += w;
                 }
 
                 balanceArr[i] = balance;
                 cooldownArr[i] = cooldown;
+                coverageArr[i] = coverage;
+                fairnessArr[i] = fairness;
             }
 
-            // Defensive fallback if all weights somehow evaluated to 0
-            if (totalWeight <= 0.0)
+            // Defensive fallback if all weights evaluated to 0 (e.g. extreme HardCap in 2-person pool)
+            if (totalWeight <= 0.0 || double.IsNaN(totalWeight) || double.IsInfinity(totalWeight))
             {
+                totalWeight = 0.0;
                 for (int i = 0; i < m; i++)
                 {
-                    rawWeights[i] = 1.0;
+                    string name = (candidates[i] ?? string.Empty).Trim();
+                    bool isPrev = hardAntiRepeatApplies && string.Equals(name, _lastSelectedName, StringComparison.Ordinal);
+                    rawWeights[i] = isPrev ? 0.0 : 1.0;
+                    totalWeight += rawWeights[i];
                 }
 
-                totalWeight = m;
+                if (totalWeight <= 0.0)
+                {
+                    for (int i = 0; i < m; i++)
+                    {
+                        rawWeights[i] = 1.0;
+                    }
+
+                    totalWeight = m;
+                }
             }
 
             var result = new CandidateProbability[m];
@@ -381,10 +483,179 @@ namespace RollCallCore
                     rawWeights[i] / totalWeight,
                     balance,
                     cooldown,
-                    balance);
+                    balance,
+                    coverageArr[i],
+                    fairnessArr[i]);
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Computes targetName's short-term lead D over the active candidate pool within the
+        /// most recent CwjFairnessWindow valid draws. Returns 0 when history is empty or
+        /// targetName is absent from activeCandidates.
+        /// </summary>
+        public double ComputeShortTermLead(IList<string> activeCandidates, string targetName)
+        {
+            if (activeCandidates == null || activeCandidates.Count == 0 ||
+                string.IsNullOrWhiteSpace(targetName) || _recentDraws.Count == 0)
+            {
+                return 0.0;
+            }
+
+            string trimmedTarget = targetName.Trim();
+            var countsByName = new Dictionary<string, int>(activeCandidates.Count, StringComparer.Ordinal);
+            for (int i = 0; i < activeCandidates.Count; i++)
+            {
+                string raw = activeCandidates[i];
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                string key = raw.Trim();
+                if (!countsByName.ContainsKey(key))
+                {
+                    countsByName[key] = 0;
+                }
+            }
+
+            if (countsByName.Count == 0 || !countsByName.ContainsKey(trimmedTarget))
+            {
+                return 0.0;
+            }
+
+            int window = Math.Min(_config.CwjFairnessWindow, _recentDraws.Count);
+            for (int i = 0; i < window; i++)
+            {
+                string draw = _recentDraws[i];
+                int current;
+                if (countsByName.TryGetValue(draw, out current))
+                {
+                    countsByName[draw] = current + 1;
+                }
+            }
+
+            int targetCount = countsByName[trimmedTarget];
+            double baseline;
+            if (_config.CwjFairnessBaseline == CwjFairnessBaseline.Median)
+            {
+                int[] values = new int[countsByName.Count];
+                int idx = 0;
+                foreach (int c in countsByName.Values)
+                {
+                    values[idx++] = c;
+                }
+
+                Array.Sort(values);
+                int mid = values.Length / 2;
+                baseline = (values.Length % 2 == 1)
+                    ? values[mid]
+                    : (values[mid - 1] + values[mid]) * 0.5;
+            }
+            else
+            {
+                double sum = 0.0;
+                foreach (int c in countsByName.Values)
+                {
+                    sum += c;
+                }
+
+                baseline = sum / countsByName.Count;
+            }
+
+            return targetCount - baseline;
+        }
+
+        public double ComputeFairnessMultiplier(double lead, int activePoolCount)
+        {
+            if (double.IsNaN(lead) || double.IsInfinity(lead) || lead <= _config.CwjAllowedLead)
+            {
+                return 1.0;
+            }
+
+            if (_config.CwjSuppressionMode == CwjSuppressionMode.HardCap &&
+                activePoolCount > 2 &&
+                lead > _config.CwjHardLeadLimit)
+            {
+                return 0.0;
+            }
+
+            double excess = lead - _config.CwjAllowedLead;
+            double factor = Math.Exp(-_config.CwjSuppressionStrength * excess);
+            if (double.IsNaN(factor) || double.IsInfinity(factor))
+            {
+                return _config.CwjSuppressionFloor;
+            }
+
+            return Clamp(factor, _config.CwjSuppressionFloor, 1.0);
+        }
+
+        public double ComputeEffectiveCoverageProgress()
+        {
+            double target = GetEffectiveLessonDrawTarget();
+            if (_lessonState.IsActive)
+            {
+                double pTime = Clamp(_lessonState.TotalDrawCount / target, 0.0, 1.0);
+                double pMiss = Clamp(_lessonState.CwjMissCount / target, 0.0, 1.0);
+                return Clamp(0.5 * pTime + 0.5 * pMiss, 0.0, 1.0);
+            }
+
+            // Unknown/unstarted lesson fallback (Spec 5.5): smooth asymptotic miss progress
+            int misses = Math.Max(0, _lessonState.CwjMissCount);
+            if (misses == 0)
+            {
+                return 0.0;
+            }
+
+            return Clamp(misses / (misses + target), 0.0, 1.0);
+        }
+
+        public double ComputeCoverageMultiplier(double progress)
+        {
+            if (_config.CwjCoverageStrength <= 0.0 || double.IsNaN(progress) || double.IsInfinity(progress))
+            {
+                return 1.0;
+            }
+
+            double u = Clamp(progress, 0.0, 1.0);
+            if (u <= 0.0)
+            {
+                return 1.0;
+            }
+
+            double curve;
+            switch (_config.CwjCoverageCurve)
+            {
+                case CwjCoverageCurve.Linear:
+                    curve = u;
+                    break;
+                case CwjCoverageCurve.Exponential:
+                    double k = _config.CwjCoverageExponent;
+                    if (k < 1e-4)
+                    {
+                        curve = u;
+                    }
+                    else
+                    {
+                        double denom = Math.Exp(k) - 1.0;
+                        curve = denom > 0.0 ? (Math.Exp(k * u) - 1.0) / denom : u;
+                    }
+                    break;
+                case CwjCoverageCurve.Power:
+                default:
+                    curve = Math.Pow(u, _config.CwjCoverageExponent);
+                    break;
+            }
+
+            double r = 1.0 + (_config.CwjCoverageStrength * curve);
+            if (double.IsNaN(r) || double.IsInfinity(r))
+            {
+                return 1.0;
+            }
+
+            return Clamp(r, 1.0, _config.CwjCoverageCap);
         }
 
         /// <summary>
@@ -412,7 +683,7 @@ namespace RollCallCore
             {
                 string key = (candidates[i] ?? string.Empty).Trim();
                 ulong state = MixNameSeed(seed, key);
-                double u = NextUnitDouble(ref state) * 2.0 - 1.0; // [-1.0, +1.0)
+                double u = NextUnitDouble(ref state) * 2.0 - 1.0;
                 raw[i] = u;
                 sum += u;
             }
@@ -421,28 +692,23 @@ namespace RollCallCore
             double maxAbs = 0.0;
             for (int i = 0; i < count; i++)
             {
-                double centered = raw[i] - mean;
-                raw[i] = centered;
-                double abs = Math.Abs(centered);
+                raw[i] -= mean;
+                double abs = Math.Abs(raw[i]);
                 if (abs > maxAbs)
                 {
                     maxAbs = abs;
                 }
             }
 
-            double scale = maxAbs > 1.0 ? (1.0 / maxAbs) : 1.0;
+            double scale = maxAbs > 1.0 ? (maxAbsDelta / maxAbs) : maxAbsDelta;
             for (int i = 0; i < count; i++)
             {
-                deltas[i] = raw[i] * scale * maxAbsDelta;
+                deltas[i] = raw[i] * scale;
             }
 
             return deltas;
         }
 
-        /// <summary>
-        /// Generates a bounded zero-sum perturbation array via paired symmetric sampling so every
-        /// entry strictly satisfies |delta_i| &lt;= maxAbsDelta and sum(delta_i) == 0.
-        /// </summary>
         public static double[] GenerateZeroSumPerturbations(int count, double maxAbsDelta, long timeSeed)
         {
             if (count <= 0)
@@ -501,58 +767,54 @@ namespace RollCallCore
             return deltas;
         }
 
-        public LeaderboardItem[] GetLeaderboard(IEnumerable<RosterEntry> fullRoster)
+        public LeaderboardItem[] GetLeaderboard(IEnumerable<RosterEntry> roster)
         {
-            if (fullRoster == null)
+            var entries = new List<RosterEntry>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (roster != null)
             {
-                return new LeaderboardItem[0];
+                foreach (RosterEntry entry in roster)
+                {
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    string name = entry.Name.Trim();
+                    if (seen.Add(name))
+                    {
+                        entries.Add(new RosterEntry(name, entry.IsExcluded));
+                    }
+                }
             }
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var rows = new List<LeaderboardItem>();
-            foreach (RosterEntry entry in fullRoster)
+            var rawItems = new List<LeaderboardItem>(entries.Count);
+            foreach (RosterEntry entry in entries)
             {
-                if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
-                {
-                    continue;
-                }
-
-                string name = entry.Name.Trim();
-                if (!seen.Add(name))
-                {
-                    continue;
-                }
-
                 StudentDrawRecord rec;
                 int count = 0;
                 DateTime? lastUtc = null;
-                if (_records.TryGetValue(name, out rec))
+                if (_records.TryGetValue(entry.Name, out rec))
                 {
                     count = rec.DrawCount;
                     lastUtc = rec.LastDrawUtc;
                 }
 
-                rows.Add(new LeaderboardItem(0, name, count, entry.IsExcluded, lastUtc));
+                rawItems.Add(new LeaderboardItem(0, entry.Name, count, entry.IsExcluded, lastUtc));
             }
 
-            rows.Sort((a, b) =>
+            rawItems.Sort((a, b) =>
             {
                 int cmp = b.DrawCount.CompareTo(a.DrawCount);
                 if (cmp != 0) return cmp;
-
-                if (a.IsExcluded != b.IsExcluded)
-                {
-                    return a.IsExcluded ? 1 : -1;
-                }
-
                 return StringComparer.Ordinal.Compare(a.Name, b.Name);
             });
 
-            var ranked = new LeaderboardItem[rows.Count];
-            for (int i = 0; i < rows.Count; i++)
+            var ranked = new LeaderboardItem[rawItems.Count];
+            for (int i = 0; i < rawItems.Count; i++)
             {
-                LeaderboardItem r = rows[i];
-                ranked[i] = new LeaderboardItem(i + 1, r.Name, r.DrawCount, r.IsExcluded, r.LastDrawUtc);
+                LeaderboardItem item = rawItems[i];
+                ranked[i] = new LeaderboardItem(i + 1, item.Name, item.DrawCount, item.IsExcluded, item.LastDrawUtc);
             }
 
             return ranked;
@@ -560,43 +822,55 @@ namespace RollCallCore
 
         public DynamicWeightSnapshot ExportSnapshot()
         {
-            var snapshot = new DynamicWeightSnapshot
+            var snap = new DynamicWeightSnapshot
             {
                 Version = DynamicWeightSnapshot.CurrentVersion,
                 TotalDraws = _totalDraws,
                 LastSelectedName = _lastSelectedName ?? string.Empty,
                 RecentDraws = new List<string>(_recentDraws),
                 ChenState = _chenState.Clone(),
+                LessonState = _lessonState.Clone(),
+                LearnedLessonDrawTarget = _learnedLessonDrawTarget,
+                CompletedLessonCount = _completedLessonCount,
                 Students = _records.Values
                     .OrderBy(r => r.Name, StringComparer.Ordinal)
                     .Select(r => r.Clone())
                     .ToList()
             };
-            return snapshot;
+            return snap;
         }
 
         public void ImportSnapshot(DynamicWeightSnapshot snapshot)
         {
-            Reset();
+            _records.Clear();
+            _recentDraws.Clear();
+            _chenState = new ChenEasterEggState();
+            _lessonState = new LessonState();
+            _learnedLessonDrawTarget = _config.DefaultLessonDrawTarget;
+            _completedLessonCount = 0;
+            _totalDraws = 0;
+            _lastSelectedName = string.Empty;
+            _strictCoverageTriggerCount = 0;
+            _strictCoverageFairnessBlockedCount = 0;
+
             if (snapshot == null)
             {
                 return;
             }
 
-            _totalDraws = Math.Max(0, snapshot.TotalDraws);
-            _lastSelectedName = string.IsNullOrWhiteSpace(snapshot.LastSelectedName)
-                ? string.Empty
-                : snapshot.LastSelectedName.Trim();
+            _totalDraws = snapshot.TotalDraws < 0 ? 0 : snapshot.TotalDraws;
+            _lastSelectedName = snapshot.LastSelectedName ?? string.Empty;
 
+            int historyLimit = Math.Max(RecentHistoryLimit, _config.CwjFairnessWindow);
             if (snapshot.RecentDraws != null)
             {
-                int take = Math.Min(RecentHistoryLimit, snapshot.RecentDraws.Count);
-                for (int i = 0; i < take; i++)
+                int limit = Math.Min(snapshot.RecentDraws.Count, historyLimit);
+                for (int i = 0; i < limit; i++)
                 {
-                    string n = snapshot.RecentDraws[i];
-                    if (!string.IsNullOrWhiteSpace(n))
+                    string name = snapshot.RecentDraws[i];
+                    if (!string.IsNullOrWhiteSpace(name))
                     {
-                        _recentDraws.Add(n.Trim());
+                        _recentDraws.Add(name.Trim());
                     }
                 }
             }
@@ -605,11 +879,30 @@ namespace RollCallCore
             {
                 _chenState = new ChenEasterEggState
                 {
-                    IsEnabled = snapshot.ChenState.IsEnabled,
-                    CurrentProbability = SanitizeProbability(snapshot.ChenState.CurrentProbability),
-                    ConsecutiveMisses = Math.Max(0, snapshot.ChenState.ConsecutiveMisses),
-                    LastHitUtc = snapshot.ChenState.LastHitUtc
+                    IsEnabled = snapshot.ChenState.IsEnabled
                 };
+            }
+
+            // Migrate v1 -> v2 conservatively: preserve all draw history and toggle,
+            // ignore deprecated Stage 1 fixed-probability fields, and initialize fresh lesson state.
+            if (snapshot.Version >= 2)
+            {
+                if (snapshot.LessonState != null)
+                {
+                    _lessonState = snapshot.LessonState.Clone();
+                }
+
+                if (!double.IsNaN(snapshot.LearnedLessonDrawTarget) &&
+                    !double.IsInfinity(snapshot.LearnedLessonDrawTarget) &&
+                    snapshot.LearnedLessonDrawTarget > 0.0)
+                {
+                    _learnedLessonDrawTarget = Clamp(
+                        snapshot.LearnedLessonDrawTarget,
+                        _config.MinLessonDrawTarget,
+                        _config.MaxLessonDrawTarget);
+                }
+
+                _completedLessonCount = snapshot.CompletedLessonCount < 0 ? 0 : snapshot.CompletedLessonCount;
             }
 
             if (snapshot.Students != null)
@@ -635,11 +928,53 @@ namespace RollCallCore
         public void Reset()
         {
             bool chenEnabled = _chenState == null || _chenState.IsEnabled;
+            bool wasLessonActive = _lessonState != null && _lessonState.IsActive;
+            string currentLessonId = wasLessonActive ? _lessonState.LessonId : string.Empty;
+            int currentTarget = wasLessonActive ? _lessonState.LessonDrawTarget : 0;
+
             _records.Clear();
             _recentDraws.Clear();
             _chenState = new ChenEasterEggState { IsEnabled = chenEnabled };
+            _lessonState = new LessonState
+            {
+                LessonId = currentLessonId,
+                LessonDrawTarget = currentTarget,
+                IsActive = wasLessonActive
+            };
+            _learnedLessonDrawTarget = _config.DefaultLessonDrawTarget;
+            _completedLessonCount = 0;
             _totalDraws = 0;
             _lastSelectedName = string.Empty;
+            _strictCoverageTriggerCount = 0;
+            _strictCoverageFairnessBlockedCount = 0;
+        }
+
+        private void CommitCompletedLesson()
+        {
+            if (_lessonState == null || _lessonState.TotalDrawCount <= 0)
+            {
+                return;
+            }
+
+            double observed = Clamp(_lessonState.TotalDrawCount, _config.MinLessonDrawTarget, _config.MaxLessonDrawTarget);
+            if (_completedLessonCount <= 0)
+            {
+                // Blend first real lesson gently with cold-start prior so a single outlier lesson
+                // cannot swing the estimate wildly.
+                _learnedLessonDrawTarget = Clamp(
+                    ((1.0 - _config.LessonTargetEmaAlpha) * _learnedLessonDrawTarget) + (_config.LessonTargetEmaAlpha * observed),
+                    _config.MinLessonDrawTarget,
+                    _config.MaxLessonDrawTarget);
+            }
+            else
+            {
+                _learnedLessonDrawTarget = Clamp(
+                    ((1.0 - _config.LessonTargetEmaAlpha) * _learnedLessonDrawTarget) + (_config.LessonTargetEmaAlpha * observed),
+                    _config.MinLessonDrawTarget,
+                    _config.MaxLessonDrawTarget);
+            }
+
+            _completedLessonCount++;
         }
 
         private static double ComputeBalanceMultiplier(double effectiveCount, double avgEffective)
@@ -666,72 +1001,7 @@ namespace RollCallCore
             return Clamp(1.0 - suppression, 0.05, 1.0);
         }
 
-        /// <summary>
-        /// Whether 陈文俊 is currently eligible for the Stage 1 priority pool.
-        /// Requires the easter egg to be on and his last draw (if any) to be at least
-        /// ChenAntiRepeatExemptionWindow draws in the past, so a hit always buys him
-        /// a full 5-draw rest during which he competes as an ordinary candidate.
-        /// </summary>
-        private bool IsChenPriorityActive()
-        {
-            if (!_chenState.IsEnabled)
-            {
-                return false;
-            }
-
-            int lastRound = GetLastDrawRound(PriorityStudentName);
-            if (lastRound < 0)
-            {
-                return true;
-            }
-
-            return (_totalDraws - lastRound) >= ChenAntiRepeatExemptionWindow;
-        }
-
-        private double PrepareChenProbabilityForEvaluation(DateTime nowUtc)
-        {
-            double p = SanitizeProbability(_chenState.CurrentProbability);
-            if (_chenState.LastHitUtc.HasValue &&
-                (nowUtc - _chenState.LastHitUtc.Value) >= ChenEasterEggState.CooldownRecoveryDuration &&
-                p < ChenEasterEggState.BaseProbability)
-            {
-                p = ChenEasterEggState.BaseProbability;
-                _chenState.CurrentProbability = p;
-            }
-
-            if (_chenState.ConsecutiveMisses >= ChenEasterEggState.BoostMissThreshold)
-            {
-                p = ChenEasterEggState.MaxProbability;
-                _chenState.CurrentProbability = p;
-            }
-
-            return Clamp(p, ChenEasterEggState.MinProbability, ChenEasterEggState.MaxProbability);
-        }
-
-        private void RecordChenHit(DateTime nowUtc)
-        {
-            _chenState.CurrentProbability = ChenEasterEggState.MinProbability;
-            _chenState.ConsecutiveMisses = 0;
-            _chenState.LastHitUtc = nowUtc;
-        }
-
-        private void RecordChenMiss(double evaluatedProbability)
-        {
-            _chenState.ConsecutiveMisses++;
-            if (_chenState.ConsecutiveMisses >= ChenEasterEggState.BoostMissThreshold)
-            {
-                _chenState.CurrentProbability = ChenEasterEggState.MaxProbability;
-            }
-            else
-            {
-                _chenState.CurrentProbability = Clamp(
-                    evaluatedProbability + ChenEasterEggState.MissIncrement,
-                    ChenEasterEggState.MinProbability,
-                    ChenEasterEggState.MaxProbability);
-            }
-        }
-
-        private void RecordDraw(string winner, DateTime nowUtc)
+        private void RecordDraw(string winner, bool cwjPresentInPool, DateTime nowUtc)
         {
             _totalDraws++;
             _lastSelectedName = winner;
@@ -747,10 +1017,30 @@ namespace RollCallCore
             rec.LastDrawRound = _totalDraws;
             rec.LastDrawUtc = nowUtc;
 
+            int historyLimit = Math.Max(RecentHistoryLimit, _config.CwjFairnessWindow);
             _recentDraws.Insert(0, winner);
-            if (_recentDraws.Count > RecentHistoryLimit)
+            if (_recentDraws.Count > historyLimit)
             {
                 _recentDraws.RemoveAt(_recentDraws.Count - 1);
+            }
+
+            if (_lessonState.IsActive)
+            {
+                _lessonState.TotalDrawCount++;
+            }
+
+            if (string.Equals(winner, PriorityStudentName, StringComparison.Ordinal))
+            {
+                if (_lessonState.IsActive)
+                {
+                    _lessonState.CwjHasBeenSelected = true;
+                }
+
+                _lessonState.CwjMissCount = 0;
+            }
+            else if (cwjPresentInPool && !_lessonState.CwjHasBeenSelected)
+            {
+                _lessonState.CwjMissCount++;
             }
         }
 
@@ -763,16 +1053,6 @@ namespace RollCallCore
         private static double GetEffectiveCount(StudentDrawRecord rec)
         {
             return rec.DrawCount + rec.EffectiveCountOffset;
-        }
-
-        private static double SanitizeProbability(double value)
-        {
-            if (double.IsNaN(value) || double.IsInfinity(value))
-            {
-                return ChenEasterEggState.BaseProbability;
-            }
-
-            return Clamp(value, ChenEasterEggState.MinProbability, ChenEasterEggState.MaxProbability);
         }
 
         private static double Clamp(double value, double min, double max)
@@ -819,7 +1099,6 @@ namespace RollCallCore
         {
             unchecked
             {
-                // Deterministic 64-bit FNV-1a hash of UTF-16 chars mixed with session seed
                 ulong h = 14695981039346656037UL;
                 for (int i = 0; i < name.Length; i++)
                 {
@@ -848,7 +1127,6 @@ namespace RollCallCore
 
         private static double NextUnitDouble(ref ulong state)
         {
-            // 53-bit precision uniform double in [0.0, 1.0)
             return (NextUInt64(ref state) >> 11) * (1.0 / (1UL << 53));
         }
     }

@@ -3,8 +3,8 @@ RollCallApp/bin/
 RollCallApp/obj/
 RollCallCore/bin/
 RollCallCore/obj/
-*/bin/
-*/obj/
+**/bin/
+**/obj/
 
 # User-specific files
 .vs/

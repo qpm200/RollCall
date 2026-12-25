@@ -95,5 +95,27 @@ namespace RollCallCore.Tests
                 Assert.False(ChenEasterEggSchedule.IsActiveAt(closed));
             }
         }
+
+        [Fact]
+        public void TryGetActiveLessonId_MapsSameClassConsistentlyAndTransitionsAcrossPeriods()
+        {
+            Assert.True(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Monday, 8, 10, 0), out string id1Start));
+            Assert.True(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Monday, 8, 49, 59), out string id1End));
+            Assert.Equal("2026-12-21-W01", id1Start);
+            Assert.Equal(id1Start, id1End);
+
+            Assert.False(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Monday, 8, 55, 0), out string breakId));
+            Assert.Equal(string.Empty, breakId);
+
+            Assert.True(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Monday, 9, 0, 0), out string id2));
+            Assert.Equal("2026-12-21-W02", id2);
+            Assert.NotEqual(id1Start, id2);
+
+            Assert.True(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Saturday, 7, 45, 0), out string sat1));
+            Assert.Equal("2026-12-26-S01", sat1);
+
+            Assert.False(ChenEasterEggSchedule.TryGetActiveLessonId(At(DayOfWeek.Sunday, 9, 0, 0), out string sunId));
+            Assert.Equal(string.Empty, sunId);
+        }
     }
 }

@@ -64,9 +64,8 @@ public sealed partial class MainWindow : Window
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
-    // 手动五连点开关已按需求暂时停用，彩蛋改由 ChenEasterEggSchedule 时间表驱动。
+    // 手动五连点开关已按需求暂时停用，彩蛋改由 ChenEasterEggSchedule 时间表静默驱动。
     // private readonly List<DateTime> _hiddenEasterEggTapTimestampsUtc = new List<DateTime>();
-    private DispatcherTimer? _easterEggNoticeTimer;
     private DispatcherTimer? _easterEggScheduleTimer;
 
     public MainWindow(
@@ -133,8 +132,8 @@ public sealed partial class MainWindow : Window
         LoadRosterFromDisk();
         LoadWeightStateFromDisk();
 
-        // 彩蛋开关由上课时间表决定：启动时先按当前日期时间判定一次，之后定时刷新。
-        ApplyChenEasterEggScheduleFromClock(showNotice: false);
+        // 彩蛋开关与课程周期由上课时间表静默驱动：启动时同步一次，之后每 30 秒检查切课边界。
+        ApplyChenEasterEggScheduleFromClock();
         StartChenEasterEggScheduleTimer();
 
         _edgeAutoHide.Start();
@@ -559,32 +558,54 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Applies the timetable to the easter egg switch: open only inside the configured
-    /// upper-class windows (Mon-Fri / Sat), closed the rest of the week including Sunday.
+    /// Silently synchronizes both the easter egg flag and lesson lifecycle with ChenEasterEggSchedule:
+    /// open and track the period's LessonId during class hours, close and commit the lesson
+    /// during breaks/after school/Sunday, without showing any visible indicator on screen.
     /// </summary>
-    private void ApplyChenEasterEggScheduleFromClock(bool showNotice)
+    private void ApplyChenEasterEggScheduleFromClock()
     {
         if (_isClosed || _rollService is not IRollCallStatsProvider statsProvider)
         {
             return;
         }
 
-        bool shouldEnable = ChenEasterEggSchedule.IsActiveAt(DateTime.Now);
-        if (statsProvider.IsChenEasterEggEnabled == shouldEnable)
+        bool stateChanged = false;
+        if (ChenEasterEggSchedule.TryGetActiveLessonId(DateTime.Now, out string lessonId))
         {
-            return;
+            if (!statsProvider.IsChenEasterEggEnabled)
+            {
+                statsProvider.SetChenEasterEggEnabled(true);
+                stateChanged = true;
+            }
+
+            if (statsProvider.BeginLesson(lessonId))
+            {
+                stateChanged = true;
+            }
+        }
+        else
+        {
+            if (statsProvider.EndLesson())
+            {
+                stateChanged = true;
+            }
+
+            if (statsProvider.IsChenEasterEggEnabled)
+            {
+                statsProvider.SetChenEasterEggEnabled(false);
+                stateChanged = true;
+            }
         }
 
-        statsProvider.SetChenEasterEggEnabled(shouldEnable);
-        if (showNotice)
+        if (stateChanged)
         {
-            ShowEasterEggToggleNotice(shouldEnable);
+            SaveWeightStateWithFallback();
         }
     }
 
     /// <summary>
     /// Re-checks the timetable every 30 seconds so a session that runs across a window
-    /// boundary still closes / reopens the easter egg at the right minute.
+    /// boundary silently commits/opens lesson windows at the right minute.
     /// </summary>
     private void StartChenEasterEggScheduleTimer()
     {
@@ -606,33 +627,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ApplyChenEasterEggScheduleFromClock(showNotice: true);
-    }
-
-    private void ShowEasterEggToggleNotice(bool enabled)
-    {
-        string message = enabled ? "彩蛋已开启（上课时段）" : "彩蛋已关闭（非上课时段）";
-        ToolTipService.SetToolTip(NameCardBorder, message);
-        AppTitleBar.Subtitle = message;
-
-        if (_easterEggNoticeTimer == null)
-        {
-            _easterEggNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _easterEggNoticeTimer.Tick += OnEasterEggNoticeTimerTick;
-        }
-
-        _easterEggNoticeTimer.Stop();
-        _easterEggNoticeTimer.Start();
-    }
-
-    private void OnEasterEggNoticeTimerTick(object sender, object e)
-    {
-        _easterEggNoticeTimer?.Stop();
-        if (!_isClosed)
-        {
-            ToolTipService.SetToolTip(NameCardBorder, null);
-            UpdateRosterCountBadge();
-        }
+        ApplyChenEasterEggScheduleFromClock();
     }
 
     private void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
@@ -1129,7 +1124,6 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
-        _easterEggNoticeTimer?.Stop();
         _easterEggScheduleTimer?.Stop();
         _isRevealing = false;
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;

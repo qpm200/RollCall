@@ -22,11 +22,14 @@ namespace RollCallCore
     {
         int TotalDrawCount { get; }
         bool IsChenEasterEggEnabled { get; }
+        string CurrentLessonId { get; }
         LeaderboardItem[] GetLeaderboard();
         DynamicWeightSnapshot ExportWeightState();
         void ImportWeightState(DynamicWeightSnapshot snapshot);
         void ResetWeightState();
         bool ToggleChenEasterEgg();
         void SetChenEasterEggEnabled(bool enabled);
+        bool BeginLesson(string lessonId, int drawTarget = 0);
+        bool EndLesson(string lessonId = null);
     }
 }
