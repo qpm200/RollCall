@@ -173,10 +173,13 @@ namespace RollCallCore.Tests
             Assert.Equal(276.0, totalWidth, 6);
             Assert.True(finalXs[2] < pre[2] && finalXs[4] > pre[3]);
 
-            // Slide-in ease is fast-to-slow (strictly monotonic, concave: value at 0.3 > 0.65)
+            // Slide-in ease is fast-to-slow braking with non-zero residual speed at t = 1 (failed braking)
             Assert.Equal(0.0, SlotReelPhysics.EvaluateSlideInEase(0.0), 6);
             Assert.Equal(1.0, SlotReelPhysics.EvaluateSlideInEase(1.0), 6);
-            Assert.True(SlotReelPhysics.EvaluateSlideInEase(0.3) > 0.65);
+            double startSlope = (SlotReelPhysics.EvaluateSlideInEase(0.01) - 0.0) / 0.01;
+            double endSlope = (1.0 - SlotReelPhysics.EvaluateSlideInEase(0.99)) / 0.01;
+            Assert.True(startSlope > endSlope);
+            Assert.True(endSlope > 0.35);
             double prevEase = 0.0;
             for (int i = 1; i <= 20; i++)
             {
@@ -185,29 +188,49 @@ namespace RollCallCore.Tests
                 prevEase = cur;
             }
 
-            // Impact deformation starts neutral at t <= 0, squashes horizontally & stretches vertically on hit, and settles
-            var atZero = SlotReelPhysics.EvaluateImpactDeformation(0.0, -14.0, 0.145);
+            // Struck group impact deformation starts neutral, pushes left with squash/skew at peak, rebounds, and settles
+            var atZero = SlotReelPhysics.EvaluateImpactDeformation(0.0, -15.0, 0.23, -10.0, 0.75);
             Assert.Equal(0.0, atZero.OffsetX, 6);
             Assert.Equal(1.0, atZero.ScaleX, 6);
             Assert.Equal(1.0, atZero.ScaleY, 6);
+            Assert.Equal(0.0, atZero.SkewDeg, 6);
 
-            var atPeak = SlotReelPhysics.EvaluateImpactDeformation(0.055, -14.0, 0.145);
-            Assert.True(atPeak.OffsetX < -2.0);
-            Assert.True(atPeak.ScaleX < 0.96);
-            Assert.True(atPeak.ScaleY > 1.02);
+            var atPeak = SlotReelPhysics.EvaluateImpactDeformation(0.058, -15.0, 0.23, -10.0, 0.75);
+            Assert.True(atPeak.OffsetX < -13.0);
+            Assert.True(atPeak.ScaleX < 0.80);
+            Assert.True(atPeak.ScaleY > 1.15);
+            Assert.True(atPeak.SkewDeg < -8.0);
 
-            var atRebound = SlotReelPhysics.EvaluateImpactDeformation(0.18, -14.0, 0.145);
+            var atRebound = SlotReelPhysics.EvaluateImpactDeformation(0.21, -15.0, 0.23, -10.0, 0.75);
             Assert.True(atRebound.OffsetX > 0.0);
             Assert.True(atRebound.ScaleX > 1.0);
 
-            var settled = SlotReelPhysics.EvaluateImpactDeformation(1.5, -14.0, 0.145);
+            var settled = SlotReelPhysics.EvaluateImpactDeformation(1.6, -15.0, 0.23, -10.0, 0.75);
             Assert.Equal(0.0, settled.OffsetX, 4);
             Assert.Equal(1.0, settled.ScaleX, 4);
             Assert.Equal(1.0, settled.ScaleY, 4);
+            Assert.Equal(0.0, settled.SkewDeg, 4);
+
+            // Incoming failed-braking group ("陈消元") starts C0-continuous at -penetration, crushes further left, then bounces right
+            double pen = SlotReelPhysics.DeveloperContactPenetrationX;
+            var crashStart = SlotReelPhysics.EvaluateIncomingCrashDeformation(0.0, pen, -29.0, 0.22, -9.5);
+            Assert.Equal(-pen, crashStart.OffsetX, 6);
+
+            var crashPeak = SlotReelPhysics.EvaluateIncomingCrashDeformation(0.055, pen, -29.0, 0.22, -9.5);
+            Assert.True(crashPeak.OffsetX < -pen - 8.0);
+            Assert.True(crashPeak.ScaleX < 0.82);
+            Assert.True(crashPeak.ScaleY > 1.12);
+            Assert.True(crashPeak.SkewDeg < -7.0);
+
+            var crashBounce = SlotReelPhysics.EvaluateIncomingCrashDeformation(0.20, pen, -29.0, 0.22, -9.5);
+            Assert.True(crashBounce.OffsetX > 3.0);
 
             // NaN / invalid inputs stay finite
-            var safeNan = SlotReelPhysics.EvaluateImpactDeformation(double.NaN, double.PositiveInfinity, double.NaN);
-            Assert.False(double.IsNaN(safeNan.OffsetX) || double.IsNaN(safeNan.ScaleX) || double.IsNaN(safeNan.ScaleY));
+            var safeNan = SlotReelPhysics.EvaluateImpactDeformation(double.NaN, double.PositiveInfinity, double.NaN, double.NegativeInfinity);
+            Assert.False(double.IsNaN(safeNan.OffsetX) || double.IsNaN(safeNan.ScaleX) || double.IsNaN(safeNan.ScaleY) || double.IsNaN(safeNan.SkewDeg));
+
+            var safeCrashNan = SlotReelPhysics.EvaluateIncomingCrashDeformation(double.NaN, double.NaN, double.PositiveInfinity, double.NaN, double.NaN);
+            Assert.False(double.IsNaN(safeCrashNan.OffsetX) || double.IsNaN(safeCrashNan.ScaleX) || double.IsNaN(safeCrashNan.ScaleY) || double.IsNaN(safeCrashNan.SkewDeg));
         }
 
         [Fact]

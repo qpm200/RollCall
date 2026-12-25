@@ -147,7 +147,7 @@
             <Button
                 x:Name="ActionButton"
                 Grid.Column="1"
-                MinWidth="104"
+                Width="104"
                 Height="52"
                 Padding="16,0"
                 CornerRadius="{ThemeResource ControlCornerRadius}"

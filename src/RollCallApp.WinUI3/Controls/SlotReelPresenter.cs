@@ -134,6 +134,7 @@ public sealed class SlotReelPresenter : Grid
         public double ImpactOffsetX { get; set; }
         public double ImpactScaleX { get; set; } = 1.0;
         public double ImpactScaleY { get; set; } = 1.0;
+        public double ImpactSkewDeg { get; set; }
         public double MorphT { get; set; } = 1.0;
         public double MorphDuration { get; set; } = SlotReelPhysics.FusionDuration;
         public MorphRole MorphRole { get; set; } = MorphRole.Normal;
@@ -467,6 +468,7 @@ public sealed class SlotReelPresenter : Grid
                     devRight[i].ImpactOffsetX = 0.0;
                     devRight[i].ImpactScaleX = 1.0;
                     devRight[i].ImpactScaleY = 1.0;
+                    devRight[i].ImpactSkewDeg = 0.0;
                     MorphReel(devRight[i], SlotReelPhysics.EqualSlotX(2, 3), 0.0, 0.34, true, MorphRole.MergeDissolve);
                 }
             }
@@ -478,6 +480,7 @@ public sealed class SlotReelPresenter : Grid
                 col.ImpactOffsetX = 0.0;
                 col.ImpactScaleX = 1.0;
                 col.ImpactScaleY = 1.0;
+                col.ImpactSkewDeg = 0.0;
                 col.PoolIndex = i;
                 col.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[i];
                 MorphReel(col, SlotReelPhysics.EqualSlotX(i, 3), 1.0, 0.36, false, MorphRole.Normal, toBaseScale: 1.0);
@@ -603,6 +606,7 @@ public sealed class SlotReelPresenter : Grid
                 r.ImpactOffsetX = 0.0;
                 r.ImpactScaleX = 1.0;
                 r.ImpactScaleY = 1.0;
+                r.ImpactSkewDeg = 0.0;
                 MorphReel(r, r.X, 0.0, 0.32, true, MorphRole.MergeDissolve);
             }
 
@@ -630,6 +634,7 @@ public sealed class SlotReelPresenter : Grid
                 r.ImpactOffsetX = 0.0;
                 r.ImpactScaleX = 1.0;
                 r.ImpactScaleY = 1.0;
+                r.ImpactSkewDeg = 0.0;
                 if (!survivors.Contains(r))
                 {
                     double dissolveTargetX = r == _developerColonCol
@@ -1254,37 +1259,45 @@ public sealed class SlotReelPresenter : Grid
                     double[] preXs = SlotReelPhysics.ComputeDeveloperPreImpactXs();
                     double clamped = SlotReelPhysics.Clamp01(slideT);
                     double ease = SlotReelPhysics.EvaluateSlideInEase(clamped);
-                    double fadeIn = SlotReelPhysics.Smoothstep(0.0, 0.24, clamped);
-                    double motionStretch = 0.075 * (1.0 - clamped) * (1.0 - clamped);
+                    double fadeIn = SlotReelPhysics.Smoothstep(0.0, 0.20, clamped);
+                    double pen = SlotReelPhysics.DeveloperContactPenetrationX;
+                    double brakeSkew = 7.0 * SlotReelPhysics.Smoothstep(0.12, 0.85, clamped);
+                    double speedStretch = 0.06 * (1.0 - clamped);
 
                     for (int i = 0; i < 3; i++)
                     {
                         ReelColumn rCol = _developerRightCols[i];
-                        rCol.X = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset * (1.0 - ease);
+                        double startX = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset;
+                        double targetContactX = preXs[3 + i] - pen;
+                        rCol.X = startX + (targetContactX - startX) * ease;
                         rCol.FromX = rCol.X;
                         rCol.ToX = rCol.X;
                         rCol.Opacity = fadeIn;
                         rCol.FromOpacity = fadeIn;
                         rCol.ToOpacity = fadeIn;
-                        rCol.ImpactScaleX = 1.0 + motionStretch;
-                        rCol.ImpactScaleY = 1.0 - motionStretch * 0.45;
+                        rCol.ImpactScaleX = 1.0 + speedStretch;
+                        rCol.ImpactScaleY = 1.0 - speedStretch * 0.40;
+                        rCol.ImpactSkewDeg = brakeSkew;
                     }
                 }
 
                 if (slideT >= 1.0)
                 {
                     double[] preXs = SlotReelPhysics.ComputeDeveloperPreImpactXs();
+                    double pen = SlotReelPhysics.DeveloperContactPenetrationX;
                     for (int i = 0; i < 3; i++)
                     {
                         ReelColumn rCol = _developerRightCols[i];
                         rCol.X = preXs[3 + i];
                         rCol.FromX = rCol.X;
                         rCol.ToX = rCol.X;
+                        rCol.ImpactOffsetX = -pen;
                         rCol.Opacity = 1.0;
                         rCol.FromOpacity = 1.0;
                         rCol.ToOpacity = 1.0;
                         rCol.ImpactScaleX = 1.0;
                         rCol.ImpactScaleY = 1.0;
+                        rCol.ImpactSkewDeg = 0.0;
                     }
 
                     // Impact highlight pop on the colliding pair ("者" and "陈")
@@ -1307,31 +1320,45 @@ public sealed class SlotReelPresenter : Grid
                     return;
                 }
 
-                // Shockwave propagates outward from the collision boundary ("者" <-> "陈")
-                double[] leftDelays = [0.048, 0.024, 0.0];
-                double[] leftRecoils = [-7.5, -10.5, -14.0];
-                double[] leftSquashes = [0.055, 0.095, 0.145];
+                // Struck group ("开发者"): knocked hard left from contact point "者" outward to "开"
+                double[] leftDelays = [0.036, 0.018, 0.0];
+                double[] leftPushes = [-8.0, -11.5, -15.0];
+                double[] leftSquashes = [0.09, 0.15, 0.23];
+                double[] leftSkews = [-4.0, -7.0, -10.0];
 
                 for (int i = 0; i < 3; i++)
                 {
                     double localT = _developerPhaseElapsed - leftDelays[i];
-                    var (ox, sx, sy) = SlotReelPhysics.EvaluateImpactDeformation(localT, leftRecoils[i], leftSquashes[i]);
+                    var (ox, sx, sy, skew) = SlotReelPhysics.EvaluateImpactDeformation(
+                        localT,
+                        leftPushes[i],
+                        leftSquashes[i],
+                        leftSkews[i],
+                        reboundBoost: 0.75);
                     _developerLeftCols[i].ImpactOffsetX = ox;
                     _developerLeftCols[i].ImpactScaleX = sx;
                     _developerLeftCols[i].ImpactScaleY = sy;
+                    _developerLeftCols[i].ImpactSkewDeg = skew;
                 }
 
-                double[] rightDelays = [0.0, 0.022, 0.044];
-                double[] rightRecoils = [7.5, 5.0, 3.0];
-                double[] rightSquashes = [0.135, 0.085, 0.045];
+                // Incoming group ("陈消元"): C1-continuous leftward momentum slam & rear-end pileup, then elastic bounce-off right
+                double pen = SlotReelPhysics.DeveloperContactPenetrationX;
+                double[] rightSinAmps = [-29.0, -34.0, -38.0];
+                double[] rightSquashes = [0.22, 0.15, 0.10];
+                double[] rightSkews = [-9.5, -6.5, -4.0];
 
                 for (int i = 0; i < 3; i++)
                 {
-                    double localT = _developerPhaseElapsed - rightDelays[i];
-                    var (ox, sx, sy) = SlotReelPhysics.EvaluateImpactDeformation(localT, rightRecoils[i], rightSquashes[i]);
+                    var (ox, sx, sy, skew) = SlotReelPhysics.EvaluateIncomingCrashDeformation(
+                        _developerPhaseElapsed,
+                        pen,
+                        rightSinAmps[i],
+                        rightSquashes[i],
+                        rightSkews[i]);
                     _developerRightCols[i].ImpactOffsetX = ox;
                     _developerRightCols[i].ImpactScaleX = sx;
                     _developerRightCols[i].ImpactScaleY = sy;
+                    _developerRightCols[i].ImpactSkewDeg = skew;
                 }
 
                 if (_developerPhaseElapsed >= SlotReelPhysics.DeveloperImpactSettleDuration)
@@ -1345,12 +1372,14 @@ public sealed class SlotReelPresenter : Grid
                         lCol.ImpactOffsetX = 0.0;
                         lCol.ImpactScaleX = 1.0;
                         lCol.ImpactScaleY = 1.0;
+                        lCol.ImpactSkewDeg = 0.0;
                         MorphReel(lCol, finalXs[i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
 
                         ReelColumn rCol = _developerRightCols[i];
                         rCol.ImpactOffsetX = 0.0;
                         rCol.ImpactScaleX = 1.0;
                         rCol.ImpactScaleY = 1.0;
+                        rCol.ImpactSkewDeg = 0.0;
                         MorphReel(rCol, finalXs[4 + i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
                     }
 
@@ -1416,7 +1445,6 @@ public sealed class SlotReelPresenter : Grid
                 {
                     _developerPhase = DeveloperPhase.Showing;
                     _developerPhaseElapsed = 0.0;
-                    _celebrationT = 0.0;
                     DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
                 }
 
@@ -2004,6 +2032,7 @@ public sealed class SlotReelPresenter : Grid
             r.Transform.TranslateX = (r.X + r.ImpactOffsetX) * groupScale;
             r.Transform.ScaleX = r.BaseScale * r.ScaleX * r.ImpactScaleX * groupScale;
             r.Transform.ScaleY = r.BaseScale * r.ScaleY * r.ImpactScaleY * groupScale;
+            r.Transform.SkewX = r.ImpactSkewDeg;
             double rootOpacity = SlotReelPhysics.Clamp01(r.Opacity);
             if (Math.Abs(r.Root.Opacity - rootOpacity) > 0.001)
             {

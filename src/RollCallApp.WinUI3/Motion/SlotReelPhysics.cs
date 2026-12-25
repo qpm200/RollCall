@@ -42,12 +42,13 @@ public static class SlotReelPhysics
     public const double DeveloperCharSlotWidth = 42.0;
     public const double DeveloperColonSlotWidth = 24.0;
     public const double DeveloperDrawSpinDuration = 0.96;
-    public const double DeveloperPauseBeforeShiftDuration = 0.22;
-    public const double DeveloperShiftLeftDuration = 0.28;
-    public const double DeveloperSlideInDelay = 0.08;
-    public const double DeveloperSlideInDuration = 0.36;
-    public const double DeveloperSlideStartOffset = 230.0;
-    public const double DeveloperImpactSettleDuration = 0.42;
+    public const double DeveloperPauseBeforeShiftDuration = 0.20;
+    public const double DeveloperShiftLeftDuration = 0.26;
+    public const double DeveloperSlideInDelay = 0.06;
+    public const double DeveloperSlideInDuration = 0.30;
+    public const double DeveloperSlideStartOffset = 240.0;
+    public const double DeveloperContactPenetrationX = 8.0;
+    public const double DeveloperImpactSettleDuration = 0.48;
     public const double DeveloperSeparateDuration = 0.36;
     public const double DeveloperColonAppearDelay = 0.10;
     public const double DeveloperColonRollDuration = 0.26;
@@ -235,12 +236,14 @@ public static class SlotReelPhysics
     }
 
     /// <summary>
-    /// Fast-to-slow deceleration ease for the incoming "陈消元" group sliding in from the right.
+    /// Failed-braking deceleration ease for the incoming "陈消元" group sliding in from the right:
+    /// fast entry with constant braking (s'' &lt; 0), yet retains ~32% residual impact velocity at t = 1
+    /// so it visibly slams into "者" without stopping in time.
     /// </summary>
     public static double EvaluateSlideInEase(double t)
     {
         double clamped = Clamp01(IsFiniteNumber(t) ? t : 0.0);
-        return CubicBezier(clamped, 0.08, 0.96, 0.18, 1.0);
+        return (clamped - 0.34 * clamped * clamped) / 0.66;
     }
 
     /// <summary>
@@ -277,40 +280,100 @@ public static class SlotReelPhysics
     }
 
     /// <summary>
-    /// Underdamped elastic impact squash-and-stretch and recoil impulse response.
-    /// Starts at neutral (0, 1, 1) at t = 0 so collision contact transitions C0-continuously,
-    /// compresses horizontally / elongates vertically, rebounds past neutral, and settles cleanly.
+    /// Normalized underdamped elastic impact response for the struck group ("开发者").
+    /// Peaks at +1.0 near tPeak (~0.058s), rebounds past neutral, and settles cleanly.
     /// </summary>
-    public static (double OffsetX, double ScaleX, double ScaleY) EvaluateImpactDeformation(
+    public static (double OffsetX, double ScaleX, double ScaleY, double SkewDeg) EvaluateImpactDeformation(
         double elapsedSeconds,
-        double peakRecoilX,
+        double peakPushX,
         double peakSquash,
-        double decayRate = 9.0,
-        double angularFreq = 26.0)
+        double peakSkewDeg = 0.0,
+        double reboundBoost = 1.0,
+        double decayRate = 7.5,
+        double angularFreq = 21.0)
     {
         double safeT = IsFiniteNumber(elapsedSeconds) ? elapsedSeconds : 0.0;
         if (safeT <= 0.0)
         {
-            return (0.0, 1.0, 1.0);
+            return (0.0, 1.0, 1.0, 0.0);
         }
 
-        double safeDecay = IsFiniteNumber(decayRate) ? Math.Max(1.0, decayRate) : 9.0;
-        double safeFreq = IsFiniteNumber(angularFreq) ? Math.Max(1.0, angularFreq) : 26.0;
-        double safeRecoil = IsFiniteNumber(peakRecoilX) ? Math.Max(-80.0, Math.Min(80.0, peakRecoilX)) : 0.0;
+        double safeDecay = IsFiniteNumber(decayRate) ? Math.Max(1.0, decayRate) : 7.5;
+        double safeFreq = IsFiniteNumber(angularFreq) ? Math.Max(1.0, angularFreq) : 21.0;
+        double safePush = IsFiniteNumber(peakPushX) ? Math.Max(-80.0, Math.Min(80.0, peakPushX)) : 0.0;
         double safeSquash = IsFiniteNumber(peakSquash) ? Math.Max(0.0, Math.Min(0.35, peakSquash)) : 0.0;
+        double safeSkew = IsFiniteNumber(peakSkewDeg) ? Math.Max(-25.0, Math.Min(25.0, peakSkewDeg)) : 0.0;
+        double safeRebound = IsFiniteNumber(reboundBoost) ? Math.Max(0.0, Math.Min(2.5, reboundBoost)) : 1.0;
 
         double env = Math.Exp(-safeDecay * safeT);
         if (env < 1e-4)
         {
-            return (0.0, 1.0, 1.0);
+            return (0.0, 1.0, 1.0, 0.0);
         }
 
-        double wave = env * Math.Sin(safeFreq * safeT);
-        double offsetX = safeRecoil * wave;
-        double squash = safeSquash * wave;
-        double scaleX = Math.Max(0.65, Math.Min(1.35, 1.0 - squash));
-        double scaleY = Math.Max(0.70, Math.Min(1.35, 1.0 + squash * 0.68));
-        return (offsetX, scaleX, scaleY);
+        double tPeak = Math.Atan(safeFreq / safeDecay) / safeFreq;
+        double normPeak = Math.Exp(-safeDecay * tPeak) * Math.Sin(safeFreq * tPeak);
+        if (Math.Abs(normPeak) < 1e-6)
+        {
+            return (0.0, 1.0, 1.0, 0.0);
+        }
+
+        double rawWave = (env * Math.Sin(safeFreq * safeT)) / normPeak;
+        double posWave = rawWave >= 0.0 ? rawWave : rawWave * safeRebound;
+        double offsetX = safePush * posWave;
+        double squash = safeSquash * rawWave;
+        double scaleX = Math.Max(0.66, Math.Min(1.30, 1.0 - squash));
+        double scaleY = Math.Max(0.74, Math.Min(1.30, 1.0 + squash * 0.78));
+        double skewDeg = safeSkew * rawWave;
+        return (offsetX, scaleX, scaleY, skewDeg);
+    }
+
+    /// <summary>
+    /// C1-continuous momentum-driven crash and rear-end pileup response for the incoming
+    /// failed-braking group ("陈消元"): starts at -contactPenetrationX with leftward velocity,
+    /// crushes face-to-face into "者", then bounces back right and settles cleanly.
+    /// </summary>
+    public static (double OffsetX, double ScaleX, double ScaleY, double SkewDeg) EvaluateIncomingCrashDeformation(
+        double elapsedSeconds,
+        double contactPenetrationX,
+        double sinAmplitudeX,
+        double peakSquash,
+        double peakSkewDeg,
+        double decayRate = 7.5,
+        double angularFreq = 21.0)
+    {
+        double safePen = IsFiniteNumber(contactPenetrationX) ? Math.Max(0.0, Math.Min(40.0, contactPenetrationX)) : 0.0;
+        double safeT = IsFiniteNumber(elapsedSeconds) ? elapsedSeconds : 0.0;
+        if (safeT <= 0.0)
+        {
+            return (-safePen, 1.0, 1.0, 0.0);
+        }
+
+        double safeDecay = IsFiniteNumber(decayRate) ? Math.Max(1.0, decayRate) : 7.5;
+        double safeFreq = IsFiniteNumber(angularFreq) ? Math.Max(1.0, angularFreq) : 21.0;
+        double safeSinAmp = IsFiniteNumber(sinAmplitudeX) ? Math.Max(-80.0, Math.Min(80.0, sinAmplitudeX)) : 0.0;
+        double safeSquash = IsFiniteNumber(peakSquash) ? Math.Max(0.0, Math.Min(0.35, peakSquash)) : 0.0;
+        double safeSkew = IsFiniteNumber(peakSkewDeg) ? Math.Max(-25.0, Math.Min(25.0, peakSkewDeg)) : 0.0;
+
+        double env = Math.Exp(-safeDecay * safeT);
+        if (env < 1e-4)
+        {
+            return (0.0, 1.0, 1.0, 0.0);
+        }
+
+        double cosW = Math.Cos(safeFreq * safeT);
+        double sinW = Math.Sin(safeFreq * safeT);
+        double tPeak = Math.Atan(safeFreq / safeDecay) / safeFreq;
+        double normPeak = Math.Exp(-safeDecay * tPeak) * Math.Sin(safeFreq * tPeak);
+        double normWave = Math.Abs(normPeak) > 1e-6 ? (env * sinW) / normPeak : 0.0;
+
+        double offsetX = env * (-safePen * cosW + safeSinAmp * sinW);
+        double squash = safeSquash * normWave;
+        double scaleX = Math.Max(0.68, Math.Min(1.26, 1.0 - squash));
+        double scaleY = Math.Max(0.76, Math.Min(1.28, 1.0 + squash * 0.78));
+        double skewDeg = safeSkew * normWave;
+        return (offsetX, scaleX, scaleY, skewDeg);
     }
 }
+
 
