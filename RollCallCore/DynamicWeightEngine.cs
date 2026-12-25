@@ -18,12 +18,18 @@ namespace RollCallCore
     ///            C_i = 0 for immediately previous pick when M &gt; 1, else 1 - 0.70 * 0.82^(gap - 1).
     ///          - Final weight w_i = max(0, P_base + delta_i) * E_i * C_i, then normalized.
     /// Easter egg: "陈文俊" priority pool can be toggled on/off via SetChenEasterEggEnabled (default on).
-    ///             While enabled, 陈文俊 bypasses hard anti-repeat and cooldown suppression for the
-    ///             most recent 5 draws; disabling the toggle restores the normal pool rules.
+    ///             When enabled, 陈文俊 only enters the Stage 1 priority pool once he has been
+    ///             absent from the last ChenAntiRepeatExemptionWindow draws; right after a hit he
+    ///             sits out that window and competes in the normal Stage 2 pool instead, so the
+    ///             easter egg can never fire twice inside 5 consecutive draws.
     /// </summary>
     public sealed class DynamicWeightEngine
     {
         public const string PriorityStudentName = "陈文俊";
+        /// <summary>
+        /// Number of draws 陈文俊 sits out after being selected: while the gap since his last
+        /// draw is smaller than this value he is not eligible for the Stage 1 priority pool.
+        /// </summary>
         public const int ChenAntiRepeatExemptionWindow = 5;
         public const int RecentHistoryLimit = 100;
         public const double PerturbationRatio = 0.35;
@@ -211,8 +217,9 @@ namespace RollCallCore
                 return only;
             }
 
-            // Stage 1: Independent priority probability pool for 陈文俊 (skipped when disabled)
-            bool hasChen = _chenState.IsEnabled && seen.Contains(PriorityStudentName);
+            // Stage 1: Independent priority probability pool for 陈文俊
+            // (skipped when disabled, or while he is still sitting out the post-hit window)
+            bool hasChen = IsChenPriorityActive() && seen.Contains(PriorityStudentName);
             IList<string> stage2Pool = uniqueActive;
             if (hasChen)
             {
@@ -322,11 +329,16 @@ namespace RollCallCore
                 double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective);
                 double cooldown;
 
-                bool exemptFromHardAntiRepeat = _chenState.IsEnabled &&
-                    string.Equals(name, PriorityStudentName, StringComparison.Ordinal);
-                if (hardAntiRepeatApplies &&
-                    !exemptFromHardAntiRepeat &&
-                    string.Equals(name, _lastSelectedName, StringComparison.Ordinal))
+                // 陈文俊 sits out the draws right after a hit: he is neither in the Stage 1
+                // priority pool nor eligible in Stage 2, so a hit can never repeat inside
+                // ChenAntiRepeatExemptionWindow consecutive draws.
+                bool chenSittingOut = _chenState.IsEnabled &&
+                    string.Equals(name, PriorityStudentName, StringComparison.Ordinal) &&
+                    !IsChenPriorityActive();
+
+                if (chenSittingOut ||
+                    (hardAntiRepeatApplies &&
+                     string.Equals(name, _lastSelectedName, StringComparison.Ordinal)))
                 {
                     cooldown = 0.0;
                     rawWeights[i] = 0.0;
@@ -650,15 +662,30 @@ namespace RollCallCore
             }
 
             int gap = Math.Max(1, _totalDraws - lastRound);
-            if (_chenState.IsEnabled &&
-                string.Equals(name, PriorityStudentName, StringComparison.Ordinal) &&
-                gap < ChenAntiRepeatExemptionWindow)
-            {
-                return 1.0;
-            }
-
             double suppression = CooldownAmplitude * Math.Pow(CooldownDecay, gap - 1);
             return Clamp(1.0 - suppression, 0.05, 1.0);
+        }
+
+        /// <summary>
+        /// Whether 陈文俊 is currently eligible for the Stage 1 priority pool.
+        /// Requires the easter egg to be on and his last draw (if any) to be at least
+        /// ChenAntiRepeatExemptionWindow draws in the past, so a hit always buys him
+        /// a full 5-draw rest during which he competes as an ordinary candidate.
+        /// </summary>
+        private bool IsChenPriorityActive()
+        {
+            if (!_chenState.IsEnabled)
+            {
+                return false;
+            }
+
+            int lastRound = GetLastDrawRound(PriorityStudentName);
+            if (lastRound < 0)
+            {
+                return true;
+            }
+
+            return (_totalDraws - lastRound) >= ChenAntiRepeatExemptionWindow;
         }
 
         private double PrepareChenProbabilityForEvaluation(DateTime nowUtc)
