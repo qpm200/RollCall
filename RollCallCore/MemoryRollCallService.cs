@@ -249,6 +249,14 @@ namespace RollCallCore
             }
         }
 
+        public void SetChenEasterEggEnabled(bool enabled)
+        {
+            lock (_syncLock)
+            {
+                _weightEngine.SetChenEasterEggEnabled(enabled);
+            }
+        }
+
         public void StartRolling()
         {
 #if NET9_0_OR_GREATER
