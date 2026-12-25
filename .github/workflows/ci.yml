@@ -3,13 +3,11 @@ name: CI
 on:
   push:
     branches:
-      - plan-b
       - main
     tags:
       - 'v*'
   pull_request:
     branches:
-      - plan-b
       - main
   workflow_dispatch:
 
@@ -38,45 +36,45 @@ jobs:
         run: dotnet build RollCall.sln -c Release --no-restore
 
       - name: Run unit tests
-        run: dotnet test RollCallCore.Tests/RollCallCore.Tests.csproj -c Release --no-build --verbosity normal
+        run: dotnet test tests/RollCallCore.Tests/RollCallCore.Tests.csproj -c Release --no-build --verbosity normal
 
       - name: Package net40 (Windows built-in runtime)
         shell: pwsh
         run: |
-          dotnet build RollCallApp/RollCallApp.csproj -f net40 -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net40-x86
+          dotnet build src/RollCallApp/RollCallApp.csproj -f net40 -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net40-x86
           Remove-Item -Path artifacts/RollCall-net40-x86/*.pdb -ErrorAction SilentlyContinue
 
       - name: Package net6.0 (framework-dependent single-file)
         shell: pwsh
         run: |
-          dotnet publish RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-framework-dependent
+          dotnet publish src/RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-framework-dependent
 
       - name: Package net6.0 (self-contained single-file with runtime)
         shell: pwsh
         run: |
-          dotnet publish RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-self-contained
+          dotnet publish src/RollCallApp/RollCallApp.csproj -f net6.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net6.0-win-x64-self-contained
 
       - name: Package net10.0 (framework-dependent single-file)
         shell: pwsh
         run: |
-          dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-framework-dependent
+          dotnet publish src/RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-framework-dependent
 
       - name: Package net10.0 (self-contained single-file with runtime)
         shell: pwsh
         run: |
-          dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-self-contained
+          dotnet publish src/RollCallApp.Net10/RollCallApp.Net10.csproj -f net10.0-windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-net10.0-win-x64-self-contained
 
       - name: Package WinUI 3 (unpackaged self-contained portable)
         shell: pwsh
         run: |
-          Remove-Item -Recurse -Force RollCallApp.WinUI3/obj -ErrorAction SilentlyContinue
-          dotnet publish RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-winui3-win-x64-self-contained
+          Remove-Item -Recurse -Force src/RollCallApp.WinUI3/obj -ErrorAction SilentlyContinue
+          dotnet publish src/RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-winui3-win-x64-self-contained
           Get-ChildItem -Path artifacts/RollCall-winui3-win-x64-self-contained -Filter '*.pdb' -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
 
       - name: Build WinUI 3 Custom Single-Exe Installer (Shared-Runtime SFX)
         shell: pwsh
         run: |
-          dotnet build RollCallSetupBootstrapper/RollCallSetupBootstrapper.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/bootstrapper-stub
+          dotnet build src/RollCallSetupBootstrapper/RollCallSetupBootstrapper.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -o artifacts/bootstrapper-stub
           $stubExe = (Resolve-Path 'artifacts/bootstrapper-stub/RollCall-WinUI3-Setup-x64.exe').Path
           $payloadDir = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained').Path
           New-Item -ItemType Directory -Path 'artifacts/RollCall-winui3-win-x64-installer' -Force | Out-Null
@@ -121,7 +119,7 @@ jobs:
           $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rollcall-ci-smoke-" + [Guid]::NewGuid().ToString("N"))
           $extractDir = Join-Path $smokeRoot 'extracted'
           $sandboxDir = Join-Path $smokeRoot 'sandbox'
-          $roster = (Resolve-Path '随机点名助手.txt').Path
+          $roster = (Resolve-Path 'samples/随机点名助手.txt').Path
           try {
             $p1 = Start-Process -FilePath $installer -ArgumentList @('--extract-only', "`"$extractDir`"") -Wait -PassThru
             if ($p1.ExitCode -ne 0) { throw "SFX --extract-only failed with exit code $($p1.ExitCode)" }
@@ -247,8 +245,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path 'artifacts/RollCall-winforms-ui-screenshots' -Force | Out-Null
           $outDir = (Resolve-Path 'artifacts/RollCall-winforms-ui-screenshots').Path
-          $roster = (Resolve-Path '随机点名助手.txt').Path
-          $exe = (Resolve-Path 'RollCallApp.Net10/bin/Release/net10.0-windows/随机点名助手.exe').Path
+          $roster = (Resolve-Path 'samples/随机点名助手.txt').Path
+          $exe = (Resolve-Path 'src/RollCallApp.Net10/bin/Release/net10.0-windows/随机点名助手.exe').Path
           $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -Wait -PassThru
           if ($proc.ExitCode -ne 0) {
             throw "WinForms UI screenshot capture failed with exit code $($proc.ExitCode)"
@@ -273,7 +271,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path 'artifacts/RollCall-winui3-ui-screenshots' -Force | Out-Null
           $outDir = (Resolve-Path 'artifacts/RollCall-winui3-ui-screenshots').Path
-          $roster = (Resolve-Path '随机点名助手.txt').Path
+          $roster = (Resolve-Path 'samples/随机点名助手.txt').Path
           $exe = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained/随机点名助手.exe').Path
           $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -PassThru
           if (-not $proc.WaitForExit(90000)) {

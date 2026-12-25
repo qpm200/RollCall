@@ -35,16 +35,16 @@
 
 ```bash
 # 构建（框架依赖）
-dotnet build RollCallApp.Net10/RollCallApp.Net10.csproj
+dotnet build src/RollCallApp.Net10/RollCallApp.Net10.csproj
 
 # 直接运行
-dotnet run --project RollCallApp.Net10/RollCallApp.Net10.csproj
+dotnet run --project src/RollCallApp.Net10/RollCallApp.Net10.csproj
 
 # 发布单文件（框架依赖，体积小，需目标机已安装 .NET 10 Desktop Runtime）
-dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet publish src/RollCallApp.Net10/RollCallApp.Net10.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
 
 # 发布单文件（自包含，可选，免装运行时）
-dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+dotnet publish src/RollCallApp.Net10/RollCallApp.Net10.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
 
 ## 导出真实 UI 截图（`--capture-ui`）
@@ -52,6 +52,6 @@ dotnet publish RollCallApp.Net10/RollCallApp.Net10.csproj -c Release -r win-x64 
 通过真实窗体 `DrawToBitmap` 离屏导出主窗体、名册管理与修改标题对话框的 PNG 截图（CI 每次运行也会自动产出 `RollCall-winforms-ui-screenshots` Artifact）：
 
 ```powershell
-dotnet run --project RollCallApp.Net10/RollCallApp.Net10.csproj -- --capture-ui artifacts/ui-screenshots --roster 随机点名助手.txt
+dotnet run --project src/RollCallApp.Net10/RollCallApp.Net10.csproj -- --capture-ui artifacts/ui-screenshots --roster samples/随机点名助手.txt
 ```
 

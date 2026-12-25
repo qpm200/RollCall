@@ -59,18 +59,20 @@
 
 本项目基于原版 VB6《随机点名助手》重构，采用多端共享核心库架构：
 
-- `RollCallCore/`：共享核心库（`net40` / `net6.0` / `net10.0`），负责名单编解码、`# 姓名` 注释回写与随机抽取逻辑。
-- `RollCallApp.WinUI3/`：WinUI 3 现代版（`.NET 10` + Windows App SDK），包含 777 滚轮动效引擎与内置悬浮安装/卸载向导，详见 [RollCallApp.WinUI3/README.md](RollCallApp.WinUI3/README.md)。
-- `RollCallSetupBootstrapper/`：`net48` 轻量单文件自解压引导程序（含 SHA-256 校验与 UAC 提权）。
-- `RollCallApp/` 与 `RollCallApp.Net10/`：经典复古 WinForms 版本，详见 [RollCallApp.Net10/README.md](RollCallApp.Net10/README.md) 与 [教学文档](RollCallApp/随机点名助手教学文档.md)。
-- `RollCallCore.Tests/`：xUnit 多目标单元测试（`net6.0` / `net10.0`）。
+- `src/RollCallCore/`：共享核心库（`net40` / `net6.0` / `net10.0`），负责名单编解码、`# 姓名` 注释回写与统一动态权重抽取引擎。
+- `src/RollCallApp.WinUI3/`：WinUI 3 现代版（`.NET 10` + Windows App SDK），包含 777 滚轮动效引擎与内置悬浮安装/卸载向导，详见 [src/RollCallApp.WinUI3/README.md](src/RollCallApp.WinUI3/README.md)。
+- `src/RollCallSetupBootstrapper/`：`net48` 轻量单文件自解压引导程序（含 SHA-256 校验与 UAC 提权）。
+- `src/RollCallApp/` 与 `src/RollCallApp.Net10/`：经典复古 WinForms 版本，详见 [src/RollCallApp.Net10/README.md](src/RollCallApp.Net10/README.md) 与 [教学文档](src/RollCallApp/随机点名助手教学文档.md)。
+- `tests/RollCallCore.Tests/`：xUnit 多目标单元测试（`net6.0` / `net10.0`）。
+- `tools/`：图标生成工具（`tools/IconGen/`）与动态权重多目标仿真程序（`tools/CwjDynamicWeightSim/`）。
+- `samples/` 与 `docs/`：示例名单文件（`samples/随机点名助手.txt`）与算法设计/基准测试文档。
 
 在 Windows 环境下安装 .NET 6 / 8 / 10 SDK 后可执行：
 
 ```powershell
 dotnet restore RollCall.sln
 dotnet build RollCall.sln -c Release --no-restore
-dotnet test RollCallCore.Tests/RollCallCore.Tests.csproj -c Release --no-build
+dotnet test tests/RollCallCore.Tests/RollCallCore.Tests.csproj -c Release --no-build
 ```
 
 </details>

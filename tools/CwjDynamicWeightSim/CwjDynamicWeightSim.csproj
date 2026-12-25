@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\RollCallCore\RollCallCore.csproj" />
+    <ProjectReference Include="..\..\src\RollCallCore\RollCallCore.csproj" />
   </ItemGroup>
 
 </Project>

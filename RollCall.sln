@@ -2,19 +2,19 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallCore", "RollCallCore\RollCallCore.csproj", "{F6055DA4-B70D-4631-BEBE-A1AAA52B5BBA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallCore", "src\RollCallCore\RollCallCore.csproj", "{F6055DA4-B70D-4631-BEBE-A1AAA52B5BBA}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp", "RollCallApp\RollCallApp.csproj", "{2BDC5017-D3A3-4AD9-A6C2-2556296C41F1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp", "src\RollCallApp\RollCallApp.csproj", "{2BDC5017-D3A3-4AD9-A6C2-2556296C41F1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallCore.Tests", "RollCallCore.Tests\RollCallCore.Tests.csproj", "{05C4B8F3-3870-4F03-8BF1-35C335253DB2}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallCore.Tests", "tests\RollCallCore.Tests\RollCallCore.Tests.csproj", "{05C4B8F3-3870-4F03-8BF1-35C335253DB2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IconGen", "IconGen\IconGen.csproj", "{48C6FC6C-E22D-4AF3-B18A-BEF733002F4B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IconGen", "tools\IconGen\IconGen.csproj", "{48C6FC6C-E22D-4AF3-B18A-BEF733002F4B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp.Net10", "RollCallApp.Net10\RollCallApp.Net10.csproj", "{552BC127-7758-4AFD-94EF-323DCA64DEA4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp.Net10", "src\RollCallApp.Net10\RollCallApp.Net10.csproj", "{552BC127-7758-4AFD-94EF-323DCA64DEA4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp.WinUI3", "RollCallApp.WinUI3\RollCallApp.WinUI3.csproj", "{8F2C4E10-9A3B-4D7E-8C12-6E5F4A9B0D31}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallApp.WinUI3", "src\RollCallApp.WinUI3\RollCallApp.WinUI3.csproj", "{8F2C4E10-9A3B-4D7E-8C12-6E5F4A9B0D31}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallSetupBootstrapper", "RollCallSetupBootstrapper\RollCallSetupBootstrapper.csproj", "{A4C8E219-5B7F-4D23-9E11-7C3A8F4B2D60}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RollCallSetupBootstrapper", "src\RollCallSetupBootstrapper\RollCallSetupBootstrapper.csproj", "{A4C8E219-5B7F-4D23-9E11-7C3A8F4B2D60}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

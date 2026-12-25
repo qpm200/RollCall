@@ -13,10 +13,10 @@ namespace IconGen
             string repoRoot = FindRepoRoot();
             string pngPath = args.Length >= 1
                 ? args[0]
-                : ResolveDefaultInputPath(repoRoot, "QQ20260320-214038.png");
+                : ResolveDefaultInputPath(repoRoot, Path.Combine("src", "RollCallApp", "Resources", "app_icon.png"));
             string icoPath = args.Length >= 2
                 ? args[1]
-                : ResolveDefaultOutputPath(repoRoot, Path.Combine("RollCallApp", "app.ico"));
+                : ResolveDefaultOutputPath(repoRoot, Path.Combine("src", "RollCallApp", "app.ico"));
 
             if (!File.Exists(pngPath))
             {

@@ -29,9 +29,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\RollCallCore\RollCallCore.csproj" />
-    <Compile Include="..\RollCallApp.WinUI3\Motion\SlotReelPhysics.cs" Link="Linked\SlotReelPhysics.cs" />
-    <Compile Include="..\RollCallSetupBootstrapper\SfxOverlay.cs" Link="Linked\SfxOverlay.cs" />
+    <ProjectReference Include="..\..\src\RollCallCore\RollCallCore.csproj" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\SlotReelPhysics.cs" Link="Linked\SlotReelPhysics.cs" />
+    <Compile Include="..\..\src\RollCallSetupBootstrapper\SfxOverlay.cs" Link="Linked\SfxOverlay.cs" />
   </ItemGroup>
 
 </Project>

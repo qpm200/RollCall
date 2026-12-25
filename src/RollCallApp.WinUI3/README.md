@@ -31,11 +31,11 @@
 
 ```powershell
 # 还原并编译 x64 Release
-dotnet build RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -p:Platform=x64
+dotnet build src/RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -p:Platform=x64
 
 # 发布免打包自包含便携版（内置 .NET 10 与 Windows App SDK，免装运行时）
-Remove-Item -Recurse -Force RollCallApp.WinUI3/obj -ErrorAction SilentlyContinue
-dotnet publish RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true `
+Remove-Item -Recurse -Force src/RollCallApp.WinUI3/obj -ErrorAction SilentlyContinue
+dotnet publish src/RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true `
   -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishTrimmed=false `
   -p:DebugType=None -p:DebugSymbols=false -o artifacts/RollCall-winui3-win-x64-self-contained
 
@@ -51,9 +51,9 @@ dotnet publish RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x6
 
 ## 一键导出真实 UI 截图（`--capture-ui`）
 
-在 Windows 10/11 本机运行以下命令，程序会通过 WinUI 3 原生 `RenderTargetBitmap` + `BitmapEncoder` 自动导出主程序（待机/定格/滚动中/空状态/名册管理/修改标题）及悬浮安装器全流程的 15 张真实高清 PNG：
+在 Windows 10/11 本机运行以下命令，程序会通过 WinUI 3 原生 `RenderTargetBitmap` + `BitmapEncoder` 自动导出主程序（待机/定格/滚动中/空状态/名册管理/修改标题）及悬浮安装器全流程的真实高清 PNG：
 
 ```powershell
-.\artifacts\RollCall-winui3-win-x64-self-contained\随机点名助手.exe --capture-ui artifacts\winui3-screenshots --roster 随机点名助手.txt
+.\artifacts\RollCall-winui3-win-x64-self-contained\随机点名助手.exe --capture-ui artifacts\winui3-screenshots --roster samples\随机点名助手.txt
 ```
 
