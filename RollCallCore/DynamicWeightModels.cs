@@ -41,11 +41,11 @@ namespace RollCallCore
 
     public sealed class ChenEasterEggState
     {
-        public const double BaseProbability = 0.15;
-        public const double MinProbability = 0.05;
-        public const double MaxProbability = 0.30;
-        public const double MissIncrement = 0.05;
-        public const int BoostMissThreshold = 4;
+        public const double BaseProbability = 0.05;
+        public const double MinProbability = 0.02;
+        public const double MaxProbability = 0.10;
+        public const double MissIncrement = 0.02;
+        public const int BoostMissThreshold = 6;
         public static readonly TimeSpan CooldownRecoveryDuration = TimeSpan.FromMinutes(10);
 
         public bool IsEnabled { get; set; }
