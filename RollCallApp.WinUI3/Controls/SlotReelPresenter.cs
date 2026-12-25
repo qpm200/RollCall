@@ -66,6 +66,20 @@ public sealed class SlotReelPresenter : Grid
         Done
     }
 
+    private enum DeveloperPhase
+    {
+        None,
+        SpinningToDeveloper,
+        RevealingDeveloper,
+        PauseBeforeShift,
+        ShiftAndSlideIn,
+        ImpactRebound,
+        SeparateAndColonRoll,
+        Showing,
+        RollBackSpinning,
+        RollBackEmptyFading
+    }
+
     private sealed class GlyphVisual
     {
         public required Grid Container { get; init; }
@@ -84,6 +98,7 @@ public sealed class SlotReelPresenter : Grid
         public required GlyphVisual[] Glyphs { get; init; }
         public required double Width { get; init; }
         public Dictionary<int, string> Strip { get; } = [];
+        public List<string>? CustomStripChars { get; set; }
         public string FixedGlyph { get; set; } = string.Empty;
         public int PoolIndex { get; set; }
         public double CruiseSpeed { get; set; } = 13.5;
@@ -113,6 +128,12 @@ public sealed class SlotReelPresenter : Grid
         public double ToOpacity { get; set; } = 1.0;
         public double ScaleX { get; set; } = 1.0;
         public double ScaleY { get; set; } = 1.0;
+        public double BaseScale { get; set; } = 1.0;
+        public double FromBaseScale { get; set; } = 1.0;
+        public double ToBaseScale { get; set; } = 1.0;
+        public double ImpactOffsetX { get; set; }
+        public double ImpactScaleX { get; set; } = 1.0;
+        public double ImpactScaleY { get; set; } = 1.0;
         public double MorphT { get; set; } = 1.0;
         public double MorphDuration { get; set; } = SlotReelPhysics.FusionDuration;
         public MorphRole MorphRole { get; set; } = MorphRole.Normal;
@@ -153,6 +174,20 @@ public sealed class SlotReelPresenter : Grid
     private double _celebrationT = -1;
     private string _currentLogicalText = string.Empty;
 
+    // Developer easter egg ("开发者：陈消元") choreography state
+    private static readonly string[] ColonStripChars = ["·", "—", "｜", "：", "～", "•"];
+    private DeveloperPhase _developerPhase = DeveloperPhase.None;
+    private double _developerPhaseElapsed;
+    private ReelColumn[]? _developerLeftCols;
+    private ReelColumn[]? _developerRightCols;
+    private ReelColumn? _developerColonCol;
+    private bool _developerColonSpawned;
+    private bool _developerColonStopTriggered;
+    private bool _developerRollBackEmpty;
+    private string _developerRollBackTarget = "准备点名";
+    private double _developerRollBackElapsed;
+    private bool _developerRollBackStopTriggered;
+
     // Installer progress state
     private ProgressPhase _progressPhase = ProgressPhase.Idle;
     private double _progressElapsed;
@@ -170,12 +205,16 @@ public sealed class SlotReelPresenter : Grid
     private double _cellHeight = SlotReelPhysics.NameCellHeight;
 
     public event EventHandler? RevealCompleted;
+    public event EventHandler? DeveloperChoreographyCompleted;
+    public event EventHandler<bool>? DeveloperRollBackCompleted;
     public event EventHandler<double>? ProgressChanged;
     public event EventHandler? InstallProgressCompleted;
 
     public bool IsRolling => _isRolling;
     public bool IsRevealing => _isRevealing;
-    public bool IsBusy => _isRolling || _isRevealing || (_mode == PresenterMode.InstallProgress && _progressPhase != ProgressPhase.Idle && _progressPhase != ProgressPhase.Done);
+    public bool IsBusy => _isRolling || _isRevealing
+        || (_developerPhase != DeveloperPhase.None && _developerPhase != DeveloperPhase.Showing)
+        || (_mode == PresenterMode.InstallProgress && _progressPhase != ProgressPhase.Idle && _progressPhase != ProgressPhase.Done);
 
     public SlotReelPresenter()
     {
@@ -340,9 +379,32 @@ public sealed class SlotReelPresenter : Grid
         return len is >= 1 and <= 4;
     }
 
+    public bool IsDeveloperChoreographyActive => _developerPhase != DeveloperPhase.None;
+    public bool IsDeveloperShowing => _developerPhase == DeveloperPhase.Showing;
+
+    public void CancelDeveloperEasterEgg()
+    {
+        ClearDeveloperState();
+    }
+
+    private void ClearDeveloperState()
+    {
+        _developerPhase = DeveloperPhase.None;
+        _developerPhaseElapsed = 0.0;
+        _developerLeftCols = null;
+        _developerRightCols = null;
+        _developerColonCol = null;
+        _developerColonSpawned = false;
+        _developerColonStopTriggered = false;
+        _developerRollBackEmpty = false;
+        _developerRollBackElapsed = 0.0;
+        _developerRollBackStopTriggered = false;
+    }
+
     public void SetStaticText(string text)
     {
         StopRenderingLoop();
+        ClearDeveloperState();
         _mode = PresenterMode.NameDraw;
         _isRolling = false;
         _isRevealing = false;
@@ -377,6 +439,12 @@ public sealed class SlotReelPresenter : Grid
             return;
         }
 
+        bool exitingDeveloperShow = _developerPhase == DeveloperPhase.Showing && _developerLeftCols is { Length: 3 };
+        ReelColumn[]? devLeft = exitingDeveloperShow ? _developerLeftCols : null;
+        ReelColumn[]? devRight = exitingDeveloperShow ? _developerRightCols : null;
+        ReelColumn? devColon = exitingDeveloperShow ? _developerColonCol : null;
+        ClearDeveloperState();
+
         _isRolling = true;
         _isRevealing = false;
         _rollingElapsed = 0.0;
@@ -385,8 +453,44 @@ public sealed class SlotReelPresenter : Grid
         _pending4To3Merge = false;
         _pending2To3Split = false;
 
+        if (exitingDeveloperShow && devLeft is not null)
+        {
+            if (devColon is not null)
+            {
+                MorphReel(devColon, 0.0, 0.0, 0.30, true, MorphRole.MergeDissolve);
+            }
+
+            if (devRight is not null)
+            {
+                for (int i = 0; i < devRight.Length; i++)
+                {
+                    devRight[i].ImpactOffsetX = 0.0;
+                    devRight[i].ImpactScaleX = 1.0;
+                    devRight[i].ImpactScaleY = 1.0;
+                    MorphReel(devRight[i], SlotReelPhysics.EqualSlotX(2, 3), 0.0, 0.34, true, MorphRole.MergeDissolve);
+                }
+            }
+
+            var keep = new List<ReelColumn>(3);
+            for (int i = 0; i < devLeft.Length; i++)
+            {
+                ReelColumn col = devLeft[i];
+                col.ImpactOffsetX = 0.0;
+                col.ImpactScaleX = 1.0;
+                col.ImpactScaleY = 1.0;
+                col.PoolIndex = i;
+                col.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[i];
+                MorphReel(col, SlotReelPhysics.EqualSlotX(i, 3), 1.0, 0.36, false, MorphRole.Normal, toBaseScale: 1.0);
+                keep.Add(col);
+            }
+
+            BeginInhaleForReels(keep);
+            EnsureRenderingLoop();
+            return;
+        }
+
         List<ReelColumn> visible = GetActiveReels();
-        if (visible.Count == 0)
+        if (visible.Count == 0 || visible.Count > 4)
         {
             SetStaticText("准备点名");
             _isRolling = true;
@@ -439,6 +543,121 @@ public sealed class SlotReelPresenter : Grid
         }
 
         EnsureRenderingLoop();
+    }
+
+    public void StartDeveloperEasterEgg()
+    {
+        if (_mode != PresenterMode.NameDraw)
+        {
+            ConfigureNameDrawMode();
+        }
+
+        ClearDeveloperState();
+        _isRolling = false;
+        _isRevealing = false;
+        _celebrationT = -1;
+        _pending2CharFusion = null;
+        _pending4To3Merge = false;
+        _pending2To3Split = false;
+
+        List<ReelColumn> active = GetActiveReels();
+        if (active.Count == 0 || active.Count > 4)
+        {
+            ClearAllReels();
+            string[] seed = ["准", "备", "点"];
+            for (int i = 0; i < 3; i++)
+            {
+                double x = SlotReelPhysics.EqualSlotX(i, 3);
+                ReelColumn col = CreateColumn(ColumnKind.NameChar, seed[i], x, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.CruiseSpeeds[i]);
+                col.DrumPresence = 0.0;
+                col.DrumTarget = 0.0;
+                _reels.Add(col);
+            }
+
+            RenderAllReels(1.0);
+        }
+
+        StartRolling();
+        _developerPhase = DeveloperPhase.SpinningToDeveloper;
+        _developerPhaseElapsed = 0.0;
+        EnsureRenderingLoop();
+    }
+
+    public void StartDeveloperRollBack(string targetText, bool returnToEmptyState)
+    {
+        if (_developerPhase == DeveloperPhase.None)
+        {
+            return;
+        }
+
+        _developerRollBackTarget = string.IsNullOrWhiteSpace(targetText) ? "准备点名" : targetText.Trim();
+        _developerRollBackEmpty = returnToEmptyState;
+        _developerRollBackElapsed = 0.0;
+        _developerRollBackStopTriggered = false;
+        _celebrationT = -1;
+
+        if (returnToEmptyState)
+        {
+            foreach (ReelColumn r in _reels)
+            {
+                r.ImpactOffsetX = 0.0;
+                r.ImpactScaleX = 1.0;
+                r.ImpactScaleY = 1.0;
+                MorphReel(r, r.X, 0.0, 0.32, true, MorphRole.MergeDissolve);
+            }
+
+            _developerPhase = DeveloperPhase.RollBackEmptyFading;
+            _developerPhaseElapsed = 0.0;
+            EnsureRenderingLoop();
+            return;
+        }
+
+        string[] targetChars = SplitTextElements(_developerRollBackTarget);
+        int targetCount = Math.Clamp(targetChars.Length, 1, 4);
+        var survivors = new List<ReelColumn>(targetCount);
+
+        if (_developerLeftCols is { Length: 3 } && _developerRightCols is { Length: 3 })
+        {
+            // Keep [开, 发, 者, 陈] (up to targetCount) and dissolve the colon + trailing reels cleanly
+            ReelColumn[] candidates = [_developerLeftCols[0], _developerLeftCols[1], _developerLeftCols[2], _developerRightCols[0]];
+            for (int i = 0; i < targetCount; i++)
+            {
+                survivors.Add(candidates[i]);
+            }
+
+            foreach (ReelColumn r in _reels)
+            {
+                r.ImpactOffsetX = 0.0;
+                r.ImpactScaleX = 1.0;
+                r.ImpactScaleY = 1.0;
+                if (!survivors.Contains(r))
+                {
+                    double dissolveTargetX = r == _developerColonCol
+                        ? 0.0
+                        : SlotReelPhysics.EqualSlotX(targetCount - 1, targetCount);
+                    MorphReel(r, dissolveTargetX, 0.0, 0.34, true, MorphRole.MergeDissolve);
+                }
+            }
+
+            for (int i = 0; i < survivors.Count; i++)
+            {
+                ReelColumn col = survivors[i];
+                col.CustomStripChars = null;
+                col.PoolIndex = i;
+                col.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[Math.Min(i, 3)];
+                col.TargetChar = targetChars[i];
+                MorphReel(col, SlotReelPhysics.EqualSlotX(i, targetCount), 1.0, 0.42, false, MorphRole.Normal, toBaseScale: 1.0);
+            }
+
+            BeginInhaleForReels(survivors);
+            _developerPhase = DeveloperPhase.RollBackSpinning;
+            _developerPhaseElapsed = 0.0;
+            EnsureRenderingLoop();
+            return;
+        }
+
+        SetStaticText(_developerRollBackTarget);
+        DeveloperRollBackCompleted?.Invoke(this, false);
     }
 
     public void StopWithTarget(string targetName)
@@ -552,6 +771,7 @@ public sealed class SlotReelPresenter : Grid
         else
         {
             StopRenderingLoop();
+            ClearDeveloperState();
             _isRolling = false;
             _isRevealing = false;
             _pending4To3Merge = false;
@@ -883,8 +1103,32 @@ public sealed class SlotReelPresenter : Grid
         if (_isRevealing && allDone && _reels.All(r => r.MorphT >= 1.0 || r.RemoveWhenMorphed))
         {
             _isRevealing = false;
-            _celebrationT = 0.0;
-            RevealCompleted?.Invoke(this, EventArgs.Empty);
+            if (_developerPhase == DeveloperPhase.RevealingDeveloper)
+            {
+                List<ReelColumn> revealed = GetActiveReels();
+                if (revealed.Count == 3)
+                {
+                    _developerLeftCols = [revealed[0], revealed[1], revealed[2]];
+                    _developerPhase = DeveloperPhase.PauseBeforeShift;
+                    _developerPhaseElapsed = 0.0;
+                }
+                else
+                {
+                    ClearDeveloperState();
+                    _celebrationT = 0.0;
+                    DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            else
+            {
+                _celebrationT = 0.0;
+                RevealCompleted?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        if (_developerPhase != DeveloperPhase.None)
+        {
+            StepDeveloperChoreography(dt);
         }
 
         double groupScale = 1.0;
@@ -904,11 +1148,318 @@ public sealed class SlotReelPresenter : Grid
         RenderAllReels(groupScale);
 
         // Stop 60fps loop when completely settled
-        bool anyActiveVisual = _isRolling || _isRevealing || _celebrationT >= 0.0
+        bool developerActive = _developerPhase != DeveloperPhase.None && _developerPhase != DeveloperPhase.Showing;
+        bool anyActiveVisual = _isRolling || _isRevealing || developerActive || _celebrationT >= 0.0
             || _reels.Any(r => r.MorphT < 1.0 || r.LockAccentT >= 0.0 || r.DrumPresence > 0.01);
         if (!anyActiveVisual)
         {
             StopRenderingLoop();
+        }
+    }
+
+    private void StepDeveloperChoreography(double dt)
+    {
+        _developerPhaseElapsed += dt;
+
+        switch (_developerPhase)
+        {
+            case DeveloperPhase.SpinningToDeveloper:
+            {
+                if (_developerPhaseElapsed >= SlotReelPhysics.DeveloperDrawSpinDuration)
+                {
+                    _developerPhase = DeveloperPhase.RevealingDeveloper;
+                    _developerPhaseElapsed = 0.0;
+                    StopWithTarget("开发者");
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.PauseBeforeShift:
+            {
+                if (_developerPhaseElapsed >= SlotReelPhysics.DeveloperPauseBeforeShiftDuration)
+                {
+                    if (_developerLeftCols is not { Length: 3 })
+                    {
+                        ClearDeveloperState();
+                        DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+                        return;
+                    }
+
+                    double[] preXs = SlotReelPhysics.ComputeDeveloperPreImpactXs();
+                    double compact = SlotReelPhysics.DeveloperCompactScale;
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        ReelColumn col = _developerLeftCols[i];
+                        col.ImpactOffsetX = 0.0;
+                        col.ImpactScaleX = 1.0;
+                        col.ImpactScaleY = 1.0;
+                        MorphReel(
+                            col,
+                            preXs[i],
+                            1.0,
+                            SlotReelPhysics.DeveloperShiftLeftDuration,
+                            false,
+                            MorphRole.Normal,
+                            toBaseScale: compact);
+                    }
+
+                    string[] rightChars = ["陈", "消", "元"];
+                    _developerRightCols = new ReelColumn[3];
+                    for (int i = 0; i < 3; i++)
+                    {
+                        double startX = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset;
+                        ReelColumn rCol = CreateColumn(
+                            ColumnKind.NameChar,
+                            rightChars[i],
+                            startX,
+                            SlotReelPhysics.DeveloperCharSlotWidth,
+                            i,
+                            SlotReelPhysics.CruiseSpeeds[i]);
+                        rCol.BaseScale = compact;
+                        rCol.FromBaseScale = compact;
+                        rCol.ToBaseScale = compact;
+                        rCol.Opacity = 0.0;
+                        rCol.FromOpacity = 0.0;
+                        rCol.ToOpacity = 0.0;
+                        rCol.DrumPresence = 0.0;
+                        rCol.DrumTarget = 0.0;
+                        rCol.State = ReelMotionState.Locked;
+                        _reels.Add(rCol);
+                        _developerRightCols[i] = rCol;
+                    }
+
+                    _developerPhase = DeveloperPhase.ShiftAndSlideIn;
+                    _developerPhaseElapsed = 0.0;
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.ShiftAndSlideIn:
+            {
+                if (_developerLeftCols is not { Length: 3 } || _developerRightCols is not { Length: 3 })
+                {
+                    ClearDeveloperState();
+                    DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+                    return;
+                }
+
+                double slideT = (_developerPhaseElapsed - SlotReelPhysics.DeveloperSlideInDelay)
+                    / SlotReelPhysics.DeveloperSlideInDuration;
+
+                if (slideT > 0.0)
+                {
+                    double[] preXs = SlotReelPhysics.ComputeDeveloperPreImpactXs();
+                    double clamped = SlotReelPhysics.Clamp01(slideT);
+                    double ease = SlotReelPhysics.EvaluateSlideInEase(clamped);
+                    double fadeIn = SlotReelPhysics.Smoothstep(0.0, 0.24, clamped);
+                    double motionStretch = 0.075 * (1.0 - clamped) * (1.0 - clamped);
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        ReelColumn rCol = _developerRightCols[i];
+                        rCol.X = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset * (1.0 - ease);
+                        rCol.FromX = rCol.X;
+                        rCol.ToX = rCol.X;
+                        rCol.Opacity = fadeIn;
+                        rCol.FromOpacity = fadeIn;
+                        rCol.ToOpacity = fadeIn;
+                        rCol.ImpactScaleX = 1.0 + motionStretch;
+                        rCol.ImpactScaleY = 1.0 - motionStretch * 0.45;
+                    }
+                }
+
+                if (slideT >= 1.0)
+                {
+                    double[] preXs = SlotReelPhysics.ComputeDeveloperPreImpactXs();
+                    for (int i = 0; i < 3; i++)
+                    {
+                        ReelColumn rCol = _developerRightCols[i];
+                        rCol.X = preXs[3 + i];
+                        rCol.FromX = rCol.X;
+                        rCol.ToX = rCol.X;
+                        rCol.Opacity = 1.0;
+                        rCol.FromOpacity = 1.0;
+                        rCol.ToOpacity = 1.0;
+                        rCol.ImpactScaleX = 1.0;
+                        rCol.ImpactScaleY = 1.0;
+                    }
+
+                    // Impact highlight pop on the colliding pair ("者" and "陈")
+                    _developerLeftCols[2].LockAccentT = 0.0;
+                    _developerRightCols[0].LockAccentT = 0.0;
+
+                    _developerPhase = DeveloperPhase.ImpactRebound;
+                    _developerPhaseElapsed = 0.0;
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.ImpactRebound:
+            {
+                if (_developerLeftCols is not { Length: 3 } || _developerRightCols is not { Length: 3 })
+                {
+                    ClearDeveloperState();
+                    DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+                    return;
+                }
+
+                // Shockwave propagates outward from the collision boundary ("者" <-> "陈")
+                double[] leftDelays = [0.048, 0.024, 0.0];
+                double[] leftRecoils = [-7.5, -10.5, -14.0];
+                double[] leftSquashes = [0.055, 0.095, 0.145];
+
+                for (int i = 0; i < 3; i++)
+                {
+                    double localT = _developerPhaseElapsed - leftDelays[i];
+                    var (ox, sx, sy) = SlotReelPhysics.EvaluateImpactDeformation(localT, leftRecoils[i], leftSquashes[i]);
+                    _developerLeftCols[i].ImpactOffsetX = ox;
+                    _developerLeftCols[i].ImpactScaleX = sx;
+                    _developerLeftCols[i].ImpactScaleY = sy;
+                }
+
+                double[] rightDelays = [0.0, 0.022, 0.044];
+                double[] rightRecoils = [7.5, 5.0, 3.0];
+                double[] rightSquashes = [0.135, 0.085, 0.045];
+
+                for (int i = 0; i < 3; i++)
+                {
+                    double localT = _developerPhaseElapsed - rightDelays[i];
+                    var (ox, sx, sy) = SlotReelPhysics.EvaluateImpactDeformation(localT, rightRecoils[i], rightSquashes[i]);
+                    _developerRightCols[i].ImpactOffsetX = ox;
+                    _developerRightCols[i].ImpactScaleX = sx;
+                    _developerRightCols[i].ImpactScaleY = sy;
+                }
+
+                if (_developerPhaseElapsed >= SlotReelPhysics.DeveloperImpactSettleDuration)
+                {
+                    double[] finalXs = SlotReelPhysics.ComputeDeveloperFinalXs();
+                    double compact = SlotReelPhysics.DeveloperCompactScale;
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        ReelColumn lCol = _developerLeftCols[i];
+                        lCol.ImpactOffsetX = 0.0;
+                        lCol.ImpactScaleX = 1.0;
+                        lCol.ImpactScaleY = 1.0;
+                        MorphReel(lCol, finalXs[i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
+
+                        ReelColumn rCol = _developerRightCols[i];
+                        rCol.ImpactOffsetX = 0.0;
+                        rCol.ImpactScaleX = 1.0;
+                        rCol.ImpactScaleY = 1.0;
+                        MorphReel(rCol, finalXs[4 + i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
+                    }
+
+                    _developerColonSpawned = false;
+                    _developerColonStopTriggered = false;
+                    _developerPhase = DeveloperPhase.SeparateAndColonRoll;
+                    _developerPhaseElapsed = 0.0;
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.SeparateAndColonRoll:
+            {
+                if (!_developerColonSpawned && _developerPhaseElapsed >= SlotReelPhysics.DeveloperColonAppearDelay)
+                {
+                    _developerColonSpawned = true;
+                    double[] finalXs = SlotReelPhysics.ComputeDeveloperFinalXs();
+                    double compact = SlotReelPhysics.DeveloperCompactScale;
+
+                    ReelColumn colon = CreateColumn(
+                        ColumnKind.NameChar,
+                        "·",
+                        finalXs[3],
+                        SlotReelPhysics.DeveloperColonSlotWidth,
+                        0,
+                        14.0);
+                    colon.CustomStripChars = new List<string>(ColonStripChars);
+                    colon.Strip.Clear();
+                    colon.Strip[-2] = "～";
+                    colon.Strip[-1] = "·";
+                    colon.Strip[0] = "—";
+                    colon.Strip[1] = "｜";
+                    colon.Strip[2] = "：";
+                    colon.BaseScale = compact;
+                    colon.FromBaseScale = compact;
+                    colon.ToBaseScale = compact;
+                    colon.Opacity = 0.0;
+                    colon.Pos = -0.35;
+                    colon.Vel = 14.0;
+                    colon.State = ReelMotionState.Cruising;
+                    colon.DrumPresence = 1.0;
+                    colon.DrumTarget = 1.0;
+                    MorphReel(colon, finalXs[3], 1.0, 0.16, false, MorphRole.FissionChild, toBaseScale: compact);
+                    _reels.Add(colon);
+                    _developerColonCol = colon;
+                }
+
+                if (_developerColonSpawned
+                    && !_developerColonStopTriggered
+                    && _developerColonCol is not null
+                    && _developerPhaseElapsed >= SlotReelPhysics.DeveloperColonAppearDelay + SlotReelPhysics.DeveloperColonRollDuration)
+                {
+                    _developerColonStopTriggered = true;
+                    _developerColonCol.TargetChar = "：";
+                    BeginNameReelDeceleration(_developerColonCol);
+                }
+
+                if (_developerColonStopTriggered
+                    && _developerColonCol is not null
+                    && _developerColonCol.State == ReelMotionState.Locked
+                    && _reels.All(r => r.MorphT >= 1.0 || r.RemoveWhenMorphed))
+                {
+                    _developerPhase = DeveloperPhase.Showing;
+                    _developerPhaseElapsed = 0.0;
+                    _celebrationT = 0.0;
+                    DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.RollBackSpinning:
+            {
+                _developerRollBackElapsed += dt;
+                List<ReelColumn> active = GetActiveReels();
+
+                if (!_developerRollBackStopTriggered && _developerRollBackElapsed >= SlotReelPhysics.DeveloperRollBackSpinDuration)
+                {
+                    _developerRollBackStopTriggered = true;
+                    for (int i = 0; i < active.Count; i++)
+                    {
+                        active[i].StopDelay = i * 0.14;
+                    }
+                }
+
+                if (_developerRollBackStopTriggered
+                    && active.All(r => r.State == ReelMotionState.Locked && r.MorphT >= 1.0)
+                    && _reels.All(r => !r.RemoveWhenMorphed))
+                {
+                    bool wasEmpty = _developerRollBackEmpty;
+                    ClearDeveloperState();
+                    _celebrationT = 0.0;
+                    DeveloperRollBackCompleted?.Invoke(this, wasEmpty);
+                }
+
+                break;
+            }
+
+            case DeveloperPhase.RollBackEmptyFading:
+            {
+                if (_reels.Count == 0)
+                {
+                    ClearDeveloperState();
+                    DeveloperRollBackCompleted?.Invoke(this, true);
+                }
+
+                break;
+            }
         }
     }
 
@@ -1285,8 +1836,8 @@ public sealed class SlotReelPresenter : Grid
             : Math.Max(4.5, r.CruiseSpeed * 0.65);
         int targetIdx = SlotReelPhysics.ChooseNameStopTargetCell(r.Pos, v0);
         r.Strip[targetIdx] = r.TargetChar;
-        r.Strip[targetIdx - 1] = PickPoolChar(r.PoolIndex, r.TargetChar);
-        r.Strip[targetIdx + 1] = PickPoolChar(r.PoolIndex, r.TargetChar);
+        r.Strip[targetIdx - 1] = PickCharForColumn(r, r.TargetChar);
+        r.Strip[targetIdx + 1] = PickCharForColumn(r, r.TargetChar);
 
         (double a, double b, _) = SlotReelPhysics.ComputeSpringCoefficients(r.Pos, v0, targetIdx);
         r.State = ReelMotionState.Decelerating;
@@ -1320,12 +1871,15 @@ public sealed class SlotReelPresenter : Grid
         double toOpacity,
         double duration,
         bool removeWhenDone,
-        MorphRole role)
+        MorphRole role,
+        double? toBaseScale = null)
     {
         r.FromX = r.X;
         r.ToX = toX;
         r.FromOpacity = r.Opacity;
         r.ToOpacity = toOpacity;
+        r.FromBaseScale = r.BaseScale;
+        r.ToBaseScale = toBaseScale ?? r.BaseScale;
         r.MorphT = 0.0;
         r.MorphDuration = Math.Max(0.05, duration);
         r.RemoveWhenMorphed = removeWhenDone;
@@ -1348,6 +1902,7 @@ public sealed class SlotReelPresenter : Grid
             {
                 double k = SlotReelPhysics.MagneticMergeEase(p);
                 r.X = r.FromX + (r.ToX - r.FromX) * k;
+                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
                 double blend = SlotReelPhysics.Smoothstep(0.38, 0.92, p);
                 r.Opacity = r.FromOpacity * (1.0 - blend);
                 r.ScaleX = 1.0 - 0.18 * blend;
@@ -1358,6 +1913,7 @@ public sealed class SlotReelPresenter : Grid
             {
                 double k = SlotReelPhysics.MagneticMergeEase(p);
                 r.X = r.FromX + (r.ToX - r.FromX) * k;
+                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
                 double blend = SlotReelPhysics.Smoothstep(0.38, 0.92, p);
                 r.Opacity = 1.0 - 0.22 * Math.Sin(Math.PI * blend);
                 double swellP = SlotReelPhysics.Clamp01((p - 0.68) / 0.32);
@@ -1370,6 +1926,7 @@ public sealed class SlotReelPresenter : Grid
             {
                 double k = SlotReelPhysics.FissionEase(p);
                 r.X = r.FromX + (r.ToX - r.FromX) * k;
+                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
                 double swellP = SlotReelPhysics.Clamp01(p / 0.28);
                 double swell = Math.Sin(Math.PI * swellP) * 0.075;
                 double blend = SlotReelPhysics.Smoothstep(0.06, 0.56, p);
@@ -1382,6 +1939,7 @@ public sealed class SlotReelPresenter : Grid
             {
                 double k = SlotReelPhysics.FissionEase(p);
                 r.X = r.FromX + (r.ToX - r.FromX) * k;
+                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
                 double blend = SlotReelPhysics.Smoothstep(0.06, 0.58, p);
                 r.Opacity = blend;
                 r.ScaleX = 0.82 + 0.18 * blend;
@@ -1392,6 +1950,7 @@ public sealed class SlotReelPresenter : Grid
             {
                 double k = SlotReelPhysics.MagneticMergeEase(p);
                 r.X = r.FromX + (r.ToX - r.FromX) * k;
+                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
                 r.Opacity = r.FromOpacity + (r.ToOpacity - r.FromOpacity) * k;
                 r.ScaleX = 1.0;
                 r.ScaleY = 1.0;
@@ -1402,6 +1961,7 @@ public sealed class SlotReelPresenter : Grid
         if (r.MorphT >= 1.0)
         {
             r.X = r.ToX;
+            r.BaseScale = r.ToBaseScale;
             r.ScaleX = 1.0;
             r.ScaleY = 1.0;
             r.Opacity = r.ToOpacity;
@@ -1441,9 +2001,9 @@ public sealed class SlotReelPresenter : Grid
                 Canvas.SetLeft(r.Root, targetLeft);
             }
 
-            r.Transform.TranslateX = r.X * groupScale;
-            r.Transform.ScaleX = r.ScaleX * groupScale;
-            r.Transform.ScaleY = r.ScaleY * groupScale;
+            r.Transform.TranslateX = (r.X + r.ImpactOffsetX) * groupScale;
+            r.Transform.ScaleX = r.BaseScale * r.ScaleX * r.ImpactScaleX * groupScale;
+            r.Transform.ScaleY = r.BaseScale * r.ScaleY * r.ImpactScaleY * groupScale;
             double rootOpacity = SlotReelPhysics.Clamp01(r.Opacity);
             if (Math.Abs(r.Root.Opacity - rootOpacity) > 0.001)
             {
@@ -1659,11 +2219,28 @@ public sealed class SlotReelPresenter : Grid
         if (!reel.Strip.TryGetValue(idx, out string? value))
         {
             reel.Strip.TryGetValue(idx - 1, out string? prev);
-            value = PickPoolChar(reel.PoolIndex, prev ?? string.Empty);
+            value = PickCharForColumn(reel, prev ?? string.Empty);
             reel.Strip[idx] = value;
         }
 
         return value;
+    }
+
+    private string PickCharForColumn(ReelColumn reel, string avoid)
+    {
+        if (reel.CustomStripChars is { Count: > 0 } custom)
+        {
+            int index = _random.Next(custom.Count);
+            string candidate = custom[index];
+            if (candidate == avoid && custom.Count > 1)
+            {
+                candidate = custom[(index + 1 + _random.Next(custom.Count - 1)) % custom.Count];
+            }
+
+            return candidate;
+        }
+
+        return PickPoolChar(reel.PoolIndex, avoid);
     }
 
     private static void PruneStrip(ReelColumn reel)

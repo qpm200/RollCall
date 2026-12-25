@@ -41,7 +41,7 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.1.1";
+    public const string AppVersion = "3.3.0";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";

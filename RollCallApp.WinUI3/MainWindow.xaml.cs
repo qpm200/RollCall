@@ -18,12 +18,12 @@ public sealed partial class MainWindow : Window
 {
     private const int WindowWidthDip = 500;
     private const int WindowHeightDip = 184;
-    private const string HomepageUrl = "http://hi.baidu.com/penglaoshi";
+    private const string HomepageUrl = "https://github.com/qpm200";
     private const string InitialDisplayText = "准备点名";
     private const string DefaultWindowTitle = "随机点名助手";
-    // 手动五连点开关已按需求暂时停用（彩蛋由上课时间表自动开关），恢复时取消下面两行注释。
-    // private const int HiddenEasterEggToggleTaps = 5;
-    // private static readonly TimeSpan HiddenEasterEggToggleWindow = TimeSpan.FromSeconds(3);
+    private const string DeveloperEasterEggDisplayText = "开发者：陈消元";
+    private const int DeveloperEasterEggTapCount = 5;
+    private static readonly TimeSpan DeveloperEasterEggTapWindow = TimeSpan.FromSeconds(3);
 
     private enum ActionButtonVisualState
     {
@@ -55,6 +55,8 @@ public sealed partial class MainWindow : Window
     private bool _alwaysOnTop = true;
     private volatile bool _reelAnimationEnabled = true;
     private volatile bool _isRevealing;
+    private bool _isDeveloperAnimating;
+    private bool _isDeveloperShowing;
     private long _drawGeneration;
     private bool _isSecondaryWindowOpen;
     private Window? _activeChildWindow;
@@ -64,8 +66,8 @@ public sealed partial class MainWindow : Window
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
-    // 手动五连点开关已按需求暂时停用，彩蛋改由 ChenEasterEggSchedule 时间表静默驱动。
-    // private readonly List<DateTime> _hiddenEasterEggTapTimestampsUtc = new List<DateTime>();
+    private readonly List<DateTime> _developerTapTimestampsUtc = [];
+    private DispatcherTimer? _developerHoldTimer;
     private DispatcherTimer? _easterEggScheduleTimer;
 
     public MainWindow(
@@ -114,6 +116,8 @@ public sealed partial class MainWindow : Window
 
         ReelPresenter.ConfigureNameDrawMode();
         ReelPresenter.RevealCompleted += OnReelRevealCompleted;
+        ReelPresenter.DeveloperChoreographyCompleted += OnDeveloperChoreographyCompleted;
+        ReelPresenter.DeveloperRollBackCompleted += OnDeveloperRollBackCompleted;
 
         var app = (App)Application.Current;
         app.ThemeChanged += OnAppThemeChanged;
@@ -237,6 +241,18 @@ public sealed partial class MainWindow : Window
                     DisplayNameText.Visibility = Visibility.Visible;
                 }
             }
+            else if (_isDeveloperAnimating || _isDeveloperShowing)
+            {
+                if (!ShouldUseReelAnimation)
+                {
+                    StopDeveloperHoldTimer();
+                    _isDeveloperAnimating = false;
+                    _isDeveloperShowing = true;
+                    ShowStaticDisplay(DeveloperEasterEggDisplayText);
+                    UpdateActionButtonState(ActionButtonVisualState.Ready);
+                    StartDeveloperHoldTimer();
+                }
+            }
             else if (!_isRevealing)
             {
                 ShowStaticDisplay(_currentDisplayName, isEmptyState: _rollService.NameCount == 0 && _currentDisplayName == "暂无可抽");
@@ -263,7 +279,7 @@ public sealed partial class MainWindow : Window
 
         var homepageItem = new MenuFlyoutItem
         {
-            Text = "作者主页",
+            Text = "作者 GitHub",
             Icon = new FontIcon { Glyph = "\uE8A7" }
         };
         homepageItem.Click += OnHomepageClick;
@@ -438,6 +454,7 @@ public sealed partial class MainWindow : Window
     {
         _currentDisplayName = text;
         DisplayNameText.Text = text;
+        DisplayNameText.FontSize = string.Equals(text, DeveloperEasterEggDisplayText, StringComparison.Ordinal) ? 27 : 35;
 
         if (isEmptyState)
         {
@@ -533,28 +550,164 @@ public sealed partial class MainWindow : Window
         ToggleRolling();
     }
 
-    // 手动开关（连点名字卡片 5 次切换彩蛋）已按需求暂时注释停用。
-    // 彩蛋现在完全由 ChenEasterEggSchedule 的上课时段时间表驱动，见 ApplyChenEasterEggScheduleFromClock。
+    // 连点名字卡片 5 次（3 秒内）触发纯展示「开发者：陈消元」特殊抽取；不影响任何动态权重与统计。
     private void OnNameCardTapped(object sender, TappedRoutedEventArgs e)
     {
-        // if (_isClosed || _rollService is not IRollCallStatsProvider statsProvider)
-        // {
-        //     return;
-        // }
-        //
-        // DateTime nowUtc = DateTime.UtcNow;
-        // _hiddenEasterEggTapTimestampsUtc.RemoveAll(t => nowUtc - t > HiddenEasterEggToggleWindow);
-        // _hiddenEasterEggTapTimestampsUtc.Add(nowUtc);
-        //
-        // if (_hiddenEasterEggTapTimestampsUtc.Count < HiddenEasterEggToggleTaps)
-        // {
-        //     return;
-        // }
-        //
-        // _hiddenEasterEggTapTimestampsUtc.Clear();
-        // bool enabled = statsProvider.ToggleChenEasterEgg();
-        // SaveWeightStateWithFallback();
-        // ShowEasterEggToggleNotice(enabled);
+        if (_isClosed || _isSecondaryWindowOpen || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        {
+            return;
+        }
+
+        if (_isDeveloperShowing)
+        {
+            BeginDeveloperRollBack();
+            return;
+        }
+
+        DateTime nowUtc = DateTime.UtcNow;
+        _developerTapTimestampsUtc.RemoveAll(t => nowUtc - t > DeveloperEasterEggTapWindow);
+        _developerTapTimestampsUtc.Add(nowUtc);
+
+        if (_developerTapTimestampsUtc.Count < DeveloperEasterEggTapCount)
+        {
+            return;
+        }
+
+        _developerTapTimestampsUtc.Clear();
+        StartDeveloperEasterEgg();
+    }
+
+    private void StartDeveloperEasterEgg()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        StopDeveloperHoldTimer();
+        _developerTapTimestampsUtc.Clear();
+
+        if (ShouldUseReelAnimation)
+        {
+            _isDeveloperAnimating = true;
+            _isDeveloperShowing = false;
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            UpdateActionButtonState(ActionButtonVisualState.Revealing);
+            ReelPresenter.StartDeveloperEasterEgg();
+        }
+        else
+        {
+            _isDeveloperAnimating = false;
+            _isDeveloperShowing = true;
+            ShowStaticDisplay(DeveloperEasterEggDisplayText);
+            UpdateActionButtonState(ActionButtonVisualState.Ready);
+            StartDeveloperHoldTimer();
+        }
+    }
+
+    private void OnDeveloperChoreographyCompleted(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        _isDeveloperAnimating = false;
+        _isDeveloperShowing = true;
+        _currentDisplayName = DeveloperEasterEggDisplayText;
+        DisplayNameText.Text = DeveloperEasterEggDisplayText;
+        _developerTapTimestampsUtc.Clear();
+        UpdateActionButtonState(ActionButtonVisualState.Ready);
+        StartDeveloperHoldTimer();
+    }
+
+    private void StartDeveloperHoldTimer()
+    {
+        StopDeveloperHoldTimer();
+        _developerHoldTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(Motion.SlotReelPhysics.DeveloperHoldDurationSeconds)
+        };
+        _developerHoldTimer.Tick += OnDeveloperHoldTimerTick;
+        _developerHoldTimer.Start();
+    }
+
+    private void StopDeveloperHoldTimer()
+    {
+        if (_developerHoldTimer is null)
+        {
+            return;
+        }
+
+        _developerHoldTimer.Stop();
+        _developerHoldTimer.Tick -= OnDeveloperHoldTimerTick;
+        _developerHoldTimer = null;
+    }
+
+    private void OnDeveloperHoldTimerTick(object? sender, object e)
+    {
+        StopDeveloperHoldTimer();
+        if (_isClosed || !_isDeveloperShowing)
+        {
+            return;
+        }
+
+        BeginDeveloperRollBack();
+    }
+
+    private void BeginDeveloperRollBack()
+    {
+        StopDeveloperHoldTimer();
+        if (_isClosed || !_isDeveloperShowing)
+        {
+            return;
+        }
+
+        _isDeveloperShowing = false;
+        _developerTapTimestampsUtc.Clear();
+        bool isEmpty = _rollService.NameCount == 0;
+        string targetText = isEmpty ? "暂无可抽" : InitialDisplayText;
+
+        if (ShouldUseReelAnimation && ReelPresenter.IsDeveloperShowing)
+        {
+            _isDeveloperAnimating = true;
+            UpdateActionButtonState(ActionButtonVisualState.Revealing);
+            ReelPresenter.StartDeveloperRollBack(InitialDisplayText, returnToEmptyState: isEmpty);
+        }
+        else
+        {
+            ShowStaticDisplay(targetText, isEmptyState: isEmpty);
+            UpdateActionButtonState(ActionButtonVisualState.Ready);
+        }
+    }
+
+    private void OnDeveloperRollBackCompleted(object? sender, bool returnToEmpty)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        _isDeveloperAnimating = false;
+        _isDeveloperShowing = false;
+        bool isEmpty = _rollService.NameCount == 0 || returnToEmpty;
+        if (isEmpty)
+        {
+            ShowStaticDisplay("暂无可抽", isEmptyState: true);
+        }
+        else
+        {
+            _currentDisplayName = InitialDisplayText;
+            DisplayNameText.Text = InitialDisplayText;
+            DisplayNameText.FontSize = 35;
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+        }
+
+        UpdateActionButtonState(ActionButtonVisualState.Ready);
     }
 
     /// <summary>
@@ -634,7 +787,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key == VirtualKey.Space && e.OriginalSource is not Button)
         {
-            if (!_isRevealing)
+            if (!_isRevealing && !_isDeveloperAnimating)
             {
                 ToggleRolling();
             }
@@ -645,9 +798,18 @@ public sealed partial class MainWindow : Window
 
     private void ToggleRolling()
     {
-        if (_isRevealing)
+        if (_isRevealing || _isDeveloperAnimating)
         {
             return;
+        }
+
+        bool exitingDeveloperShow = _isDeveloperShowing;
+        if (exitingDeveloperShow)
+        {
+            StopDeveloperHoldTimer();
+            _isDeveloperShowing = false;
+            _developerTapTimestampsUtc.Clear();
+            DisplayNameText.FontSize = 35;
         }
 
         if (_rollService.IsRolling)
@@ -687,11 +849,16 @@ public sealed partial class MainWindow : Window
 
         if (_rollService.NameCount == 0)
         {
+            if (exitingDeveloperShow)
+            {
+                ReelPresenter.CancelDeveloperEasterEgg();
+            }
+
             _ = ShowEmptyRosterAlertAsync();
             return;
         }
 
-        _preRollDisplayName = _currentDisplayName;
+        _preRollDisplayName = exitingDeveloperShow ? InitialDisplayText : _currentDisplayName;
         Interlocked.Increment(ref _drawGeneration);
         if (ShouldUseReelAnimation)
         {
@@ -704,6 +871,11 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            if (exitingDeveloperShow)
+            {
+                ReelPresenter.CancelDeveloperEasterEgg();
+            }
+
             _rollService.StartRolling();
             UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
         }
@@ -711,6 +883,12 @@ public sealed partial class MainWindow : Window
 
     private void CancelActiveAnimationAndFinalize()
     {
+        StopDeveloperHoldTimer();
+        bool wasDeveloperActive = _isDeveloperAnimating || _isDeveloperShowing || ReelPresenter.IsDeveloperChoreographyActive;
+        _isDeveloperAnimating = false;
+        _isDeveloperShowing = false;
+        _developerTapTimestampsUtc.Clear();
+
         bool abortedMidSpin = false;
         if (_rollService.IsRolling)
         {
@@ -720,7 +898,14 @@ public sealed partial class MainWindow : Window
 
         Interlocked.Increment(ref _drawGeneration);
 
-        if (abortedMidSpin)
+        if (wasDeveloperActive)
+        {
+            _isRevealing = false;
+            bool isEmpty = _rollService.NameCount == 0;
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ShowStaticDisplay(isEmpty ? "暂无可抽" : InitialDisplayText, isEmptyState: isEmpty);
+        }
+        else if (abortedMidSpin)
         {
             _isRevealing = false;
             string restored = string.IsNullOrWhiteSpace(_preRollDisplayName) ? InitialDisplayText : _preRollDisplayName;
@@ -1124,9 +1309,14 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        StopDeveloperHoldTimer();
         _easterEggScheduleTimer?.Stop();
         _isRevealing = false;
+        _isDeveloperAnimating = false;
+        _isDeveloperShowing = false;
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
+        ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
+        ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
         ReelPresenter.ForceCompleteTo(string.Empty);
         _activeChildWindow?.Close();
         _activeChildWindow = null;

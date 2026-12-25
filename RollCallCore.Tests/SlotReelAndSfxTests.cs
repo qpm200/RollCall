@@ -155,6 +155,62 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
+        public void SlotReelPhysics_DeveloperCollisionGeometryAndImpactDeformationAreBoundedAndSymmetric()
+        {
+            // Pre-impact 6 slots ("开发者" + "陈消元") are flush & symmetric around x = 0
+            double[] pre = SlotReelPhysics.ComputeDeveloperPreImpactXs();
+            Assert.Equal(6, pre.Length);
+            Assert.Equal(0.0, pre[0] + pre[5], 6);
+            Assert.Equal(SlotReelPhysics.DeveloperCharSlotWidth, pre[3] - pre[2], 6);
+
+            // Final 7 slots ("开发者：陈消元") have centered colon at 0 and fit comfortably inside 300 DIP card
+            double[] finalXs = SlotReelPhysics.ComputeDeveloperFinalXs();
+            Assert.Equal(7, finalXs.Length);
+            Assert.Equal(0.0, finalXs[3], 6);
+            Assert.Equal(0.0, finalXs[0] + finalXs[6], 6);
+            double totalWidth = (finalXs[6] + SlotReelPhysics.DeveloperCharSlotWidth / 2.0)
+                - (finalXs[0] - SlotReelPhysics.DeveloperCharSlotWidth / 2.0);
+            Assert.Equal(276.0, totalWidth, 6);
+            Assert.True(finalXs[2] < pre[2] && finalXs[4] > pre[3]);
+
+            // Slide-in ease is fast-to-slow (strictly monotonic, concave: value at 0.3 > 0.65)
+            Assert.Equal(0.0, SlotReelPhysics.EvaluateSlideInEase(0.0), 6);
+            Assert.Equal(1.0, SlotReelPhysics.EvaluateSlideInEase(1.0), 6);
+            Assert.True(SlotReelPhysics.EvaluateSlideInEase(0.3) > 0.65);
+            double prevEase = 0.0;
+            for (int i = 1; i <= 20; i++)
+            {
+                double cur = SlotReelPhysics.EvaluateSlideInEase(i / 20.0);
+                Assert.True(cur >= prevEase - 1e-6);
+                prevEase = cur;
+            }
+
+            // Impact deformation starts neutral at t <= 0, squashes horizontally & stretches vertically on hit, and settles
+            var atZero = SlotReelPhysics.EvaluateImpactDeformation(0.0, -14.0, 0.145);
+            Assert.Equal(0.0, atZero.OffsetX, 6);
+            Assert.Equal(1.0, atZero.ScaleX, 6);
+            Assert.Equal(1.0, atZero.ScaleY, 6);
+
+            var atPeak = SlotReelPhysics.EvaluateImpactDeformation(0.055, -14.0, 0.145);
+            Assert.True(atPeak.OffsetX < -2.0);
+            Assert.True(atPeak.ScaleX < 0.96);
+            Assert.True(atPeak.ScaleY > 1.02);
+
+            var atRebound = SlotReelPhysics.EvaluateImpactDeformation(0.18, -14.0, 0.145);
+            Assert.True(atRebound.OffsetX > 0.0);
+            Assert.True(atRebound.ScaleX > 1.0);
+
+            var settled = SlotReelPhysics.EvaluateImpactDeformation(1.5, -14.0, 0.145);
+            Assert.Equal(0.0, settled.OffsetX, 4);
+            Assert.Equal(1.0, settled.ScaleX, 4);
+            Assert.Equal(1.0, settled.ScaleY, 4);
+
+            // NaN / invalid inputs stay finite
+            var safeNan = SlotReelPhysics.EvaluateImpactDeformation(double.NaN, double.PositiveInfinity, double.NaN);
+            Assert.False(double.IsNaN(safeNan.OffsetX) || double.IsNaN(safeNan.ScaleX) || double.IsNaN(safeNan.ScaleY));
+        }
+
+        [Fact]
         public void SfxOverlay_RejectsTamperedPayloadSha256()
         {
             string workDir = Path.Combine(Path.GetTempPath(), "rollcall-sfx-tamper-" + Guid.NewGuid().ToString("N"));

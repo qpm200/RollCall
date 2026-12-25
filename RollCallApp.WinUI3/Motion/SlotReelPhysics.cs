@@ -37,6 +37,23 @@ public static class SlotReelPhysics
     public const double GroupBounceDuration = 0.34;
     public const double GroupBouncePeak = 0.045;
 
+    // Developer easter egg ("开发者：陈消元") 7-slot compact geometry & collision choreography timing
+    public const double DeveloperCompactScale = 29.0 / 35.0;
+    public const double DeveloperCharSlotWidth = 42.0;
+    public const double DeveloperColonSlotWidth = 24.0;
+    public const double DeveloperDrawSpinDuration = 0.96;
+    public const double DeveloperPauseBeforeShiftDuration = 0.22;
+    public const double DeveloperShiftLeftDuration = 0.28;
+    public const double DeveloperSlideInDelay = 0.08;
+    public const double DeveloperSlideInDuration = 0.36;
+    public const double DeveloperSlideStartOffset = 230.0;
+    public const double DeveloperImpactSettleDuration = 0.42;
+    public const double DeveloperSeparateDuration = 0.36;
+    public const double DeveloperColonAppearDelay = 0.10;
+    public const double DeveloperColonRollDuration = 0.26;
+    public const double DeveloperHoldDurationSeconds = 5.0;
+    public const double DeveloperRollBackSpinDuration = 0.56;
+
     public static readonly double[] CruiseSpeeds = new[] { 13.2, 14.5, 12.7, 13.9 };
 
     public static double Clamp01(double value) => value <= 0.0 ? 0.0 : (value >= 1.0 ? 1.0 : value);
@@ -216,4 +233,84 @@ public static class SlotReelPhysics
         double norm = Math.Abs(offsetY) / halfViewportHeight;
         return 1.0 - Smoothstep(0.52, 0.98, norm);
     }
+
+    /// <summary>
+    /// Fast-to-slow deceleration ease for the incoming "陈消元" group sliding in from the right.
+    /// </summary>
+    public static double EvaluateSlideInEase(double t)
+    {
+        double clamped = Clamp01(IsFiniteNumber(t) ? t : 0.0);
+        return CubicBezier(clamped, 0.08, 0.96, 0.18, 1.0);
+    }
+
+    /// <summary>
+    /// 6 contiguous compact slots: "开发者" [-105,-63,-21] touching "陈消元" [21,63,105] flush at x = 0.
+    /// </summary>
+    public static double[] ComputeDeveloperPreImpactXs()
+    {
+        return ComputeCenteredSlotPositions(new[]
+        {
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth
+        });
+    }
+
+    /// <summary>
+    /// 7 final centered slots ("开发者：陈消元") with narrow 24 DIP colon slot at center (total width 276 DIP).
+    /// </summary>
+    public static double[] ComputeDeveloperFinalXs()
+    {
+        return ComputeCenteredSlotPositions(new[]
+        {
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperColonSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth,
+            DeveloperCharSlotWidth
+        });
+    }
+
+    /// <summary>
+    /// Underdamped elastic impact squash-and-stretch and recoil impulse response.
+    /// Starts at neutral (0, 1, 1) at t = 0 so collision contact transitions C0-continuously,
+    /// compresses horizontally / elongates vertically, rebounds past neutral, and settles cleanly.
+    /// </summary>
+    public static (double OffsetX, double ScaleX, double ScaleY) EvaluateImpactDeformation(
+        double elapsedSeconds,
+        double peakRecoilX,
+        double peakSquash,
+        double decayRate = 9.0,
+        double angularFreq = 26.0)
+    {
+        double safeT = IsFiniteNumber(elapsedSeconds) ? elapsedSeconds : 0.0;
+        if (safeT <= 0.0)
+        {
+            return (0.0, 1.0, 1.0);
+        }
+
+        double safeDecay = IsFiniteNumber(decayRate) ? Math.Max(1.0, decayRate) : 9.0;
+        double safeFreq = IsFiniteNumber(angularFreq) ? Math.Max(1.0, angularFreq) : 26.0;
+        double safeRecoil = IsFiniteNumber(peakRecoilX) ? Math.Max(-80.0, Math.Min(80.0, peakRecoilX)) : 0.0;
+        double safeSquash = IsFiniteNumber(peakSquash) ? Math.Max(0.0, Math.Min(0.35, peakSquash)) : 0.0;
+
+        double env = Math.Exp(-safeDecay * safeT);
+        if (env < 1e-4)
+        {
+            return (0.0, 1.0, 1.0);
+        }
+
+        double wave = env * Math.Sin(safeFreq * safeT);
+        double offsetX = safeRecoil * wave;
+        double squash = safeSquash * wave;
+        double scaleX = Math.Max(0.65, Math.Min(1.35, 1.0 - squash));
+        double scaleY = Math.Max(0.70, Math.Min(1.35, 1.0 + squash * 0.68));
+        return (offsetX, scaleX, scaleY);
+    }
 }
+
