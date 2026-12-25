@@ -9,7 +9,7 @@ namespace RollCallCore.Tests
     public class ChenEasterEggMergeTests
     {
         [Fact]
-        public void ChenAntiRepeatExemptionWindow_ExemptsRecent5AndRestoresNormalRulesWhenDisabled()
+        public void ChenAntiRepeatExemptionWindow_NoLongerGrantsPoolPrivilegesAndStaysSymmetricWhenDisabled()
         {
             Assert.Equal(5, DynamicWeightEngine.ChenAntiRepeatExemptionWindow);
 
@@ -37,15 +37,18 @@ namespace RollCallCore.Tests
             });
 
             string[] candidates = { "陈文俊", "张三", "李四" };
+
+            // Inside the post-hit window he is just an ordinary candidate, so the hard
+            // anti-repeat rule zeroes him out exactly like it would for anyone else.
             CandidateProbability[] on = engine.ComputePoolProbabilities(candidates, timeSeed: 777L);
             var onByName = on.ToDictionary(p => p.Name, StringComparer.Ordinal);
 
             Assert.True(engine.IsChenEasterEggEnabled);
-            Assert.Equal(1.0, onByName["陈文俊"].CooldownFactor, 12);
-            Assert.True(onByName["陈文俊"].FinalProbability > 0.0,
-                "Chen should bypass hard anti-repeat while the easter egg is enabled");
+            Assert.Equal(0.0, onByName["陈文俊"].CooldownFactor, 12);
+            Assert.Equal(0.0, onByName["陈文俊"].FinalProbability, 12);
             Assert.Equal(1.0, on.Sum(p => p.FinalProbability), 10);
 
+            // Disabling the easter egg yields the very same numbers: no hidden privilege.
             engine.SetChenEasterEggEnabled(false);
             CandidateProbability[] off = engine.ComputePoolProbabilities(candidates, timeSeed: 777L);
             var offByName = off.ToDictionary(p => p.Name, StringComparer.Ordinal);
@@ -53,6 +56,8 @@ namespace RollCallCore.Tests
             Assert.Equal(0.0, offByName["陈文俊"].CooldownFactor, 12);
             Assert.Equal(0.0, offByName["陈文俊"].FinalProbability, 12);
 
+            // Even once his window has elapsed he uses the plain smooth cooldown curve,
+            // i.e. he is no longer exempt from suppression: gap = 5 -> 1 - 0.70 * 0.82^4.
             engine.SetChenEasterEggEnabled(true);
             engine.ImportSnapshot(new DynamicWeightSnapshot
             {
@@ -81,7 +86,7 @@ namespace RollCallCore.Tests
 
             string hit = engine.SelectNext(roster, new SequenceRandom(0.01), t0);
             Assert.Equal("陈文俊", hit);
-            Assert.Equal(0.05, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
+            Assert.Equal(0.02, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
 
             engine.SetChenEasterEggEnabled(false);
             string pickedWhileOff = engine.SelectNext(roster, new SequenceRandom(0.01, 0.99), t0.AddMinutes(20));
@@ -89,13 +94,14 @@ namespace RollCallCore.Tests
 
             DynamicWeightSnapshot snap = engine.ExportSnapshot();
             Assert.Equal(0, snap.ChenState.ConsecutiveMisses);
-            Assert.Equal(0.05, snap.ChenState.CurrentProbability, 6);
+            Assert.Equal(0.02, snap.ChenState.CurrentProbability, 6);
             Assert.Equal(t0, snap.ChenState.LastHitUtc);
 
+            // Re-enabling does not fast-forward the 5-draw sit-out window, so he still stays out.
             engine.SetChenEasterEggEnabled(true);
-            string hitAgain = engine.SelectNext(roster, new SequenceRandom(0.01), t0.AddMinutes(25));
-            Assert.Equal("陈文俊", hitAgain);
-            Assert.Equal(0.05, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
+            string duringWindow = engine.SelectNext(roster, new SequenceRandom(0.0), t0.AddMinutes(25));
+            Assert.NotEqual("陈文俊", duringWindow);
+            Assert.Equal(0.02, engine.ExportSnapshot().ChenState.CurrentProbability, 6);
         }
 
         [Fact]
