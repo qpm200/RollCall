@@ -129,7 +129,7 @@ namespace RollCallCore
                     }
 
                     string trimmed = raw.Name.Trim();
-                    if (trimmed == "曾沛洋" || !seenNames.Add(trimmed))
+                    if (trimmed == "孙笑川" || !seenNames.Add(trimmed))
                     {
                         continue;
                     }
@@ -138,7 +138,7 @@ namespace RollCallCore
                 }
             }
 
-            bool hasActiveZeng = normalized.Any(e => !e.IsExcluded && e.Name == "孙笑川");
+            bool hasActiveZeng = normalized.Any(e => !e.IsExcluded && e.Name == "曾沛洋");
             bool hasAnyLuo = seenNames.Contains("罗宇豪");
             if (hasActiveZeng && !hasAnyLuo)
             {
