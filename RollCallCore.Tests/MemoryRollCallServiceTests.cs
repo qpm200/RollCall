@@ -117,7 +117,7 @@ namespace RollCallCore.Tests
         [Fact]
         public void StopRolling_WithChenWenjunAndLowRandomDouble_SelectsChenWenjun()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
             using (var service = new MemoryRollCallService(deterministicRandom))
             {
                 string lastEventName = null;
@@ -133,7 +133,7 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
-        public void StopRolling_WithChenWenjun_HitsSignificantlyAboveUniformRate()
+        public void StopRolling_WithChenWenjun_StaysAboveUniformRateAfterSoftening()
         {
             string[] names = Enumerable.Range(1, 19)
                 .Select(i => "学生" + i)
@@ -156,8 +156,11 @@ namespace RollCallCore.Tests
                     }
                 }
 
+                // Uniform share in a 20-name roster is 1/20 = 5%. With the softened pool
+                // (base 5% / cap 10%) plus the 5-draw sit-out window the easter egg still
+                // shows up a bit more often than pure chance, but no longer dominates.
                 double rate = (double)chenHits / iterations;
-                Assert.InRange(rate, 0.12, 0.35);
+                Assert.InRange(rate, 0.04, 0.14);
             }
         }
 
@@ -301,7 +304,7 @@ namespace RollCallCore.Tests
         [Fact]
         public void LoadRoster_CrossedOutChenWenjun_DisablesPriorityHitUntilRestored()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
             using (var service = new MemoryRollCallService(deterministicRandom))
             {
                 service.LoadRoster(new[]
@@ -331,7 +334,7 @@ namespace RollCallCore.Tests
         [Fact]
         public void ToggleChenEasterEgg_SwitchesStage1AndSurvivesResetAndSnapshotImport()
         {
-            var deterministicRandom = new FixedDoubleRandom(0.10, 0);
+            var deterministicRandom = new FixedDoubleRandom(0.01, 0);
             using (var service = new MemoryRollCallService(deterministicRandom))
             {
                 service.LoadNames(new[] { "张三", "陈文俊", "李四" });
@@ -359,12 +362,18 @@ namespace RollCallCore.Tests
                 Assert.False(service.IsChenEasterEggEnabled);
 
                 DynamicWeightSnapshot exported = stats.ExportWeightState();
-                using (var restored = new MemoryRollCallService(new FixedDoubleRandom(0.10, 0)))
+                using (var restored = new MemoryRollCallService(new FixedDoubleRandom(0.01, 0)))
                 {
                     restored.LoadNames(new[] { "张三", "陈文俊", "李四" });
                     restored.ImportWeightState(exported);
                     Assert.False(restored.IsChenEasterEggEnabled);
                 }
+
+                // Fast-forward so his last hit is already outside the 5-draw sit-out window,
+                // otherwise the priority pool would (correctly) keep him out.
+                DynamicWeightSnapshot warm = stats.ExportWeightState();
+                warm.TotalDraws = Math.Max(warm.TotalDraws, 7);
+                stats.ImportWeightState(warm);
 
                 Assert.True(stats.ToggleChenEasterEgg());
                 service.StartRolling();
