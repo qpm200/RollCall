@@ -27,5 +27,6 @@ namespace RollCallCore
         void ImportWeightState(DynamicWeightSnapshot snapshot);
         void ResetWeightState();
         bool ToggleChenEasterEgg();
+        void SetChenEasterEggEnabled(bool enabled);
     }
 }
