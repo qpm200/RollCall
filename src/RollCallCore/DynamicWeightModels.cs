@@ -104,7 +104,7 @@ namespace RollCallCore
 
     public sealed class DynamicWeightSnapshot
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3;
 
         public int Version { get; set; }
         public int TotalDraws { get; set; }
@@ -112,6 +112,7 @@ namespace RollCallCore
         public List<string> RecentDraws { get; set; }
         public ChenEasterEggState ChenState { get; set; }
         public LessonState LessonState { get; set; }
+        public ScenarioLearningState ScenarioState { get; set; }
         public double LearnedLessonDrawTarget { get; set; }
         public int CompletedLessonCount { get; set; }
         public List<StudentDrawRecord> Students { get; set; }
@@ -124,6 +125,7 @@ namespace RollCallCore
             RecentDraws = new List<string>();
             ChenState = new ChenEasterEggState();
             LessonState = new LessonState();
+            ScenarioState = new ScenarioLearningState();
             LearnedLessonDrawTarget = CwjDynamicWeightConfig.Default.DefaultLessonDrawTarget;
             CompletedLessonCount = 0;
             Students = new List<StudentDrawRecord>();

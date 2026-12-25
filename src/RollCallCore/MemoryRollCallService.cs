@@ -159,6 +159,7 @@ namespace RollCallCore
                 _names = activeNames;
                 _currentName = string.Empty;
                 _weightEngine.SyncRosterStudents(activeNames);
+                _weightEngine.UpdateRosterContext(activeNames.Count, normalized.Count);
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
@@ -176,6 +177,7 @@ namespace RollCallCore
                 _names = activeNames;
                 _currentName = string.Empty;
                 _weightEngine.SyncRosterStudents(activeNames);
+                _weightEngine.UpdateRosterContext(activeNames.Count, normalized.Count);
                 if (activeNames.Count == 0 && _isRolling)
                 {
                     _isRolling = false;
@@ -216,6 +218,7 @@ namespace RollCallCore
             {
                 _weightEngine.ImportSnapshot(snapshot);
                 _weightEngine.SyncRosterStudents(_names);
+                _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
             }
         }
 
@@ -225,6 +228,34 @@ namespace RollCallCore
             {
                 _weightEngine.Reset();
                 _weightEngine.SyncRosterStudents(_names);
+                _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
+            }
+        }
+
+        public DrawScenario CurrentScenario
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _weightEngine.CurrentScenario;
+                }
+            }
+        }
+
+        public void ResetScenarioLearning()
+        {
+            lock (_syncLock)
+            {
+                _weightEngine.ResetScenarioLearning();
+            }
+        }
+
+        public void NotifyRosterSelectionEdit(int activeCount, int totalRosterCount, bool usedExcludeAll)
+        {
+            lock (_syncLock)
+            {
+                _weightEngine.NotifyRosterSelectionEdit(activeCount, totalRosterCount, usedExcludeAll);
             }
         }
 

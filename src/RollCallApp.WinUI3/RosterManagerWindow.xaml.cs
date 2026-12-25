@@ -12,9 +12,9 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class RosterManagerWindow : Window
 {
-    private const int WindowWidthDip = 480;
+    private const int WindowWidthDip = 500;
     private const int WindowHeightDip = 640;
-    private const int MinWindowWidthDip = 420;
+    private const int MinWindowWidthDip = 460;
     private const int MinWindowHeightDip = 480;
 
     private readonly Window _owner;
@@ -24,6 +24,9 @@ public sealed partial class RosterManagerWindow : Window
     private readonly TaskCompletionSource<RosterEntry[]?> _tcs = new();
     private bool _resultSet;
     private bool _emptyStateIsSearch;
+    private bool _usedExcludeAll;
+
+    public bool UsedExcludeAll => _usedExcludeAll;
 
     public RosterManagerWindow(
         Window owner,
@@ -227,6 +230,22 @@ public sealed partial class RosterManagerWindow : Window
             item.IsExcluded = false;
         }
 
+        _usedExcludeAll = false;
+        UpdateStats();
+        if (OnlyExcludedToggle.IsChecked == true)
+        {
+            ApplyFilter();
+        }
+    }
+
+    private void OnExcludeAllClick(object sender, RoutedEventArgs e)
+    {
+        foreach (RosterItemViewModel item in _allItems)
+        {
+            item.IsExcluded = true;
+        }
+
+        _usedExcludeAll = true;
         UpdateStats();
         if (OnlyExcludedToggle.IsChecked == true)
         {
@@ -244,6 +263,7 @@ public sealed partial class RosterManagerWindow : Window
         ActiveCountText.Text = active.ToString();
         ExcludedCountText.Text = excluded.ToString();
         RestoreAllButton.IsEnabled = excluded > 0;
+        ExcludeAllButton.IsEnabled = active > 0;
     }
 
     private void OnOpenRosterFileLocationClick(object sender, RoutedEventArgs e)

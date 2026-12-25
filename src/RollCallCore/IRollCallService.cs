@@ -23,10 +23,13 @@ namespace RollCallCore
         int TotalDrawCount { get; }
         bool IsChenEasterEggEnabled { get; }
         string CurrentLessonId { get; }
+        DrawScenario CurrentScenario { get; }
         LeaderboardItem[] GetLeaderboard();
         DynamicWeightSnapshot ExportWeightState();
         void ImportWeightState(DynamicWeightSnapshot snapshot);
         void ResetWeightState();
+        void ResetScenarioLearning();
+        void NotifyRosterSelectionEdit(int activeCount, int totalRosterCount, bool usedExcludeAll);
         bool ToggleChenEasterEgg();
         void SetChenEasterEggEnabled(bool enabled);
         bool BeginLesson(string lessonId, int drawTarget = 0);

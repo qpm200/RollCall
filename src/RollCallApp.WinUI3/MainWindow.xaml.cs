@@ -1006,6 +1006,14 @@ public sealed partial class MainWindow : Window
             }
 
             _rollService.LoadRoster(updated);
+            if (_rollService is IRollCallStatsProvider statsProvider)
+            {
+                statsProvider.NotifyRosterSelectionEdit(
+                    _rollService.NameCount,
+                    _rollService.TotalRosterCount,
+                    managerWindow.UsedExcludeAll);
+            }
+
             RefreshReelPools();
             UpdateRosterCountBadge();
 
@@ -1026,6 +1034,7 @@ public sealed partial class MainWindow : Window
             }
 
             SaveRosterWithFallback(updated);
+            SaveWeightStateWithFallback();
         }
         finally
         {

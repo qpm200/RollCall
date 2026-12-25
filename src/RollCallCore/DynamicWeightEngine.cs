@@ -38,6 +38,10 @@ namespace RollCallCore
         private readonly Dictionary<string, StudentDrawRecord> _records =
             new Dictionary<string, StudentDrawRecord>(StringComparer.Ordinal);
         private readonly List<string> _recentDraws = new List<string>(RecentHistoryLimit);
+        private readonly AdaptiveScenarioRecognizer _scenarioRecognizer = new AdaptiveScenarioRecognizer();
+        private readonly Dictionary<string, int> _subsetCycleCounts =
+            new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly List<string> _burstRecentDraws = new List<string>(8);
         private readonly CwjDynamicWeightConfig _config;
         private ChenEasterEggState _chenState = new ChenEasterEggState();
         private LessonState _lessonState = new LessonState();
@@ -48,6 +52,8 @@ namespace RollCallCore
         private string _lastSelectedName = string.Empty;
         private int _strictCoverageTriggerCount;
         private int _strictCoverageFairnessBlockedCount;
+        private int _knownRosterTotalCount;
+        private string _activeSubsetSignature = string.Empty;
 
         public DynamicWeightEngine()
             : this(GenerateSessionSalt(), null)
@@ -77,10 +83,44 @@ namespace RollCallCore
         public int CompletedLessonCount => _completedLessonCount;
         public int StrictCoverageTriggerCount => _strictCoverageTriggerCount;
         public int StrictCoverageFairnessBlockedCount => _strictCoverageFairnessBlockedCount;
+        public DrawScenario CurrentScenario => _scenarioRecognizer.CurrentScenario;
 
         public LessonState GetLessonStateSnapshot()
         {
             return _lessonState.Clone();
+        }
+
+        public ScenarioLearningState GetScenarioLearningStateSnapshot()
+        {
+            return _scenarioRecognizer.ExportState();
+        }
+
+        public void UpdateRosterContext(int activeCount, int totalRosterCount)
+        {
+            int normalizedTotal = Math.Max(0, Math.Max(activeCount, totalRosterCount));
+            _knownRosterTotalCount = normalizedTotal;
+        }
+
+        public void NotifyRosterSelectionEdit(int activeCount, int totalRosterCount, bool usedExcludeAll)
+        {
+            int normalizedTotal = Math.Max(0, Math.Max(activeCount, totalRosterCount));
+            _knownRosterTotalCount = normalizedTotal;
+            _activeSubsetSignature = string.Empty;
+            _subsetCycleCounts.Clear();
+            _scenarioRecognizer.NotifyRosterEdit(activeCount, normalizedTotal, usedExcludeAll);
+        }
+
+        public void ResetScenarioLearning()
+        {
+            _scenarioRecognizer.ResetLearning();
+            _activeSubsetSignature = string.Empty;
+            _subsetCycleCounts.Clear();
+            _burstRecentDraws.Clear();
+        }
+
+        public ScenarioStrategyModulation EvaluateCurrentScenario(int activeCount, int totalRosterCount, DateTime nowUtc)
+        {
+            return _scenarioRecognizer.Evaluate(activeCount, Math.Max(activeCount, totalRosterCount), nowUtc);
         }
 
         public void SetChenEasterEggEnabled(bool enabled)
@@ -286,20 +326,31 @@ namespace RollCallCore
 
             SyncRosterStudents(uniqueActive);
             bool cwjPresent = seen.Contains(PriorityStudentName);
+            int effectiveTotal = Math.Max(uniqueActive.Count, _knownRosterTotalCount);
 
             if (uniqueActive.Count == 1)
             {
                 string only = uniqueActive[0];
                 RecordDraw(only, cwjPresent, nowUtc);
+                _scenarioRecognizer.ObserveDraw(1, effectiveTotal, nowUtc);
                 return only;
+            }
+
+            ScenarioStrategyModulation modulation = _scenarioRecognizer.Evaluate(uniqueActive.Count, effectiveTotal, nowUtc);
+            RefreshSubsetCycleState(uniqueActive);
+            if (_scenarioRecognizer.IsCalmPause(nowUtc))
+            {
+                _burstRecentDraws.Clear();
             }
 
             // Optional Mode B (conditional strict coverage on the final draw of a lesson).
             // Disabled by default (Mode A soft coverage is default). Short-term fairness and
-            // normal hard anti-repeat strictly take precedence over forced coverage.
+            // normal hard anti-repeat strictly take precedence over forced coverage, and
+            // non-Normal scenarios attenuate CWJ coverage intervention.
             if (_config.CwjStrictCoverage &&
                 _chenState.IsEnabled &&
                 cwjPresent &&
+                modulation.CwjCoverageScale >= 0.5 &&
                 _lessonState.IsActive &&
                 !_lessonState.CwjHasBeenSelected)
             {
@@ -314,6 +365,8 @@ namespace RollCallCore
                     {
                         _strictCoverageTriggerCount++;
                         RecordDraw(PriorityStudentName, cwjPresent, nowUtc);
+                        ScenarioStrategyModulation strictObs = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
+                        UpdateTransientScenarioTrackers(uniqueActive, PriorityStudentName, strictObs);
                         return PriorityStudentName;
                     }
 
@@ -323,7 +376,7 @@ namespace RollCallCore
 
             // Unified single-stage dynamic weight sampling across all active candidates
             long sessionDaySeed = ComputeSessionDaySeed(nowUtc);
-            CandidateProbability[] distribution = ComputePoolProbabilities(uniqueActive, sessionDaySeed);
+            CandidateProbability[] distribution = ComputePoolProbabilities(uniqueActive, sessionDaySeed, modulation);
 
             double sample = random.NextDouble();
             double cumulative = 0.0;
@@ -339,14 +392,28 @@ namespace RollCallCore
             }
 
             RecordDraw(winner, cwjPresent, nowUtc);
+            ScenarioStrategyModulation observed = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
+            UpdateTransientScenarioTrackers(uniqueActive, winner, observed);
             return winner;
         }
 
         /// <summary>
-        /// Computes the exact per-student dynamic probability breakdown for a unified candidate pool.
-        /// Pure read-only calculation (does not mutate engine state).
+        /// Computes the exact per-student dynamic probability breakdown for a unified candidate pool
+        /// under the baseline NormalClass strategy. Pure read-only calculation (does not mutate engine state).
         /// </summary>
         public CandidateProbability[] ComputePoolProbabilities(IList<string> candidates, long timeSeed)
+        {
+            return ComputePoolProbabilities(candidates, timeSeed, ScenarioStrategyModulation.NormalDefault);
+        }
+
+        /// <summary>
+        /// Computes the exact per-student dynamic probability breakdown for a unified candidate pool
+        /// with optional smooth scenario modulation. Pure read-only calculation (does not mutate engine state).
+        /// </summary>
+        public CandidateProbability[] ComputePoolProbabilities(
+            IList<string> candidates,
+            long timeSeed,
+            ScenarioStrategyModulation modulation)
         {
             if (candidates == null || candidates.Count == 0)
             {
@@ -362,8 +429,10 @@ namespace RollCallCore
                 };
             }
 
+            ScenarioStrategyModulation mod = modulation ?? ScenarioStrategyModulation.NormalDefault;
+
             double baseProb = 1.0 / m;
-            double maxAbsDelta = baseProb * PerturbationRatio;
+            double maxAbsDelta = baseProb * mod.EffectivePerturbationRatio;
             double[] deltas = GenerateNameBoundZeroSumPerturbations(candidates, maxAbsDelta, timeSeed);
 
             double[] effectiveCounts = new double[m];
@@ -393,7 +462,59 @@ namespace RollCallCore
                 if (!_lessonState.CwjHasBeenSelected)
                 {
                     double progress = ComputeEffectiveCoverageProgress();
-                    cwjCoverage = ComputeCoverageMultiplier(progress);
+                    double rawCoverage = ComputeCoverageMultiplier(progress);
+                    cwjCoverage = 1.0 + ((rawCoverage - 1.0) * mod.CwjCoverageScale);
+                }
+            }
+
+            // Local subset approximate no-replacement preparation
+            bool applySubsetLocal = mod.LocalSubsetPenaltyStrength > 0.0 &&
+                                    _subsetCycleCounts.Count > 0 &&
+                                    string.Equals(_activeSubsetSignature, ComputeSubsetSignature(candidates), StringComparison.Ordinal);
+            int minLocalCount = int.MaxValue;
+            if (applySubsetLocal)
+            {
+                for (int i = 0; i < m; i++)
+                {
+                    string lookup = (candidates[i] ?? string.Empty).Trim();
+                    int c;
+                    if (!_subsetCycleCounts.TryGetValue(lookup, out c))
+                    {
+                        c = 0;
+                    }
+
+                    if (c < minLocalCount)
+                    {
+                        minLocalCount = c;
+                    }
+                }
+
+                if (minLocalCount == int.MaxValue)
+                {
+                    minLocalCount = 0;
+                }
+            }
+
+            // Intra-burst repeat suppression preparation
+            bool applyBurstSuppression = mod.BurstRepeatPenaltyFactor < 0.999 && _burstRecentDraws.Count > 0;
+            HashSet<string> burstSet = null;
+            if (applyBurstSuppression)
+            {
+                burstSet = new HashSet<string>(_burstRecentDraws, StringComparer.Ordinal);
+                int unsuppressedEligible = 0;
+                for (int i = 0; i < m; i++)
+                {
+                    string lookup = (candidates[i] ?? string.Empty).Trim();
+                    bool isPrev = m > 1 && string.Equals(lookup, _lastSelectedName, StringComparison.Ordinal);
+                    if (!isPrev && !burstSet.Contains(lookup))
+                    {
+                        unsuppressedEligible++;
+                    }
+                }
+
+                if (unsuppressedEligible == 0)
+                {
+                    applyBurstSuppression = false;
                 }
             }
 
@@ -408,7 +529,7 @@ namespace RollCallCore
             for (int i = 0; i < m; i++)
             {
                 string name = (candidates[i] ?? string.Empty).Trim();
-                double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective);
+                double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective, mod.EffectiveBalanceBeta);
                 double cooldown;
                 double coverage = 1.0;
                 double fairness = 1.0;
@@ -428,8 +549,30 @@ namespace RollCallCore
                         fairness = cwjFairness;
                     }
 
+                    double localMultiplier = 1.0;
+                    if (applySubsetLocal)
+                    {
+                        int localCount;
+                        if (!_subsetCycleCounts.TryGetValue(name, out localCount))
+                        {
+                            localCount = 0;
+                        }
+
+                        int localExcess = Math.Max(0, localCount - minLocalCount);
+                        if (localExcess > 0)
+                        {
+                            localMultiplier = Math.Exp(-mod.LocalSubsetPenaltyStrength * localExcess);
+                        }
+                    }
+
+                    double burstMultiplier = 1.0;
+                    if (applyBurstSuppression && burstSet.Contains(name))
+                    {
+                        burstMultiplier = mod.BurstRepeatPenaltyFactor;
+                    }
+
                     double p0 = Math.Max(0.0, baseProb + deltas[i]);
-                    double w = p0 * balance * cooldown * coverage * fairness;
+                    double w = p0 * balance * cooldown * coverage * fairness * localMultiplier * burstMultiplier;
                     if (double.IsNaN(w) || double.IsInfinity(w) || w < 0.0)
                     {
                         w = 0.0;
@@ -830,6 +973,7 @@ namespace RollCallCore
                 RecentDraws = new List<string>(_recentDraws),
                 ChenState = _chenState.Clone(),
                 LessonState = _lessonState.Clone(),
+                ScenarioState = _scenarioRecognizer.ExportState(),
                 LearnedLessonDrawTarget = _learnedLessonDrawTarget,
                 CompletedLessonCount = _completedLessonCount,
                 Students = _records.Values
@@ -846,6 +990,10 @@ namespace RollCallCore
             _recentDraws.Clear();
             _chenState = new ChenEasterEggState();
             _lessonState = new LessonState();
+            _scenarioRecognizer.ResetLearning();
+            _activeSubsetSignature = string.Empty;
+            _subsetCycleCounts.Clear();
+            _burstRecentDraws.Clear();
             _learnedLessonDrawTarget = _config.DefaultLessonDrawTarget;
             _completedLessonCount = 0;
             _totalDraws = 0;
@@ -905,6 +1053,12 @@ namespace RollCallCore
                 _completedLessonCount = snapshot.CompletedLessonCount < 0 ? 0 : snapshot.CompletedLessonCount;
             }
 
+            // Migrate v2 -> v3 conservatively: preserve v2 state and load learned scenario prototypes if present.
+            if (snapshot.Version >= 3 && snapshot.ScenarioState != null)
+            {
+                _scenarioRecognizer.ImportState(snapshot.ScenarioState);
+            }
+
             if (snapshot.Students != null)
             {
                 foreach (StudentDrawRecord rec in snapshot.Students)
@@ -934,6 +1088,10 @@ namespace RollCallCore
 
             _records.Clear();
             _recentDraws.Clear();
+            _activeSubsetSignature = string.Empty;
+            _subsetCycleCounts.Clear();
+            _burstRecentDraws.Clear();
+            _scenarioRecognizer.ResetTransientCadence();
             _chenState = new ChenEasterEggState { IsEnabled = chenEnabled };
             _lessonState = new LessonState
             {
@@ -947,6 +1105,108 @@ namespace RollCallCore
             _lastSelectedName = string.Empty;
             _strictCoverageTriggerCount = 0;
             _strictCoverageFairnessBlockedCount = 0;
+        }
+
+        private void RefreshSubsetCycleState(IList<string> activeCandidates)
+        {
+            string signature = ComputeSubsetSignature(activeCandidates);
+            if (!string.Equals(_activeSubsetSignature, signature, StringComparison.Ordinal))
+            {
+                _activeSubsetSignature = signature;
+                _subsetCycleCounts.Clear();
+                return;
+            }
+
+            if (_subsetCycleCounts.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < activeCandidates.Count; i++)
+            {
+                string key = (activeCandidates[i] ?? string.Empty).Trim();
+                int count;
+                if (!_subsetCycleCounts.TryGetValue(key, out count) || count <= 0)
+                {
+                    return;
+                }
+            }
+
+            // Every member of the active subset has been picked at least once: start a new cycle.
+            _subsetCycleCounts.Clear();
+        }
+
+        private void UpdateTransientScenarioTrackers(
+            IList<string> activeCandidates,
+            string winner,
+            ScenarioStrategyModulation observed)
+        {
+            if (observed != null && observed.SmallPoolConfidence > 0.0)
+            {
+                string signature = ComputeSubsetSignature(activeCandidates);
+                if (!string.Equals(_activeSubsetSignature, signature, StringComparison.Ordinal))
+                {
+                    _activeSubsetSignature = signature;
+                    _subsetCycleCounts.Clear();
+                }
+
+                int current;
+                _subsetCycleCounts.TryGetValue(winner, out current);
+                _subsetCycleCounts[winner] = current + 1;
+
+                bool allCovered = true;
+                for (int i = 0; i < activeCandidates.Count; i++)
+                {
+                    string key = (activeCandidates[i] ?? string.Empty).Trim();
+                    int c;
+                    if (!_subsetCycleCounts.TryGetValue(key, out c) || c <= 0)
+                    {
+                        allCovered = false;
+                        break;
+                    }
+                }
+
+                if (allCovered)
+                {
+                    _subsetCycleCounts.Clear();
+                }
+            }
+
+            _burstRecentDraws.Remove(winner);
+            _burstRecentDraws.Insert(0, winner);
+            int burstCap = Math.Min(Math.Max(1, activeCandidates.Count - 1), 8);
+            while (_burstRecentDraws.Count > burstCap)
+            {
+                _burstRecentDraws.RemoveAt(_burstRecentDraws.Count - 1);
+            }
+        }
+
+        private static string ComputeSubsetSignature(IList<string> candidates)
+        {
+            if (candidates == null || candidates.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var unique = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<string>(candidates.Count);
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                string raw = candidates[i];
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                string trimmed = raw.Trim();
+                if (unique.Add(trimmed))
+                {
+                    list.Add(trimmed);
+                }
+            }
+
+            list.Sort(StringComparer.Ordinal);
+            return string.Join("\u001F", list.ToArray());
         }
 
         private void CommitCompletedLesson()
@@ -977,10 +1237,10 @@ namespace RollCallCore
             _completedLessonCount++;
         }
 
-        private static double ComputeBalanceMultiplier(double effectiveCount, double avgEffective)
+        private static double ComputeBalanceMultiplier(double effectiveCount, double avgEffective, double beta)
         {
             double diff = Clamp(effectiveCount - avgEffective, -MaxBalanceDeviation, MaxBalanceDeviation);
-            return Math.Exp(-BalanceStrengthBeta * diff);
+            return Math.Exp(-beta * diff);
         }
 
         private double ComputeCooldownFactor(string name)

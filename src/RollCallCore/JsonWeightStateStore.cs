@@ -108,6 +108,7 @@ namespace RollCallCore
                     if (loaded.RecentDraws == null) loaded.RecentDraws = new List<string>();
                     if (loaded.ChenState == null) loaded.ChenState = new ChenEasterEggState();
                     if (loaded.LessonState == null) loaded.LessonState = new LessonState();
+                    if (loaded.ScenarioState == null) loaded.ScenarioState = new ScenarioLearningState();
                     if (loaded.Students == null) loaded.Students = new List<StudentDrawRecord>();
                     snapshot = loaded;
                     return true;
@@ -266,6 +267,34 @@ namespace RollCallCore
                 sb.Append("  \"LearnedLessonDrawTarget\": ").Append(payload.LearnedLessonDrawTarget.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
                 sb.Append("  \"CompletedLessonCount\": ").Append(payload.CompletedLessonCount).AppendLine(",");
 
+                ScenarioLearningState sc = payload.ScenarioState ?? new ScenarioLearningState();
+                sb.AppendLine("  \"ScenarioState\": {");
+                sb.Append("    \"LearnedNormalIntervalSec\": ").Append(sc.LearnedNormalIntervalSec.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"LearnedBurstIntervalSec\": ").Append(sc.LearnedBurstIntervalSec.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"LearnedSmallPoolMaxCount\": ").Append(sc.LearnedSmallPoolMaxCount.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"LearnedSmallPoolMaxRatio\": ").Append(sc.LearnedSmallPoolMaxRatio.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"LearnedNormalActiveRatio\": ").Append(sc.LearnedNormalActiveRatio.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"NormalObservations\": ").Append(sc.NormalObservations).AppendLine(",");
+                sb.Append("    \"SmallPoolObservations\": ").Append(sc.SmallPoolObservations).AppendLine(",");
+                sb.Append("    \"BurstObservations\": ").Append(sc.BurstObservations).AppendLine(",");
+                sb.Append("    \"CurrentScenario\": ").Append((int)sc.CurrentScenario).AppendLine(",");
+                sb.Append("    \"NormalConfidence\": ").Append(sc.NormalConfidence.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"SmallPoolConfidence\": ").Append(sc.SmallPoolConfidence.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"BurstConfidence\": ").Append(sc.BurstConfidence.ToString("R", CultureInfo.InvariantCulture)).AppendLine(",");
+                sb.Append("    \"LastDrawUtc\": ");
+                if (sc.LastDrawUtc.HasValue)
+                {
+                    AppendJsonString(sb, sc.LastDrawUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    sb.Append("null");
+                }
+                sb.AppendLine(",");
+                sb.Append("    \"BurstStreakCount\": ").Append(sc.BurstStreakCount).AppendLine(",");
+                sb.Append("    \"RecentRosterEditBoost\": ").Append(sc.RecentRosterEditBoost.ToString("R", CultureInfo.InvariantCulture)).AppendLine();
+                sb.AppendLine("  },");
+
                 sb.AppendLine("  \"Students\": [");
                 if (payload.Students != null)
                 {
@@ -364,6 +393,33 @@ namespace RollCallCore
                         LessonDrawTarget = GetInt(lessonDict, "LessonDrawTarget", 0),
                         IsActive = GetBool(lessonDict, "IsActive", false)
                     };
+                }
+
+                var scenarioDict = GetDict(dict, "ScenarioState");
+                if (scenarioDict != null)
+                {
+                    int rawScenario = GetInt(scenarioDict, "CurrentScenario", 0);
+                    DrawScenario parsedScenario = Enum.IsDefined(typeof(DrawScenario), rawScenario)
+                        ? (DrawScenario)rawScenario
+                        : DrawScenario.NormalClass;
+                    snapshot.ScenarioState = new ScenarioLearningState
+                    {
+                        LearnedNormalIntervalSec = GetDouble(scenarioDict, "LearnedNormalIntervalSec", ScenarioLearningState.DefaultNormalIntervalSec),
+                        LearnedBurstIntervalSec = GetDouble(scenarioDict, "LearnedBurstIntervalSec", ScenarioLearningState.DefaultBurstIntervalSec),
+                        LearnedSmallPoolMaxCount = GetDouble(scenarioDict, "LearnedSmallPoolMaxCount", ScenarioLearningState.DefaultSmallPoolMaxCount),
+                        LearnedSmallPoolMaxRatio = GetDouble(scenarioDict, "LearnedSmallPoolMaxRatio", ScenarioLearningState.DefaultSmallPoolMaxRatio),
+                        LearnedNormalActiveRatio = GetDouble(scenarioDict, "LearnedNormalActiveRatio", ScenarioLearningState.DefaultNormalActiveRatio),
+                        NormalObservations = GetInt(scenarioDict, "NormalObservations", 0),
+                        SmallPoolObservations = GetInt(scenarioDict, "SmallPoolObservations", 0),
+                        BurstObservations = GetInt(scenarioDict, "BurstObservations", 0),
+                        CurrentScenario = parsedScenario,
+                        NormalConfidence = GetDouble(scenarioDict, "NormalConfidence", 1.0),
+                        SmallPoolConfidence = GetDouble(scenarioDict, "SmallPoolConfidence", 0.0),
+                        BurstConfidence = GetDouble(scenarioDict, "BurstConfidence", 0.0),
+                        LastDrawUtc = GetDateTime(scenarioDict, "LastDrawUtc"),
+                        BurstStreakCount = GetInt(scenarioDict, "BurstStreakCount", 0),
+                        RecentRosterEditBoost = GetDouble(scenarioDict, "RecentRosterEditBoost", 0.0)
+                    }.Clone();
                 }
 
                 snapshot.LearnedLessonDrawTarget = GetDouble(
