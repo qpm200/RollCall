@@ -119,7 +119,7 @@ public sealed partial class MainWindow : Window
         var app = (App)Application.Current;
         app.ThemeChanged += OnAppThemeChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
-
+        UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_isClosed)
