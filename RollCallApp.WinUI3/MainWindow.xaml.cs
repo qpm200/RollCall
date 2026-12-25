@@ -21,8 +21,9 @@ public sealed partial class MainWindow : Window
     private const string HomepageUrl = "http://hi.baidu.com/penglaoshi";
     private const string InitialDisplayText = "准备点名";
     private const string DefaultWindowTitle = "随机点名助手";
-    private const int HiddenEasterEggToggleTaps = 5;
-    private static readonly TimeSpan HiddenEasterEggToggleWindow = TimeSpan.FromSeconds(3);
+    // 手动五连点开关已按需求暂时停用（彩蛋由上课时间表自动开关），恢复时取消下面两行注释。
+    // private const int HiddenEasterEggToggleTaps = 5;
+    // private static readonly TimeSpan HiddenEasterEggToggleWindow = TimeSpan.FromSeconds(3);
 
     private enum ActionButtonVisualState
     {
@@ -63,8 +64,10 @@ public sealed partial class MainWindow : Window
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
-    private readonly List<DateTime> _hiddenEasterEggTapTimestampsUtc = new List<DateTime>();
+    // 手动五连点开关已按需求暂时停用，彩蛋改由 ChenEasterEggSchedule 时间表驱动。
+    // private readonly List<DateTime> _hiddenEasterEggTapTimestampsUtc = new List<DateTime>();
     private DispatcherTimer? _easterEggNoticeTimer;
+    private DispatcherTimer? _easterEggScheduleTimer;
 
     public MainWindow(
         IRollCallService rollService,
@@ -116,7 +119,7 @@ public sealed partial class MainWindow : Window
         var app = (App)Application.Current;
         app.ThemeChanged += OnAppThemeChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
-        UpdateThemeAwareVisuals();
+
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_isClosed)
@@ -129,6 +132,10 @@ public sealed partial class MainWindow : Window
         _rollService.NameChanged += OnNameChangedFromCore;
         LoadRosterFromDisk();
         LoadWeightStateFromDisk();
+
+        // 彩蛋开关由上课时间表决定：启动时先按当前日期时间判定一次，之后定时刷新。
+        ApplyChenEasterEggScheduleFromClock(showNotice: false);
+        StartChenEasterEggScheduleTimer();
 
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
@@ -527,32 +534,84 @@ public sealed partial class MainWindow : Window
         ToggleRolling();
     }
 
-    // Hidden easter-egg switch: tap the name card 5 times within 3 seconds to toggle the Chen Wenjun easter egg.
+    // 手动开关（连点名字卡片 5 次切换彩蛋）已按需求暂时注释停用。
+    // 彩蛋现在完全由 ChenEasterEggSchedule 的上课时段时间表驱动，见 ApplyChenEasterEggScheduleFromClock。
     private void OnNameCardTapped(object sender, TappedRoutedEventArgs e)
+    {
+        // if (_isClosed || _rollService is not IRollCallStatsProvider statsProvider)
+        // {
+        //     return;
+        // }
+        //
+        // DateTime nowUtc = DateTime.UtcNow;
+        // _hiddenEasterEggTapTimestampsUtc.RemoveAll(t => nowUtc - t > HiddenEasterEggToggleWindow);
+        // _hiddenEasterEggTapTimestampsUtc.Add(nowUtc);
+        //
+        // if (_hiddenEasterEggTapTimestampsUtc.Count < HiddenEasterEggToggleTaps)
+        // {
+        //     return;
+        // }
+        //
+        // _hiddenEasterEggTapTimestampsUtc.Clear();
+        // bool enabled = statsProvider.ToggleChenEasterEgg();
+        // SaveWeightStateWithFallback();
+        // ShowEasterEggToggleNotice(enabled);
+    }
+
+    /// <summary>
+    /// Applies the timetable to the easter egg switch: open only inside the configured
+    /// upper-class windows (Mon-Fri / Sat), closed the rest of the week including Sunday.
+    /// </summary>
+    private void ApplyChenEasterEggScheduleFromClock(bool showNotice)
     {
         if (_isClosed || _rollService is not IRollCallStatsProvider statsProvider)
         {
             return;
         }
 
-        DateTime nowUtc = DateTime.UtcNow;
-        _hiddenEasterEggTapTimestampsUtc.RemoveAll(t => nowUtc - t > HiddenEasterEggToggleWindow);
-        _hiddenEasterEggTapTimestampsUtc.Add(nowUtc);
-
-        if (_hiddenEasterEggTapTimestampsUtc.Count < HiddenEasterEggToggleTaps)
+        bool shouldEnable = ChenEasterEggSchedule.IsActiveAt(DateTime.Now);
+        if (statsProvider.IsChenEasterEggEnabled == shouldEnable)
         {
             return;
         }
 
-        _hiddenEasterEggTapTimestampsUtc.Clear();
-        bool enabled = statsProvider.ToggleChenEasterEgg();
-        SaveWeightStateWithFallback();
-        ShowEasterEggToggleNotice(enabled);
+        statsProvider.SetChenEasterEggEnabled(shouldEnable);
+        if (showNotice)
+        {
+            ShowEasterEggToggleNotice(shouldEnable);
+        }
+    }
+
+    /// <summary>
+    /// Re-checks the timetable every 30 seconds so a session that runs across a window
+    /// boundary still closes / reopens the easter egg at the right minute.
+    /// </summary>
+    private void StartChenEasterEggScheduleTimer()
+    {
+        if (_easterEggScheduleTimer != null)
+        {
+            return;
+        }
+
+        _easterEggScheduleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _easterEggScheduleTimer.Tick += OnChenEasterEggScheduleTimerTick;
+        _easterEggScheduleTimer.Start();
+    }
+
+    private void OnChenEasterEggScheduleTimerTick(object sender, object e)
+    {
+        if (_isClosed)
+        {
+            _easterEggScheduleTimer?.Stop();
+            return;
+        }
+
+        ApplyChenEasterEggScheduleFromClock(showNotice: true);
     }
 
     private void ShowEasterEggToggleNotice(bool enabled)
     {
-        string message = enabled ? "彩蛋已开启（防连抽豁免近5次）" : "彩蛋已关闭";
+        string message = enabled ? "彩蛋已开启（上课时段）" : "彩蛋已关闭（非上课时段）";
         ToolTipService.SetToolTip(NameCardBorder, message);
         AppTitleBar.Subtitle = message;
 
@@ -1071,6 +1130,7 @@ public sealed partial class MainWindow : Window
     {
         _isClosed = true;
         _easterEggNoticeTimer?.Stop();
+        _easterEggScheduleTimer?.Stop();
         _isRevealing = false;
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
         ReelPresenter.ForceCompleteTo(string.Empty);
