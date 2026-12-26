@@ -11,6 +11,10 @@ public partial class App : Application
     private readonly IRosterStore _rosterStore = new TextFileNameLoader();
     private MainWindow? _mainWindow;
     private InstallerWindow? _installerWindow;
+    private SingleInstanceGuard? _singleInstanceGuard;
+
+    internal AppSettings Settings { get; private set; } = new();
+    internal string SettingsPath { get; private set; } = string.Empty;
 
     public ElementTheme CurrentTheme { get; private set; } = ElementTheme.Default;
 
@@ -29,12 +33,24 @@ public partial class App : Application
     public void SetTheme(ElementTheme theme)
     {
         CurrentTheme = theme;
+        Settings.SetElementTheme(theme);
         ThemeChanged?.Invoke(theme);
     }
 
     public void SetAnimationsUserPreference(bool enabled)
     {
         AnimationsUserPreference = enabled;
+        Settings.AnimationsEnabled = enabled;
+    }
+
+    internal void SaveSettings()
+    {
+        if (string.IsNullOrWhiteSpace(SettingsPath))
+        {
+            return;
+        }
+
+        SettingsPath = AppSettingsStore.Save(Settings, SettingsPath);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -160,7 +176,26 @@ public partial class App : Application
             return;
         }
 
-        _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: rosterPath);
+        if (!SingleInstanceGuard.TryAcquire(out SingleInstanceGuard? guard))
+        {
+            Environment.Exit(0);
+            return;
+        }
+
+        _singleInstanceGuard = guard;
+
+        (AppSettings loadedSettings, string settingsPath) = AppSettingsStore.Load();
+        Settings = loadedSettings;
+        SettingsPath = settingsPath;
+        CurrentTheme = loadedSettings.ResolveElementTheme();
+        AnimationsUserPreference = loadedSettings.AnimationsEnabled;
+
+        _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: rosterPath, initialSettings: loadedSettings);
+        if (_singleInstanceGuard is not null)
+        {
+            _singleInstanceGuard.WakeRequested += () => _mainWindow?.WakeFromAnotherInstance();
+        }
+
         _mainWindow.Closed += OnMainWindowClosed;
         _mainWindow.Activate();
     }
@@ -259,6 +294,8 @@ public partial class App : Application
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)
     {
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
         _rollService.CancelRolling();
         _rollService.Dispose();
     }

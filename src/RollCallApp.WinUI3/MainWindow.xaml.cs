@@ -9,7 +9,11 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
+using RollCallApp.WinUI3.Setup;
 using RollCallCore;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.Storage;
 using Windows.System;
 using Windows.UI;
 
@@ -17,10 +21,11 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
-    private const int WindowWidthDip = 500;
+    private const int WindowWidthDip = 532;
     private const int WindowHeightDip = 184;
     private const string HomepageUrl = "https://github.com/qpm200";
     private const string InitialDisplayText = "准备点名";
+    private const string RoundExhaustedDisplayText = "本轮已抽完";
     private const string DefaultWindowTitle = "随机点名助手";
     private const string DeveloperEasterEggDisplayText = "开发者：陈消元";
     private const int DeveloperEasterEggTapCount = 5;
@@ -48,6 +53,8 @@ public sealed partial class MainWindow : Window
 
     private string _rosterFilePath;
     private string _weightStateFilePath;
+    private string _fontMetricsFilePath;
+    private DateTime _lastFontMetricsWriteUtc = DateTime.MinValue;
     private Encoding _rosterEncoding = new UTF8Encoding(false);
     private string _rosterNewLine = "\r\n";
     private bool _rosterFileExists;
@@ -58,12 +65,14 @@ public sealed partial class MainWindow : Window
     private volatile bool _isRevealing;
     private bool _isDeveloperAnimating;
     private bool _isDeveloperShowing;
+    private bool _showingRemainingOnExcludeButton;
     private long _drawGeneration;
     private bool _isSecondaryWindowOpen;
     private Window? _activeChildWindow;
     private volatile bool _isClosed;
     private string _currentDisplayName = InitialDisplayText;
     private string _preRollDisplayName = InitialDisplayText;
+    private CancellationTokenSource? _strikeoutCts;
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
@@ -71,11 +80,12 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _developerHoldTimer;
     private DispatcherTimer? _easterEggScheduleTimer;
 
-    public MainWindow(
+    internal MainWindow(
         IRollCallService rollService,
         IRosterStore rosterStore,
         IWeightStateStore? weightStateStore = null,
-        string? initialRosterPath = null)
+        string? initialRosterPath = null,
+        AppSettings? initialSettings = null)
     {
         ArgumentNullException.ThrowIfNull(rollService);
         ArgumentNullException.ThrowIfNull(rosterStore);
@@ -87,6 +97,17 @@ public sealed partial class MainWindow : Window
             ? Path.GetFullPath(initialRosterPath)
             : RosterPathResolver.ResolveInitialRosterPath();
         _weightStateFilePath = RosterPathResolver.ResolveInitialWeightStatePath(_rosterFilePath);
+        _fontMetricsFilePath = RosterPathResolver.ResolveFontMetricsPath();
+
+        if (initialSettings is not null)
+        {
+            _alwaysOnTop = initialSettings.AlwaysOnTop;
+            _reelAnimationEnabled = initialSettings.AnimationsEnabled;
+        }
+        else
+        {
+            _reelAnimationEnabled = ((App)Application.Current).AnimationsUserPreference;
+        }
 
         InitializeComponent();
         WindowHelper.TryApplySystemBackdrop(this);
@@ -94,8 +115,12 @@ public sealed partial class MainWindow : Window
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         _rollingButtonForeground = new SolidColorBrush(Colors.White);
 
-        Title = DefaultWindowTitle;
-        AppTitleBar.Title = DefaultWindowTitle;
+        string initialTitle = initialSettings is not null
+            ? initialSettings.ResolveWindowTitle()
+            : DefaultWindowTitle;
+        Title = initialTitle;
+        AppTitleBar.Title = initialTitle;
+        AppTitleBar.Subtitle = string.Empty;
 
         LoadTitleBarIcon();
         WindowHelper.ConfigurePrimaryWindow(
@@ -104,12 +129,18 @@ public sealed partial class MainWindow : Window
             WindowWidthDip,
             WindowHeightDip,
             alwaysOnTop: _alwaysOnTop,
-            tallTitleBar: true);
+            tallTitleBar: true,
+            savedLeftPx: initialSettings?.WindowLeftPx,
+            savedTopPx: initialSettings?.WindowTopPx);
 
-        _reelAnimationEnabled = ((App)Application.Current).AnimationsUserPreference;
         UpdatePinVisual(animate: false);
+        UpdateAutoExcludeModeVisual();
 
         _edgeAutoHide = new EdgeAutoHideController(this);
+        if (initialSettings is not null)
+        {
+            _edgeAutoHide.SetEnabled(initialSettings.EdgeAutoHideEnabled);
+        }
 
         _contextMenu = CreateContextMenu();
         _moreMenu = CreateContextMenu();
@@ -136,12 +167,14 @@ public sealed partial class MainWindow : Window
 
         _rollService.NameChanged += OnNameChangedFromCore;
         LoadRosterFromDisk();
+        ReloadFontMetricsIfChanged(force: true);
         LoadWeightStateFromDisk();
 
         // 彩蛋开关与课程周期由上课时间表静默驱动：启动时同步一次，之后每 30 秒检查切课边界。
         ApplyChenEasterEggScheduleFromClock();
         StartChenEasterEggScheduleTimer();
 
+        UpdateTempControlStates();
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
         Closed += OnWindowClosed;
@@ -149,6 +182,54 @@ public sealed partial class MainWindow : Window
 
     private bool ShouldUseReelAnimation =>
         _reelAnimationEnabled && Controls.SlotReelPresenter.IsSystemAnimationsEnabled();
+
+    internal void WakeFromAnotherInstance()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            _edgeAutoHide.ForceShowFromEdge();
+            WindowHelper.BringWindowToForeground(this);
+        });
+    }
+
+    private void SaveAppSettings(bool includeWindowPosition = false)
+    {
+        if (Application.Current is not App app)
+        {
+            return;
+        }
+
+        app.Settings.AlwaysOnTop = _alwaysOnTop;
+        app.Settings.EdgeAutoHideEnabled = _edgeAutoHide.IsEnabled;
+        app.Settings.AnimationsEnabled = _reelAnimationEnabled;
+        app.Settings.CustomTitle = string.IsNullOrWhiteSpace(Title) ? DefaultWindowTitle : Title.Trim();
+        app.Settings.SetElementTheme(app.CurrentTheme);
+
+        if (includeWindowPosition)
+        {
+            try
+            {
+                PointInt32 pos = _edgeAutoHide.GetExpandedPosition();
+                app.Settings.WindowLeftPx = pos.X;
+                app.Settings.WindowTopPx = pos.Y;
+            }
+            catch
+            {
+            }
+        }
+
+        app.SaveSettings();
+    }
 
     private void LoadTitleBarIcon()
     {
@@ -201,6 +282,14 @@ public sealed partial class MainWindow : Window
         };
         changeTitleItem.Click += OnChangeTitleClick;
 
+        var autoExcludeItem = new ToggleMenuFlyoutItem
+        {
+            Text = "抽一个划掉一个",
+            Icon = new FontIcon { Glyph = "\uE9D5" },
+            IsChecked = IsDrawAndExcludeEnabled()
+        };
+        autoExcludeItem.Click += (_, _) => SetAutoExcludeMode(autoExcludeItem.IsChecked);
+
         var pinItem = new ToggleMenuFlyoutItem
         {
             Text = "窗口始终置顶",
@@ -216,7 +305,11 @@ public sealed partial class MainWindow : Window
             Icon = new FontIcon { Glyph = "\uE89F" },
             IsChecked = _edgeAutoHide.IsEnabled
         };
-        autoHideItem.Click += (_, _) => _edgeAutoHide.SetEnabled(autoHideItem.IsChecked);
+        autoHideItem.Click += (_, _) =>
+        {
+            _edgeAutoHide.SetEnabled(autoHideItem.IsChecked);
+            SaveAppSettings();
+        };
 
         var reelAnimItem = new ToggleMenuFlyoutItem
         {
@@ -228,6 +321,7 @@ public sealed partial class MainWindow : Window
         {
             _reelAnimationEnabled = reelAnimItem.IsChecked;
             ((App)Application.Current).SetAnimationsUserPreference(_reelAnimationEnabled);
+            SaveAppSettings();
             if (_rollService.IsRolling)
             {
                 if (ShouldUseReelAnimation)
@@ -291,6 +385,7 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(leaderboardItem);
         menu.Items.Add(changeTitleItem);
         menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(autoExcludeItem);
         menu.Items.Add(pinItem);
         menu.Items.Add(autoHideItem);
         menu.Items.Add(reelAnimItem);
@@ -301,6 +396,7 @@ public sealed partial class MainWindow : Window
         menu.Opening += (_, _) =>
         {
             _edgeAutoHide.Pause();
+            autoExcludeItem.IsChecked = IsDrawAndExcludeEnabled();
             pinItem.IsChecked = _alwaysOnTop;
             autoHideItem.IsChecked = _edgeAutoHide.IsEnabled;
             reelAnimItem.IsChecked = _reelAnimationEnabled;
@@ -355,6 +451,8 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
+
+        UpdateAutoExcludeModeVisual();
     }
 
     private void OnThemeMenuItemClick(object sender, RoutedEventArgs e)
@@ -362,7 +460,40 @@ public sealed partial class MainWindow : Window
         if (sender is MenuFlyoutItem { Tag: ElementTheme theme })
         {
             ((App)Application.Current).SetTheme(theme);
+            SaveAppSettings();
         }
+    }
+
+    private bool IsDrawAndExcludeEnabled()
+    {
+        return _rollService is IRollCallStatsProvider statsProvider && statsProvider.DrawAndExcludeMode;
+    }
+
+    private void OnAutoExcludeModeButtonClick(object sender, RoutedEventArgs e)
+    {
+        SetAutoExcludeMode(!IsDrawAndExcludeEnabled());
+    }
+
+    private void SetAutoExcludeMode(bool enabled)
+    {
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        statsProvider.DrawAndExcludeMode = enabled;
+        UpdateAutoExcludeModeVisual();
+    }
+
+    private void UpdateAutoExcludeModeVisual()
+    {
+        bool enabled = IsDrawAndExcludeEnabled();
+        AutoExcludeModeIconActive.Opacity = enabled ? 1.0 : 0.0;
+        AutoExcludeModeIconInactive.Opacity = enabled ? 0.0 : 1.0;
+
+        ToolTipService.SetToolTip(
+            AutoExcludeModeButton,
+            enabled ? "抽一个划掉一个（已开启）" : "抽一个划掉一个（当前已关闭）");
     }
 
     private void OnPinButtonClick(object sender, RoutedEventArgs e) => ToggleAlwaysOnTop();
@@ -380,6 +511,7 @@ public sealed partial class MainWindow : Window
         _alwaysOnTop = !_alwaysOnTop;
         WindowHelper.SetAlwaysOnTop(this, _alwaysOnTop);
         UpdatePinVisual(animate: true);
+        SaveAppSettings();
     }
 
     private void UpdatePinVisual(bool animate = true)
@@ -426,6 +558,49 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(PinButton, tip);
     }
 
+    private void ReloadFontMetricsIfChanged(bool force = false)
+    {
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return;
+        }
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_fontMetricsFilePath))
+            {
+                _fontMetricsFilePath = RosterPathResolver.ResolveFontMetricsPath();
+            }
+
+            DateTime currentWriteUtc = FontMetricsFilterLoader.GetLastWriteUtcOrMin(_fontMetricsFilePath);
+            if (!force && currentWriteUtc == _lastFontMetricsWriteUtc)
+            {
+                return;
+            }
+
+            _lastFontMetricsWriteUtc = currentWriteUtc;
+            FontMetricsFilterData filter = FontMetricsFilterLoader.Load(_fontMetricsFilePath);
+            statsProvider.ApplyFontMetricsFilter(filter);
+            RefreshReelPools();
+            UpdateTempControlStates();
+
+            if (!_rollService.IsRolling && !_isRevealing && !_isDeveloperAnimating && !_isDeveloperShowing)
+            {
+                if (_rollService.NameCount == 0 && !_rosterReadBlocked)
+                {
+                    ShowStaticDisplay("暂无可抽", isEmptyState: true);
+                }
+                else if (_rollService.NameCount > 0 && _currentDisplayName == "暂无可抽" && !_rosterReadBlocked)
+                {
+                    ShowStaticDisplay(InitialDisplayText);
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private void LoadRosterFromDisk()
     {
         RosterFileData fileData;
@@ -456,12 +631,10 @@ public sealed partial class MainWindow : Window
         }
 
         RefreshReelPools();
-        UpdateRosterCountBadge();
         if (!loadedOk)
         {
             ShowStaticDisplay("暂无可抽", isEmptyState: true);
             string errTip = $"名单文件读取失败（已锁定保护原文件，避免误覆盖）：{readError}";
-            AppTitleBar.Subtitle = "读取失败";
             ToolTipService.SetToolTip(AppTitleBar, errTip);
             ToolTipService.SetToolTip(NameCardBorder, errTip);
             return;
@@ -480,12 +653,199 @@ public sealed partial class MainWindow : Window
         ReelPresenter.UpdatePools(activeNames);
     }
 
-    private void UpdateRosterCountBadge()
+    private bool CanTemporarilyExcludeCurrentWinner()
     {
-        int active = _rollService.NameCount;
-        int total = _rollService.TotalRosterCount;
-        AppTitleBar.Subtitle = $"{active}/{total} 可抽";
-        ToolTipService.SetToolTip(AppTitleBar, $"当前可抽取 {active} 人，总名册 {total} 人");
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(_currentDisplayName) ||
+            _currentDisplayName == InitialDisplayText ||
+            _currentDisplayName == RoundExhaustedDisplayText ||
+            _currentDisplayName == "暂无可抽" ||
+            _currentDisplayName == DeveloperEasterEggDisplayText ||
+            _isDeveloperShowing ||
+            _isDeveloperAnimating)
+        {
+            return false;
+        }
+
+        return _rollService.GetRoster().Any(e => !e.IsExcluded && e.Name == _currentDisplayName) &&
+               !statsProvider.IsTemporarilyExcluded(_currentDisplayName);
+    }
+
+    private void UpdateTempControlStates()
+    {
+        bool busy = _rollService.IsRolling || _isRevealing || _isDeveloperAnimating;
+        if (_rollService is not IRollCallStatsProvider statsProvider)
+        {
+            TempExcludeButton.Content = "划掉";
+            TempExcludeButton.IsEnabled = false;
+            TempResetButton.IsEnabled = false;
+            return;
+        }
+
+        int remaining = statsProvider.RemainingPoolCount;
+        int tempCount = statsProvider.TemporarilyExcludedCount;
+        TempResetButton.IsEnabled = !busy && tempCount > 0;
+
+        if (_showingRemainingOnExcludeButton)
+        {
+            TempExcludeButton.Content = $"剩余{remaining}人";
+            TempExcludeButton.IsEnabled = false;
+        }
+        else
+        {
+            TempExcludeButton.Content = "划掉";
+            TempExcludeButton.IsEnabled = !busy && CanTemporarilyExcludeCurrentWinner();
+        }
+    }
+
+    private void CancelTempStrikeoutAnimation()
+    {
+        if (_strikeoutCts is not null)
+        {
+            try { _strikeoutCts.Cancel(); } catch { }
+            try { _strikeoutCts.Dispose(); } catch { }
+            _strikeoutCts = null;
+        }
+
+        UiMotion.StopAnimation(ReelPresenter, "Opacity");
+        UiMotion.StopAnimation(DisplayNameText, "Opacity");
+        UiMotion.StopAnimation(TempStrikeLine, "Opacity");
+        UiMotion.StopAnimation(TempStrikeLine, "Transform.ScaleX");
+
+        ReelPresenter.Opacity = 1.0;
+        DisplayNameText.Opacity = 1.0;
+        TempStrikeLine.Opacity = 0.0;
+        UiMotion.EnsureCompositeTransform(TempStrikeLine).ScaleX = 0.0;
+    }
+
+    private async void OnTempExcludeClick(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating || _isDeveloperShowing)
+        {
+            return;
+        }
+
+        if (_rollService is not IRollCallStatsProvider statsProvider || !CanTemporarilyExcludeCurrentWinner())
+        {
+            return;
+        }
+
+        string targetName = _currentDisplayName;
+        if (!statsProvider.TemporarilyExclude(targetName))
+        {
+            UpdateTempControlStates();
+            return;
+        }
+
+        // Immediately switch button text to 剩余X人 while strikeout plays (and stay as 剩余X人 until next draw or 重置)
+        _showingRemainingOnExcludeButton = true;
+        int remaining = statsProvider.RemainingPoolCount;
+        UpdateTempControlStates();
+
+        await RunTempStrikeoutAnimationAsync(remaining);
+    }
+
+    private async Task RunTempStrikeoutAnimationAsync(int remaining)
+    {
+        CancelTempStrikeoutAnimation();
+        var cts = new CancellationTokenSource();
+        _strikeoutCts = cts;
+        CancellationToken ct = cts.Token;
+
+        string nextDisplay = remaining == 0 ? RoundExhaustedDisplayText : InitialDisplayText;
+
+        try
+        {
+            if (!UiMotion.IsEnabled)
+            {
+                ShowStaticDisplay(nextDisplay);
+                UpdateTempControlStates();
+                return;
+            }
+
+            UIElement textHost = ReelPresenter.Visibility == Visibility.Visible
+                ? ReelPresenter
+                : DisplayNameText;
+
+            double visualSpan = ReelPresenter.Visibility == Visibility.Visible
+                ? ReelPresenter.GetCurrentVisualSpanWidth()
+                : Math.Max(60.0, DisplayNameText.ActualWidth);
+            double cardLimit = NameCardBorder.ActualWidth > 40.0 ? NameCardBorder.ActualWidth - 36.0 : 300.0;
+            TempStrikeLine.Width = Math.Clamp(visualSpan + 16.0, 56.0, Math.Max(90.0, cardLimit));
+
+            CompositeTransform lineTransform = UiMotion.EnsureCompositeTransform(TempStrikeLine);
+            lineTransform.ScaleX = 0.0;
+            TempStrikeLine.Opacity = 0.0;
+
+            // Stage 1: dim name
+            UiMotion.AnimateOpacity(textHost, 0.48, 150);
+            await Task.Delay(150, ct);
+
+            // Stage 2: left-to-right red strikeout matched to text span
+            TempStrikeLine.Opacity = 1.0;
+            UiMotion.AnimateTransformProperty(TempStrikeLine, lineTransform, "ScaleX", 1.0, 220, from: 0.0);
+            await Task.Delay(340, ct);
+
+            // Stage 3: fade out both text & strikeout
+            UiMotion.AnimateOpacity(textHost, 0.0, 190);
+            UiMotion.AnimateOpacity(TempStrikeLine, 0.0, 190);
+            await Task.Delay(200, ct);
+
+            if (ct.IsCancellationRequested || _isClosed)
+            {
+                return;
+            }
+
+            // Stage 4: reset strikeout & fade in ready/exhausted prompt
+            lineTransform.ScaleX = 0.0;
+            TempStrikeLine.Opacity = 0.0;
+            ShowStaticDisplay(nextDisplay);
+
+            UIElement nextHost = ReelPresenter.Visibility == Visibility.Visible
+                ? ReelPresenter
+                : DisplayNameText;
+            nextHost.Opacity = 0.0;
+            UiMotion.AnimateOpacity(nextHost, 1.0, 160, from: 0.0);
+            await Task.Delay(170, ct);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_strikeoutCts, cts))
+            {
+                _strikeoutCts = null;
+                cts.Dispose();
+            }
+        }
+    }
+
+    private void OnTempResetClick(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        {
+            return;
+        }
+
+        CancelTempStrikeoutAnimation();
+        if (_rollService is IRollCallStatsProvider statsProvider)
+        {
+            statsProvider.ResetTemporaryExclusions();
+        }
+
+        _showingRemainingOnExcludeButton = false;
+        if (_rollService.NameCount > 0)
+        {
+            ShowStaticDisplay(InitialDisplayText);
+            ToolTipService.SetToolTip(NameCardBorder, null);
+        }
+
+        UpdateTempControlStates();
     }
 
     private void ShowStaticDisplay(string text, bool isEmptyState = false)
@@ -508,6 +868,7 @@ public sealed partial class MainWindow : Window
         {
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
+            ReelPresenter.Opacity = 1.0;
             ReelPresenter.SetStaticText(text);
         }
         else
@@ -515,6 +876,7 @@ public sealed partial class MainWindow : Window
             ReelPresenter.ForceCompleteTo(string.Empty);
             ReelPresenter.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Visible;
+            DisplayNameText.Opacity = 1.0;
         }
     }
 
@@ -548,6 +910,8 @@ public sealed partial class MainWindow : Window
                 ActionButton.ClearValue(Control.ForegroundProperty);
                 break;
         }
+
+        UpdateTempControlStates();
     }
 
     private void OnReelRevealCompleted(object? sender, EventArgs e)
@@ -558,6 +922,11 @@ public sealed partial class MainWindow : Window
         }
 
         _isRevealing = false;
+        if (IsDrawAndExcludeEnabled())
+        {
+            _showingRemainingOnExcludeButton = true;
+        }
+
         UpdateActionButtonState(ActionButtonVisualState.Ready);
     }
 
@@ -622,6 +991,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         _developerTapTimestampsUtc.Clear();
 
@@ -810,7 +1180,7 @@ public sealed partial class MainWindow : Window
         _easterEggScheduleTimer.Start();
     }
 
-    private void OnChenEasterEggScheduleTimerTick(object sender, object e)
+    private void OnChenEasterEggScheduleTimerTick(object? sender, object e)
     {
         if (_isClosed)
         {
@@ -841,6 +1211,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        CancelTempStrikeoutAnimation();
+
         bool exitingDeveloperShow = _isDeveloperShowing;
         if (exitingDeveloperShow)
         {
@@ -855,13 +1227,11 @@ public sealed partial class MainWindow : Window
             bool expectReelReveal = ShouldUseReelAnimation && ReelPresenter.IsRolling;
             if (expectReelReveal)
             {
-                // Set before StopRolling() so synchronous NameChanged callbacks cannot race and bypass the reel reveal.
                 _isRevealing = true;
             }
 
             _rollService.StopRolling();
             SaveWeightStateWithFallback();
-            // Advance generation AFTER StopRolling() so any stale background ticks queued prior to stop are discarded.
             Interlocked.Increment(ref _drawGeneration);
 
             string winner = string.IsNullOrWhiteSpace(_rollService.CurrentName)
@@ -879,11 +1249,19 @@ public sealed partial class MainWindow : Window
             {
                 _isRevealing = false;
                 ShowStaticDisplay(winner);
+                if (IsDrawAndExcludeEnabled())
+                {
+                    _showingRemainingOnExcludeButton = true;
+                }
+
                 UpdateActionButtonState(ActionButtonVisualState.Ready);
             }
 
             return;
         }
+
+        // Hot-reload discreet filter before starting a new draw
+        ReloadFontMetricsIfChanged();
 
         if (_rollService.NameCount == 0)
         {
@@ -896,6 +1274,21 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_rollService is IRollCallStatsProvider statsProvider && statsProvider.RemainingPoolCount == 0)
+        {
+            if (exitingDeveloperShow)
+            {
+                ReelPresenter.CancelDeveloperEasterEgg();
+            }
+
+            _showingRemainingOnExcludeButton = true;
+            ShowStaticDisplay(RoundExhaustedDisplayText);
+            UpdateTempControlStates();
+            return;
+        }
+
+        // Starting a fresh draw resets 剩余X人 back to 划掉
+        _showingRemainingOnExcludeButton = false;
         _preRollDisplayName = exitingDeveloperShow ? InitialDisplayText : _currentDisplayName;
         Interlocked.Increment(ref _drawGeneration);
         if (ShouldUseReelAnimation)
@@ -903,6 +1296,7 @@ public sealed partial class MainWindow : Window
             EmptyRosterOverlay.Visibility = Visibility.Collapsed;
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
+            ReelPresenter.Opacity = 1.0;
             ReelPresenter.StartRolling();
             _rollService.StartRolling();
             UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
@@ -921,6 +1315,7 @@ public sealed partial class MainWindow : Window
 
     private void CancelActiveAnimationAndFinalize()
     {
+        CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         bool wasDeveloperActive = _isDeveloperAnimating || _isDeveloperShowing || ReelPresenter.IsDeveloperChoreographyActive;
         _isDeveloperAnimating = false;
@@ -987,6 +1382,144 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // =========================================================================
+    // MainWindow .txt Drag-and-Drop Roster Import
+    // =========================================================================
+
+    private void OnRootDragOver(object sender, DragEventArgs e)
+    {
+        if (_isSecondaryWindowOpen || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "导入新名单 (.txt)";
+            e.DragUIOverride.IsGlyphVisible = true;
+            DropHintOverlay.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+        }
+    }
+
+    private void OnRootDragLeave(object sender, DragEventArgs e)
+    {
+        DropHintOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void OnRootDrop(object sender, DragEventArgs e)
+    {
+        DropHintOverlay.Visibility = Visibility.Collapsed;
+        if (_isSecondaryWindowOpen || _isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            StorageFile? txtFile = items
+                .OfType<StorageFile>()
+                .FirstOrDefault(f => string.Equals(Path.GetExtension(f.Name), ".txt", StringComparison.OrdinalIgnoreCase));
+
+            if (txtFile is null)
+            {
+                return;
+            }
+
+            await ConfirmAndImportRosterFromDropAsync(txtFile.Path);
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task ConfirmAndImportRosterFromDropAsync(string filePath)
+    {
+        if (_isSecondaryWindowOpen || _isClosed || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        RosterPreviewResult preview = InstallerEngine.LoadRosterFromLocalFile(filePath);
+        if (!preview.Success || preview.Entries.Length == 0)
+        {
+            await ShowSaveErrorNoticeAsync($"无法导入该名单文件：{preview.StatusText}");
+            return;
+        }
+
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "导入新名单",
+                Content = $"识别到 {preview.Entries.Length} 名学生，是否替换当前名单？原名单将自动备份为 .bak。",
+                PrimaryButtonText = "导入并替换",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot
+            };
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (_isClosed || result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            CancelActiveAnimationAndFinalize();
+            RosterPathResolver.TryBackupRosterToBak(_rosterFilePath);
+
+            RosterEntry[] entriesToSave = preview.Entries;
+            if (_rollService is IRollCallStatsProvider statsProvider)
+            {
+                statsProvider.ApplyImportedRoster(entriesToSave);
+            }
+            else
+            {
+                _rollService.LoadRoster(entriesToSave);
+            }
+
+            _rosterReadBlocked = false;
+            _showingRemainingOnExcludeButton = false;
+            ReloadFontMetricsIfChanged(force: true);
+            RefreshReelPools();
+
+            if (_rollService.NameCount == 0)
+            {
+                ShowStaticDisplay("暂无可抽", isEmptyState: true);
+            }
+            else
+            {
+                ShowStaticDisplay(InitialDisplayText);
+                ToolTipService.SetToolTip(NameCardBorder, null);
+            }
+
+            UpdateTempControlStates();
+            SaveRosterWithFallback(entriesToSave);
+            SaveWeightStateWithFallback();
+        }
+        finally
+        {
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
     private async void OnManageRosterClick(object sender, RoutedEventArgs e)
     {
         try
@@ -1018,6 +1551,7 @@ public sealed partial class MainWindow : Window
         }
 
         CancelActiveAnimationAndFinalize();
+        ReloadFontMetricsIfChanged();
 
         if (_rosterReadBlocked)
         {
@@ -1043,35 +1577,51 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            _rollService.LoadRoster(updated);
+            RosterEntry[] mergedToSave = updated;
             if (_rollService is IRollCallStatsProvider statsProvider)
             {
-                statsProvider.NotifyRosterSelectionEdit(
-                    _rollService.NameCount,
-                    _rollService.TotalRosterCount,
-                    managerWindow.UsedExcludeAll);
+                mergedToSave = managerWindow.ImportedNewRoster
+                    ? updated
+                    : statsProvider.MergeVisibleEditsWithHiddenEntries(updated);
+
+                if (managerWindow.ImportedNewRoster)
+                {
+                    RosterPathResolver.TryBackupRosterToBak(_rosterFilePath);
+                    statsProvider.ApplyImportedRoster(mergedToSave);
+                    _showingRemainingOnExcludeButton = false;
+                }
+                else
+                {
+                    _rollService.LoadRoster(mergedToSave);
+                    statsProvider.NotifyRosterSelectionEdit(
+                        _rollService.NameCount,
+                        _rollService.TotalRosterCount,
+                        managerWindow.UsedExcludeAll);
+                }
+            }
+            else
+            {
+                _rollService.LoadRoster(mergedToSave);
             }
 
             RefreshReelPools();
-            UpdateRosterCountBadge();
 
             if (_rollService.NameCount == 0)
             {
                 ShowStaticDisplay("暂无可抽", isEmptyState: true);
             }
-            else if (_currentDisplayName != InitialDisplayText &&
-                     !updated.Any(entry => !entry.IsExcluded && entry.Name == _currentDisplayName))
-            {
-                ShowStaticDisplay(InitialDisplayText);
-                ToolTipService.SetToolTip(NameCardBorder, null);
-            }
-            else if (_currentDisplayName == "暂无可抽")
+            else if (managerWindow.ImportedNewRoster ||
+                     _currentDisplayName == "暂无可抽" ||
+                     (_currentDisplayName != InitialDisplayText &&
+                      _currentDisplayName != RoundExhaustedDisplayText &&
+                      !_rollService.GetRoster().Any(entry => !entry.IsExcluded && entry.Name == _currentDisplayName)))
             {
                 ShowStaticDisplay(InitialDisplayText);
                 ToolTipService.SetToolTip(NameCardBorder, null);
             }
 
-            SaveRosterWithFallback(updated);
+            UpdateTempControlStates();
+            SaveRosterWithFallback(mergedToSave);
             SaveWeightStateWithFallback();
         }
         finally
@@ -1120,7 +1670,6 @@ public sealed partial class MainWindow : Window
             string errMsg = fallbackErr is null
                 ? $"名册已在当前会话生效，但写回文件失败：{ex.Message}"
                 : $"名册已在当前会话生效，但写回原目录与用户目录均失败：{ex.Message}；回退失败：{fallbackErr}";
-            AppTitleBar.Subtitle = $"{_rollService.NameCount}/{_rollService.TotalRosterCount} 可抽 · 保存失败";
             ToolTipService.SetToolTip(AppTitleBar, errMsg);
             _ = ShowSaveErrorNoticeAsync(errMsg);
         }
@@ -1137,7 +1686,7 @@ public sealed partial class MainWindow : Window
         {
             var dialog = new ContentDialog
             {
-                Title = "名册保存失败",
+                Title = "操作提示",
                 Content = message,
                 CloseButtonText = "知道了",
                 XamlRoot = RootGrid.XamlRoot
@@ -1191,6 +1740,7 @@ public sealed partial class MainWindow : Window
                 string trimmed = string.IsNullOrWhiteSpace(newTitle) ? DefaultWindowTitle : newTitle.Trim();
                 Title = trimmed;
                 AppTitleBar.Title = trimmed;
+                SaveAppSettings();
             }
         }
         finally
@@ -1323,6 +1873,7 @@ public sealed partial class MainWindow : Window
         }
 
         CancelActiveAnimationAndFinalize();
+        ReloadFontMetricsIfChanged();
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
@@ -1356,6 +1907,8 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        SaveAppSettings(includeWindowPosition: true);
+        CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         _easterEggScheduleTimer?.Stop();
         _isRevealing = false;
@@ -1387,13 +1940,16 @@ public sealed partial class MainWindow : Window
         bool showEmptyState = false)
     {
         _isRevealing = false;
-        AppTitleBar.Subtitle = $"{activeCount}/{totalCount} 可抽";
+        AppTitleBar.Subtitle = string.Empty;
         UpdateThemeAwareVisuals();
 
         if (showEmptyState)
         {
             ShowStaticDisplay("暂无可抽", isEmptyState: true);
             UpdateActionButtonState(ActionButtonVisualState.Ready);
+            TempExcludeButton.Content = "划掉";
+            TempExcludeButton.IsEnabled = false;
+            TempResetButton.IsEnabled = false;
             return;
         }
 
@@ -1404,10 +1960,16 @@ public sealed partial class MainWindow : Window
             ReelPresenter.Visibility = Visibility.Visible;
             ReelPresenter.SetPreviewRollingFrame(displayName);
             UpdateActionButtonState(ActionButtonVisualState.Rolling);
+            TempExcludeButton.Content = "划掉";
+            TempExcludeButton.IsEnabled = false;
             return;
         }
 
         ShowStaticDisplay(displayName, isEmptyState: false);
         UpdateActionButtonState(ActionButtonVisualState.Ready);
+        bool hasSelectedName = displayName != InitialDisplayText && displayName != "暂无可抽";
+        TempExcludeButton.Content = "划掉";
+        TempExcludeButton.IsEnabled = hasSelectedName;
+        TempResetButton.IsEnabled = false;
     }
 }

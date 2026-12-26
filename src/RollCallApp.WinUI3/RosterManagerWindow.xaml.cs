@@ -8,16 +8,24 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Models;
 using RollCallApp.WinUI3.Motion;
+using RollCallApp.WinUI3.Setup;
 using RollCallCore;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
 
 namespace RollCallApp.WinUI3;
 
 public sealed partial class RosterManagerWindow : Window
 {
-    private const int WindowWidthDip = 500;
-    private const int WindowHeightDip = 640;
+    private const int WindowWidthDip = 520;
+    private const int WindowHeightDip = 650;
     private const int MinWindowWidthDip = 460;
     private const int MinWindowHeightDip = 480;
+
+    private static readonly char[] AddNameDelimiters = ['\r', '\n', ',', '，', '、', ';', '；'];
 
     private readonly Window _owner;
     private readonly string _rosterFilePath;
@@ -27,8 +35,10 @@ public sealed partial class RosterManagerWindow : Window
     private bool _resultSet;
     private bool _emptyStateIsSearch;
     private bool _usedExcludeAll;
+    private bool _importedNewRoster;
 
     public bool UsedExcludeAll => _usedExcludeAll;
+    public bool ImportedNewRoster => _importedNewRoster;
 
     public RosterManagerWindow(
         Window owner,
@@ -67,11 +77,12 @@ public sealed partial class RosterManagerWindow : Window
         ToolTipService.SetToolTip(OpenFolderButton, $"在文件资源管理器中定位：\n{_rosterFilePath}");
 
         HintText.Text = fileExists
-            ? "点击学生行即可划掉/恢复 · 保存后以 # 注释写回原名单文件"
-            : "点击学生行即可划掉/恢复 · 保存后将生成并写入名单文件";
+            ? "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后写回原文件"
+            : "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后将生成名单文件";
 
         if (!string.IsNullOrWhiteSpace(noticeMessage))
         {
+            NoticeInfoBar.Severity = InfoBarSeverity.Warning;
             NoticeInfoBar.Message = noticeMessage;
             NoticeInfoBar.IsOpen = true;
         }
@@ -127,6 +138,232 @@ public sealed partial class RosterManagerWindow : Window
         SearchBox.Text = string.Empty;
         OnlyExcludedToggle.IsChecked = false;
         ApplyFilter();
+    }
+
+    private void OnAddStudentKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            AddStudentsFromInput();
+            e.Handled = true;
+        }
+    }
+
+    private void OnAddStudentClick(object sender, RoutedEventArgs e)
+    {
+        AddStudentsFromInput();
+    }
+
+    private void AddStudentsFromInput()
+    {
+        string raw = AddStudentTextBox.Text;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        var existing = new HashSet<string>(_allItems.Select(x => x.Name), StringComparer.Ordinal);
+        string[] parts = raw.Split(AddNameDelimiters, StringSplitOptions.RemoveEmptyEntries);
+        RosterItemViewModel? lastAdded = null;
+        int addedCount = 0;
+
+        foreach (string part in parts)
+        {
+            string name = part.Trim();
+            if (name.Length == 0 || name == "孙笑川" || !existing.Add(name))
+            {
+                continue;
+            }
+
+            var vm = new RosterItemViewModel(_allItems.Count, name, isExcluded: false);
+            _allItems.Add(vm);
+            lastAdded = vm;
+            addedCount++;
+        }
+
+        AddStudentTextBox.Text = string.Empty;
+        if (addedCount == 0)
+        {
+            return;
+        }
+
+        ApplyFilter();
+        UpdateStats(animate: true);
+
+        if (lastAdded is not null && _visibleItems.Contains(lastAdded))
+        {
+            RosterListView.ScrollIntoView(lastAdded);
+        }
+    }
+
+    private void OnRosterRowPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement root && root.FindName("RowDeleteButton") is UIElement deleteBtn)
+        {
+            if (UiMotion.IsEnabled)
+            {
+                UiMotion.AnimateOpacity(deleteBtn, 1.0, 120);
+            }
+            else
+            {
+                deleteBtn.Opacity = 1.0;
+            }
+        }
+    }
+
+    private void OnRosterRowPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement root && root.FindName("RowDeleteButton") is UIElement deleteBtn)
+        {
+            if (UiMotion.IsEnabled)
+            {
+                UiMotion.AnimateOpacity(deleteBtn, 0.0, 120);
+            }
+            else
+            {
+                deleteBtn.Opacity = 0.0;
+            }
+        }
+    }
+
+    private void OnDeleteRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: RosterItemViewModel item })
+        {
+            return;
+        }
+
+        _allItems.Remove(item);
+        _visibleItems.Remove(item);
+        ReindexAllItems();
+        UpdateStats(animate: true);
+        UpdateEmptyState(SearchBox.Text.Trim(), OnlyExcludedToggle.IsChecked == true);
+    }
+
+    private void ReindexAllItems()
+    {
+        for (int i = 0; i < _allItems.Count; i++)
+        {
+            _allItems[i].SetIndex(i);
+        }
+    }
+
+    private async void OnImportRosterClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Desktop,
+                ViewMode = PickerViewMode.List
+            };
+            picker.FileTypeFilter.Add(".txt");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+            StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is not null && !_resultSet)
+            {
+                ImportRosterFromPath(file.Path);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnRootDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "导入名单 (.txt)";
+            e.DragUIOverride.IsGlyphVisible = true;
+            DropHintOverlay.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+        }
+    }
+
+    private void OnRootDragLeave(object sender, DragEventArgs e)
+    {
+        DropHintOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void OnRootDrop(object sender, DragEventArgs e)
+    {
+        DropHintOverlay.Visibility = Visibility.Collapsed;
+        try
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+            StorageFile? txtFile = items
+                .OfType<StorageFile>()
+                .FirstOrDefault(f => string.Equals(Path.GetExtension(f.Name), ".txt", StringComparison.OrdinalIgnoreCase));
+
+            if (txtFile is null)
+            {
+                NoticeInfoBar.Severity = InfoBarSeverity.Warning;
+                NoticeInfoBar.Message = "请拖入纯文本 .txt 名单文件。";
+                NoticeInfoBar.IsOpen = true;
+                return;
+            }
+
+            if (!_resultSet)
+            {
+                ImportRosterFromPath(txtFile.Path);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void ImportRosterFromPath(string filePath)
+    {
+        RosterPreviewResult preview = InstallerEngine.LoadRosterFromLocalFile(filePath);
+        if (!preview.Success || preview.Entries.Length == 0)
+        {
+            NoticeInfoBar.Severity = InfoBarSeverity.Warning;
+            NoticeInfoBar.Message = $"名单导入失败：{preview.StatusText}";
+            NoticeInfoBar.IsOpen = true;
+            return;
+        }
+
+        _allItems.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (RosterEntry entry in preview.Entries)
+        {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Name))
+            {
+                continue;
+            }
+
+            string trimmed = entry.Name.Trim();
+            if (trimmed == "孙笑川" || !seen.Add(trimmed))
+            {
+                continue;
+            }
+
+            _allItems.Add(new RosterItemViewModel(_allItems.Count, trimmed, entry.IsExcluded));
+        }
+
+        _importedNewRoster = true;
+        _usedExcludeAll = false;
+        SearchBox.Text = string.Empty;
+        OnlyExcludedToggle.IsChecked = false;
+
+        ApplyFilter();
+        UpdateStats(animate: true);
+
+        NoticeInfoBar.Severity = InfoBarSeverity.Informational;
+        NoticeInfoBar.Message = $"已载入 {_allItems.Count} 名学生（点击「保存」生效，原名单将自动备份为 .bak）";
+        NoticeInfoBar.IsOpen = true;
     }
 
     private void ApplyFilter()
@@ -225,6 +462,10 @@ public sealed partial class RosterManagerWindow : Window
         if (sender is FrameworkElement root && root.DataContext is RosterItemViewModel item)
         {
             ApplyRowVisualState(root, item.IsExcluded, animate: false);
+            if (root.FindName("RowDeleteButton") is UIElement deleteBtn)
+            {
+                deleteBtn.Opacity = 0.0;
+            }
         }
     }
 
@@ -235,6 +476,11 @@ public sealed partial class RosterManagerWindow : Window
             if (args.ItemContainer?.ContentTemplateRoot is FrameworkElement recycledRoot)
             {
                 StopRowAnimations(recycledRoot);
+                if (recycledRoot.FindName("RowDeleteButton") is UIElement del)
+                {
+                    UiMotion.StopAnimation(del, "Opacity");
+                    del.Opacity = 0.0;
+                }
             }
 
             return;
@@ -244,6 +490,10 @@ public sealed partial class RosterManagerWindow : Window
             args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
         {
             ApplyRowVisualState(root, item.IsExcluded, animate: false);
+            if (root.FindName("RowDeleteButton") is UIElement del)
+            {
+                del.Opacity = 0.0;
+            }
         }
     }
 

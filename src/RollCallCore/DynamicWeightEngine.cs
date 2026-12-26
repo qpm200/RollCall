@@ -34,10 +34,14 @@ namespace RollCallCore
         public const double MaxBalanceDeviation = 4.0;
         public const double CooldownAmplitude = 0.70;
         public const double CooldownDecay = 0.82;
+        public const double ReducedWeightFactor = 0.47;
+        public const double DefaultClassOverlapResetThreshold = 0.30;
 
         private readonly Dictionary<string, StudentDrawRecord> _records =
             new Dictionary<string, StudentDrawRecord>(StringComparer.Ordinal);
         private readonly List<string> _recentDraws = new List<string>(RecentHistoryLimit);
+        private readonly HashSet<string> _reducedWeightNames =
+            new HashSet<string>(StringComparer.Ordinal);
         private readonly AdaptiveScenarioRecognizer _scenarioRecognizer = new AdaptiveScenarioRecognizer();
         private readonly Dictionary<string, int> _subsetCycleCounts =
             new Dictionary<string, int>(StringComparer.Ordinal);
@@ -93,6 +97,97 @@ namespace RollCallCore
         public ScenarioLearningState GetScenarioLearningStateSnapshot()
         {
             return _scenarioRecognizer.ExportState();
+        }
+
+        public void SetReducedWeightNames(IEnumerable<string> names)
+        {
+            _reducedWeightNames.Clear();
+            if (names == null)
+            {
+                return;
+            }
+
+            foreach (string raw in names)
+            {
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    _reducedWeightNames.Add(raw.Trim());
+                }
+            }
+        }
+
+        public static double ComputeRosterOverlapRatio(
+            IEnumerable<string> previousNames,
+            IEnumerable<string> incomingNames)
+        {
+            var prevSet = new HashSet<string>(StringComparer.Ordinal);
+            if (previousNames != null)
+            {
+                foreach (string raw in previousNames)
+                {
+                    if (!string.IsNullOrWhiteSpace(raw))
+                    {
+                        prevSet.Add(raw.Trim());
+                    }
+                }
+            }
+
+            var nextSet = new HashSet<string>(StringComparer.Ordinal);
+            if (incomingNames != null)
+            {
+                foreach (string raw in incomingNames)
+                {
+                    if (!string.IsNullOrWhiteSpace(raw))
+                    {
+                        nextSet.Add(raw.Trim());
+                    }
+                }
+            }
+
+            if (prevSet.Count == 0 || nextSet.Count == 0)
+            {
+                return 1.0;
+            }
+
+            int intersection = 0;
+            foreach (string name in nextSet)
+            {
+                if (prevSet.Contains(name))
+                {
+                    intersection++;
+                }
+            }
+
+            int union = prevSet.Count + nextSet.Count - intersection;
+            return union <= 0 ? 1.0 : (double)intersection / union;
+        }
+
+        /// <summary>
+        /// When replacing the roster with a substantially different class (low Jaccard overlap),
+        /// resets draw counts to prevent mismatched Leaderboard totals while preserving learned
+        /// scenario prototypes.
+        /// </summary>
+        public bool ResetCountsIfDifferentClass(
+            IEnumerable<string> previousRosterNames,
+            IEnumerable<string> incomingRosterNames,
+            double minOverlapThreshold = DefaultClassOverlapResetThreshold)
+        {
+            if (_totalDraws <= 0)
+            {
+                SyncRosterStudents(incomingRosterNames);
+                return false;
+            }
+
+            double overlap = ComputeRosterOverlapRatio(previousRosterNames, incomingRosterNames);
+            if (overlap < minOverlapThreshold)
+            {
+                Reset();
+                SyncRosterStudents(incomingRosterNames);
+                return true;
+            }
+
+            SyncRosterStudents(incomingRosterNames);
+            return false;
         }
 
         public void UpdateRosterContext(int activeCount, int totalRosterCount)
@@ -292,6 +387,11 @@ namespace RollCallCore
 
         public string SelectNext(IList<string> activeNames, Random random, DateTime nowUtc)
         {
+            return SelectNext(activeNames, random, nowUtc, suppressScenarioLearning: false);
+        }
+
+        public string SelectNext(IList<string> activeNames, Random random, DateTime nowUtc, bool suppressScenarioLearning)
+        {
             if (activeNames == null || activeNames.Count == 0)
             {
                 return null;
@@ -332,15 +432,25 @@ namespace RollCallCore
             {
                 string only = uniqueActive[0];
                 RecordDraw(only, cwjPresent, nowUtc);
-                _scenarioRecognizer.ObserveDraw(1, effectiveTotal, nowUtc);
+                if (!suppressScenarioLearning)
+                {
+                    _scenarioRecognizer.ObserveDraw(1, effectiveTotal, nowUtc);
+                }
+
                 return only;
             }
 
-            ScenarioStrategyModulation modulation = _scenarioRecognizer.Evaluate(uniqueActive.Count, effectiveTotal, nowUtc);
-            RefreshSubsetCycleState(uniqueActive);
-            if (_scenarioRecognizer.IsCalmPause(nowUtc))
+            ScenarioStrategyModulation modulation = suppressScenarioLearning
+                ? ScenarioStrategyModulation.NormalDefault
+                : _scenarioRecognizer.Evaluate(uniqueActive.Count, effectiveTotal, nowUtc);
+
+            if (!suppressScenarioLearning)
             {
-                _burstRecentDraws.Clear();
+                RefreshSubsetCycleState(uniqueActive);
+                if (_scenarioRecognizer.IsCalmPause(nowUtc))
+                {
+                    _burstRecentDraws.Clear();
+                }
             }
 
             // Optional Mode B (conditional strict coverage on the final draw of a lesson).
@@ -365,8 +475,12 @@ namespace RollCallCore
                     {
                         _strictCoverageTriggerCount++;
                         RecordDraw(PriorityStudentName, cwjPresent, nowUtc);
-                        ScenarioStrategyModulation strictObs = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
-                        UpdateTransientScenarioTrackers(uniqueActive, PriorityStudentName, strictObs);
+                        if (!suppressScenarioLearning)
+                        {
+                            ScenarioStrategyModulation strictObs = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
+                            UpdateTransientScenarioTrackers(uniqueActive, PriorityStudentName, strictObs);
+                        }
+
                         return PriorityStudentName;
                     }
 
@@ -392,8 +506,12 @@ namespace RollCallCore
             }
 
             RecordDraw(winner, cwjPresent, nowUtc);
-            ScenarioStrategyModulation observed = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
-            UpdateTransientScenarioTrackers(uniqueActive, winner, observed);
+            if (!suppressScenarioLearning)
+            {
+                ScenarioStrategyModulation observed = _scenarioRecognizer.ObserveDraw(uniqueActive.Count, effectiveTotal, nowUtc);
+                UpdateTransientScenarioTrackers(uniqueActive, winner, observed);
+            }
+
             return winner;
         }
 
@@ -529,7 +647,10 @@ namespace RollCallCore
             for (int i = 0; i < m; i++)
             {
                 string name = (candidates[i] ?? string.Empty).Trim();
-                double balance = ComputeBalanceMultiplier(effectiveCounts[i], avgEffective, mod.EffectiveBalanceBeta);
+                bool isReducedWeight = _reducedWeightNames.Count > 0 && _reducedWeightNames.Contains(name);
+                double balance = isReducedWeight
+                    ? ComputeBalanceMultiplier(Math.Max(effectiveCounts[i], avgEffective), avgEffective, mod.EffectiveBalanceBeta)
+                    : ComputeBalanceMultiplier(effectiveCounts[i], avgEffective, mod.EffectiveBalanceBeta);
                 double cooldown;
                 double coverage = 1.0;
                 double fairness = 1.0;
@@ -573,6 +694,11 @@ namespace RollCallCore
 
                     double p0 = Math.Max(0.0, baseProb + deltas[i]);
                     double w = p0 * balance * cooldown * coverage * fairness * localMultiplier * burstMultiplier;
+                    if (isReducedWeight)
+                    {
+                        w *= ReducedWeightFactor;
+                    }
+
                     if (double.IsNaN(w) || double.IsInfinity(w) || w < 0.0)
                     {
                         w = 0.0;
@@ -931,6 +1057,68 @@ namespace RollCallCore
                 }
             }
 
+            bool applyReducedDisplay = _totalDraws > 0 && _reducedWeightNames.Count > 0;
+            int peerMedian = 0;
+            int peerMax = 0;
+            int positivePeers = 0;
+            int peerTotal = 0;
+
+            if (applyReducedDisplay)
+            {
+                var peerCounts = new List<int>(entries.Count);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    RosterEntry entry = entries[i];
+                    if (entry.IsExcluded || _reducedWeightNames.Contains(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    StudentDrawRecord rec;
+                    int c = _records.TryGetValue(entry.Name, out rec) ? rec.DrawCount : 0;
+                    peerCounts.Add(c);
+                }
+
+                if (peerCounts.Count == 0)
+                {
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        RosterEntry entry = entries[i];
+                        if (_reducedWeightNames.Contains(entry.Name))
+                        {
+                            continue;
+                        }
+
+                        StudentDrawRecord rec;
+                        int c = _records.TryGetValue(entry.Name, out rec) ? rec.DrawCount : 0;
+                        peerCounts.Add(c);
+                    }
+                }
+
+                peerTotal = peerCounts.Count;
+                if (peerTotal > 0)
+                {
+                    peerCounts.Sort();
+                    peerMax = peerCounts[peerTotal - 1];
+                    int mid = peerTotal / 2;
+                    peerMedian = (peerTotal % 2 == 1)
+                        ? peerCounts[mid]
+                        : (int)Math.Round((peerCounts[mid - 1] + peerCounts[mid]) * 0.5, MidpointRounding.AwayFromZero);
+
+                    for (int i = 0; i < peerTotal; i++)
+                    {
+                        if (peerCounts[i] > 0)
+                        {
+                            positivePeers++;
+                        }
+                    }
+                }
+                else
+                {
+                    applyReducedDisplay = false;
+                }
+            }
+
             var rawItems = new List<LeaderboardItem>(entries.Count);
             foreach (RosterEntry entry in entries)
             {
@@ -941,6 +1129,40 @@ namespace RollCallCore
                 {
                     count = rec.DrawCount;
                     lastUtc = rec.LastDrawUtc;
+                }
+
+                if (applyReducedDisplay && !entry.IsExcluded && _reducedWeightNames.Contains(entry.Name))
+                {
+                    int jitter = ComputeDisplayJitter(entry.Name);
+                    int target;
+                    if (peerMedian > 0)
+                    {
+                        target = peerMedian + jitter;
+                    }
+                    else if (positivePeers * 100 >= peerTotal * 35)
+                    {
+                        target = 1 + (jitter > 0 ? 1 : 0);
+                    }
+                    else
+                    {
+                        target = 0;
+                    }
+
+                    int cap = peerMax > 1 ? (peerMax - 1) : peerMax;
+                    if (target > cap)
+                    {
+                        target = cap;
+                    }
+
+                    if (target < 0)
+                    {
+                        target = 0;
+                    }
+
+                    if (target > count)
+                    {
+                        count = target;
+                    }
                 }
 
                 rawItems.Add(new LeaderboardItem(0, entry.Name, count, entry.IsExcluded, lastUtc));
@@ -961,6 +1183,13 @@ namespace RollCallCore
             }
 
             return ranked;
+        }
+
+        private static int ComputeDisplayJitter(string name)
+        {
+            ulong h = MixNameSeed(0x517CC1B727220A95L, name ?? string.Empty);
+            int bucket = (int)(h % 3UL);
+            return bucket - 1; // -1, 0, or +1
         }
 
         public DynamicWeightSnapshot ExportSnapshot()

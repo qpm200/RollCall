@@ -12,48 +12,32 @@ using Windows.UI.ViewManagement;
 namespace RollCallApp.WinUI3.Controls;
 
 /// <summary>
-/// Borderless 777 slot-reel presenter shared by MainWindow (name draw) and
+/// Borderless 777 slot-reel presenter orchestrating reusable <see cref="SlotUnit"/> components.
+/// Shared by MainWindow (arbitrary 1..20 char name draws + developer easter egg) and
 /// InstallerWindow (0% -&gt; 10.0% -&gt; 100% progress animation).
 /// </summary>
 public sealed class SlotReelPresenter : Grid
 {
-    private static readonly string[] FallbackChars =
+    private static readonly string[] FallbackCjkChars =
     [
         "张", "李", "王", "赵", "陈", "林", "周", "吴", "刘", "黄",
         "苏", "徐", "郑", "何", "梁", "郭", "思", "轩", "涵", "宇"
     ];
 
+    private static readonly string[] FallbackAsciiChars =
+    [
+        "A", "B", "C", "D", "E", "F", "G", "H", "J", "K",
+        "L", "M", "N", "P", "R", "S", "T", "W", "X", "Y",
+        "a", "e", "i", "n", "o", "r", "s", "t"
+    ];
+
+    private static readonly string[] MiddotChars = ["·", "•", "-", " "];
+    private static readonly string[] ColonStripChars = ["·", "—", "｜", "：", "～", "•"];
+
     private enum PresenterMode
     {
         NameDraw,
         InstallProgress
-    }
-
-    private enum MorphRole
-    {
-        Normal,
-        MergeDissolve,
-        MergeAbsorb,
-        FissionParent,
-        FissionChild
-    }
-
-    private enum ReelMotionState
-    {
-        Idle,
-        Starting,
-        Cruising,
-        Decelerating,
-        Locked,
-        Drive
-    }
-
-    private enum ColumnKind
-    {
-        NameChar,
-        Digit,
-        Dot,
-        Percent
     }
 
     private enum ProgressPhase
@@ -80,77 +64,18 @@ public sealed class SlotReelPresenter : Grid
         RollBackEmptyFading
     }
 
-    private sealed class GlyphVisual
-    {
-        public required Grid Container { get; init; }
-        public required TextBlock MainText { get; init; }
-        public required TextBlock ShadowText { get; init; }
-        public required CompositeTransform Transform { get; init; }
-        public required SolidColorBrush MainBrush { get; init; }
-        public required SolidColorBrush ShadowBrush { get; init; }
-    }
-
-    private sealed class ReelColumn
-    {
-        public required ColumnKind Kind { get; init; }
-        public required Grid Root { get; init; }
-        public required CompositeTransform Transform { get; init; }
-        public required GlyphVisual[] Glyphs { get; init; }
-        public required double Width { get; init; }
-        public Dictionary<int, string> Strip { get; } = [];
-        public List<string>? CustomStripChars { get; set; }
-        public string FixedGlyph { get; set; } = string.Empty;
-        public int PoolIndex { get; set; }
-        public double CruiseSpeed { get; set; } = 13.5;
-
-        public double Pos { get; set; }
-        public double Vel { get; set; }
-        public ReelMotionState State { get; set; } = ReelMotionState.Idle;
-        public double StartDelay { get; set; }
-        public double StartElapsed { get; set; }
-        public double StartOriginPos { get; set; }
-
-        public double StopDelay { get; set; } = -1;
-        public string TargetChar { get; set; } = string.Empty;
-        public int TargetDigit { get; set; }
-        public double SpringT { get; set; }
-        public int SpringTarget { get; set; }
-        public double SpringA { get; set; }
-        public double SpringB { get; set; }
-        public bool HasFlashed { get; set; }
-        public double LockAccentT { get; set; } = -1;
-
-        public double X { get; set; }
-        public double FromX { get; set; }
-        public double ToX { get; set; }
-        public double Opacity { get; set; } = 1.0;
-        public double FromOpacity { get; set; } = 1.0;
-        public double ToOpacity { get; set; } = 1.0;
-        public double ScaleX { get; set; } = 1.0;
-        public double ScaleY { get; set; } = 1.0;
-        public double BaseScale { get; set; } = 1.0;
-        public double FromBaseScale { get; set; } = 1.0;
-        public double ToBaseScale { get; set; } = 1.0;
-        public double ImpactOffsetX { get; set; }
-        public double ImpactScaleX { get; set; } = 1.0;
-        public double ImpactScaleY { get; set; } = 1.0;
-        public double ImpactSkewDeg { get; set; }
-        public double MorphT { get; set; } = 1.0;
-        public double MorphDuration { get; set; } = SlotReelPhysics.FusionDuration;
-        public MorphRole MorphRole { get; set; } = MorphRole.Normal;
-        public bool RemoveWhenMorphed { get; set; }
-
-        public double DrumPresence { get; set; }
-        public double DrumTarget { get; set; }
-    }
-
     private sealed class PendingTwoCharFusion
     {
         public double Delay { get; set; }
-        public required ReelColumn LockedFirst { get; init; }
-        public required ReelColumn MergeLeft { get; init; }
-        public required ReelColumn MergeRight { get; init; }
+        public required SlotUnit LockedFirst { get; init; }
+        public required SlotUnit MergeLeft { get; init; }
+        public required SlotUnit MergeRight { get; init; }
         public required string TargetSecondChar { get; init; }
+        public required double FirstTargetX { get; init; }
+        public required double SecondTargetX { get; init; }
+        public required double FirstTargetWidth { get; init; }
+        public required double SecondTargetWidth { get; init; }
+        public required SlotPoolKind SecondPoolKind { get; init; }
     }
 
     private readonly Canvas _stageCanvas;
@@ -158,8 +83,10 @@ public sealed class SlotReelPresenter : Grid
     private readonly RectangleGeometry _clipGeometry;
     private readonly Random _random = new();
     private readonly Stopwatch _clock = new();
-    private readonly List<ReelColumn> _reels = [];
-    private readonly List<string>[] _pools = [[], [], [], []];
+    private readonly List<SlotUnit> _reels = [];
+    private readonly List<List<string>> _positionPools = [];
+    private readonly List<string> _cjkPool = [];
+    private readonly List<string> _asciiPool = [];
 
     private PresenterMode _mode = PresenterMode.NameDraw;
     private bool _isRenderingSubscribed;
@@ -168,20 +95,24 @@ public sealed class SlotReelPresenter : Grid
     // Name draw state
     private bool _isRolling;
     private bool _isRevealing;
-    private double _rollingElapsed;
-    private bool _pending4To3Merge;
-    private bool _pending2To3Split;
     private PendingTwoCharFusion? _pending2CharFusion;
-    private double _celebrationT = -1;
+    private double _celebrationT = -1.0;
     private string _currentLogicalText = string.Empty;
 
+    // Whole-group fit scaling for arbitrary-length names (1..20 chars)
+    private double _groupFitScale = 1.0;
+    private double _fromFitScale = 1.0;
+    private double _targetFitScale = 1.0;
+    private double _fitScaleT = 1.0;
+    private double _fitScaleDuration = 0.36;
+    private double _currentLogicalNaturalWidth = SlotReelPhysics.NameSlotWidth * 4.0;
+
     // Developer easter egg ("开发者：陈消元") choreography state
-    private static readonly string[] ColonStripChars = ["·", "—", "｜", "：", "～", "•"];
     private DeveloperPhase _developerPhase = DeveloperPhase.None;
     private double _developerPhaseElapsed;
-    private ReelColumn[]? _developerLeftCols;
-    private ReelColumn[]? _developerRightCols;
-    private ReelColumn? _developerColonCol;
+    private SlotUnit[]? _developerLeftCols;
+    private SlotUnit[]? _developerRightCols;
+    private SlotUnit? _developerColonCol;
     private bool _developerColonSpawned;
     private bool _developerColonStopTriggered;
     private bool _developerRollBackEmpty;
@@ -216,6 +147,9 @@ public sealed class SlotReelPresenter : Grid
     public bool IsBusy => _isRolling || _isRevealing
         || (_developerPhase != DeveloperPhase.None && _developerPhase != DeveloperPhase.Showing)
         || (_mode == PresenterMode.InstallProgress && _progressPhase != ProgressPhase.Idle && _progressPhase != ProgressPhase.Done);
+
+    public bool IsDeveloperChoreographyActive => _developerPhase != DeveloperPhase.None;
+    public bool IsDeveloperShowing => _developerPhase == DeveloperPhase.Showing;
 
     public SlotReelPresenter()
     {
@@ -280,6 +214,7 @@ public sealed class SlotReelPresenter : Grid
         _enableNakedEdgeFade = true;
         _enableGlyphDropShadow = false;
         _useSurfaceOverride = false;
+        SnapFitScale(1.0);
         ClearAllReels();
     }
 
@@ -294,6 +229,7 @@ public sealed class SlotReelPresenter : Grid
         _enableGlyphDropShadow = true;
         _useSurfaceOverride = true;
         _darkSurfaceOverride = darkDesktopSurface;
+        SnapFitScale(1.0);
         ClearAllReels();
     }
 
@@ -306,20 +242,13 @@ public sealed class SlotReelPresenter : Grid
 
     public void UpdatePools(IEnumerable<string> activeNames)
     {
-        var allChars = new List<string>();
-        var allSet = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < 4; i++)
-        {
-            _pools[i].Clear();
-        }
+        _positionPools.Clear();
+        _cjkPool.Clear();
+        _asciiPool.Clear();
 
-        var posSets = new[]
-        {
-            new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal)
-        };
+        var cjkSet = new HashSet<string>(StringComparer.Ordinal);
+        var asciiSet = new HashSet<string>(StringComparer.Ordinal);
+        var posSets = new List<HashSet<string>>();
 
         foreach (string rawName in activeNames)
         {
@@ -329,41 +258,73 @@ public sealed class SlotReelPresenter : Grid
             }
 
             string[] chars = SplitTextElements(rawName.Trim());
-            for (int i = 0; i < chars.Length; i++)
+            int cap = Math.Min(chars.Length, SlotReelPhysics.MaxRollingSlotCount);
+            for (int i = 0; i < cap; i++)
             {
                 string ch = chars[i];
-                if (allSet.Add(ch))
+                SlotPoolKind pk = ClassifyPoolKind(ch);
+                if (pk == SlotPoolKind.Ascii)
                 {
-                    allChars.Add(ch);
+                    if (asciiSet.Add(ch))
+                    {
+                        _asciiPool.Add(ch);
+                    }
+                }
+                else if (pk == SlotPoolKind.Cjk)
+                {
+                    if (cjkSet.Add(ch))
+                    {
+                        _cjkPool.Add(ch);
+                    }
                 }
 
-                if (i < 4 && posSets[i].Add(ch))
+                while (_positionPools.Count <= i)
                 {
-                    _pools[i].Add(ch);
+                    _positionPools.Add([]);
+                    posSets.Add(new HashSet<string>(StringComparer.Ordinal));
+                }
+
+                if (pk == SlotPoolKind.Cjk && posSets[i].Add(ch))
+                {
+                    _positionPools[i].Add(ch);
                 }
             }
         }
 
-        foreach (string fb in FallbackChars)
+        foreach (string fb in FallbackCjkChars)
         {
-            if (allSet.Add(fb))
+            if (cjkSet.Add(fb))
             {
-                allChars.Add(fb);
+                _cjkPool.Add(fb);
             }
         }
 
-        for (int i = 0; i < 4; i++)
+        foreach (string fb in FallbackAsciiChars)
         {
-            foreach (string ch in allChars)
+            if (asciiSet.Add(fb))
             {
-                if (_pools[i].Count >= 10)
+                _asciiPool.Add(fb);
+            }
+        }
+
+        while (_positionPools.Count < 4)
+        {
+            _positionPools.Add([]);
+            posSets.Add(new HashSet<string>(StringComparer.Ordinal));
+        }
+
+        for (int i = 0; i < _positionPools.Count; i++)
+        {
+            foreach (string ch in _cjkPool)
+            {
+                if (_positionPools[i].Count >= 12)
                 {
                     break;
                 }
 
                 if (posSets[i].Add(ch))
                 {
-                    _pools[i].Add(ch);
+                    _positionPools[i].Add(ch);
                 }
             }
         }
@@ -377,11 +338,42 @@ public sealed class SlotReelPresenter : Grid
         }
 
         int len = SplitTextElements(text.Trim()).Length;
-        return len is >= 1 and <= 4;
+        return len is >= 1 and <= SlotReelPhysics.MaxRollingSlotCount;
     }
 
-    public bool IsDeveloperChoreographyActive => _developerPhase != DeveloperPhase.None;
-    public bool IsDeveloperShowing => _developerPhase == DeveloperPhase.Showing;
+    /// <summary>
+    /// Returns the exact visual horizontal width (in DIPs, including current fit-scaling)
+    /// occupied by the currently displayed non-removing slots, for strikeout alignment.
+    /// </summary>
+    public double GetCurrentVisualSpanWidth()
+    {
+        List<SlotUnit> active = GetActiveReels();
+        if (active.Count == 0)
+        {
+            return 150.0;
+        }
+
+        double minLeft = double.PositiveInfinity;
+        double maxRight = double.NegativeInfinity;
+        for (int i = 0; i < active.Count; i++)
+        {
+            SlotUnit u = active[i];
+            double halfW = u.ToWidth * u.ToBaseScale * 0.5;
+            double left = u.ToX - halfW;
+            double right = u.ToX + halfW;
+            if (left < minLeft) minLeft = left;
+            if (right > maxRight) maxRight = right;
+        }
+
+        double rawSpan = maxRight - minLeft;
+        if (double.IsNaN(rawSpan) || double.IsInfinity(rawSpan) || rawSpan <= 1.0)
+        {
+            return 150.0;
+        }
+
+        double scale = _mode == PresenterMode.InstallProgress ? 1.0 : _targetFitScale;
+        return Math.Max(44.0, rawSpan * scale);
+    }
 
     public void CancelDeveloperEasterEgg()
     {
@@ -409,10 +401,8 @@ public sealed class SlotReelPresenter : Grid
         _mode = PresenterMode.NameDraw;
         _isRolling = false;
         _isRevealing = false;
-        _pending4To3Merge = false;
-        _pending2To3Split = false;
         _pending2CharFusion = null;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
         _currentLogicalText = text;
         _stageTransform.ScaleX = 1.0;
         _stageTransform.ScaleY = 1.0;
@@ -420,11 +410,29 @@ public sealed class SlotReelPresenter : Grid
         ClearAllReels();
 
         string[] chars = SplitTextElements(text.Trim());
-        int count = Math.Min(4, chars.Length);
+        int count = Math.Min(SlotReelPhysics.MaxRollingSlotCount, chars.Length);
+        if (count == 0)
+        {
+            SnapFitScale(1.0);
+            return;
+        }
+
+        double[] widths = SlotReelPhysics.ComputeSlotWidths(chars.AsSpan(0, count));
+        double[] xs = SlotReelPhysics.ComputeCenteredSlotPositions(widths);
+        _currentLogicalNaturalWidth = SlotReelPhysics.ComputeTotalWidth(widths);
+        SnapFitScale(ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth));
+
         for (int i = 0; i < count; i++)
         {
-            double x = SlotReelPhysics.EqualSlotX(i, count);
-            ReelColumn reel = CreateColumn(ColumnKind.NameChar, chars[i], x, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.CruiseSpeeds[i]);
+            SlotPoolKind pk = ClassifyPoolKind(chars[i]);
+            SlotUnit reel = CreateColumn(
+                SlotKind.NameChar,
+                chars[i],
+                xs[i],
+                widths[i],
+                i,
+                SlotReelPhysics.ComputeCruiseSpeed(i),
+                pk);
             reel.DrumPresence = 0.0;
             reel.DrumTarget = 0.0;
             _reels.Add(reel);
@@ -441,49 +449,51 @@ public sealed class SlotReelPresenter : Grid
         }
 
         bool exitingDeveloperShow = _developerPhase == DeveloperPhase.Showing && _developerLeftCols is { Length: 3 };
-        ReelColumn[]? devLeft = exitingDeveloperShow ? _developerLeftCols : null;
-        ReelColumn[]? devRight = exitingDeveloperShow ? _developerRightCols : null;
-        ReelColumn? devColon = exitingDeveloperShow ? _developerColonCol : null;
+        SlotUnit[]? devLeft = exitingDeveloperShow ? _developerLeftCols : null;
+        SlotUnit[]? devRight = exitingDeveloperShow ? _developerRightCols : null;
+        SlotUnit? devColon = exitingDeveloperShow ? _developerColonCol : null;
         ClearDeveloperState();
 
         _isRolling = true;
         _isRevealing = false;
-        _rollingElapsed = 0.0;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
         _pending2CharFusion = null;
-        _pending4To3Merge = false;
-        _pending2To3Split = false;
+
+        _currentLogicalNaturalWidth = SlotReelPhysics.NameSlotWidth * 3.0;
+        AnimateFitScaleTo(ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth), 0.42);
 
         if (exitingDeveloperShow && devLeft is not null)
         {
             if (devColon is not null)
             {
-                MorphReel(devColon, 0.0, 0.0, 0.30, true, MorphRole.MergeDissolve);
+                devColon.BeginMorph(0.0, 0.0, 0.30, true, SlotMorphRole.MergeDissolve);
             }
 
             if (devRight is not null)
             {
                 for (int i = 0; i < devRight.Length; i++)
                 {
-                    devRight[i].ImpactOffsetX = 0.0;
-                    devRight[i].ImpactScaleX = 1.0;
-                    devRight[i].ImpactScaleY = 1.0;
-                    devRight[i].ImpactSkewDeg = 0.0;
-                    MorphReel(devRight[i], SlotReelPhysics.EqualSlotX(2, 3), 0.0, 0.34, true, MorphRole.MergeDissolve);
+                    devRight[i].ResetImpact();
+                    devRight[i].BeginMorph(SlotReelPhysics.EqualSlotX(2, 3), 0.0, 0.34, true, SlotMorphRole.MergeDissolve);
                 }
             }
 
-            var keep = new List<ReelColumn>(3);
+            var keep = new List<SlotUnit>(3);
             for (int i = 0; i < devLeft.Length; i++)
             {
-                ReelColumn col = devLeft[i];
-                col.ImpactOffsetX = 0.0;
-                col.ImpactScaleX = 1.0;
-                col.ImpactScaleY = 1.0;
-                col.ImpactSkewDeg = 0.0;
+                SlotUnit col = devLeft[i];
+                col.ResetImpact();
                 col.PoolIndex = i;
-                col.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[i];
-                MorphReel(col, SlotReelPhysics.EqualSlotX(i, 3), 1.0, 0.36, false, MorphRole.Normal, toBaseScale: 1.0);
+                col.PoolKind = SlotPoolKind.Cjk;
+                col.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
+                col.BeginMorph(
+                    SlotReelPhysics.EqualSlotX(i, 3),
+                    1.0,
+                    0.36,
+                    false,
+                    SlotMorphRole.Normal,
+                    toWidth: SlotReelPhysics.NameSlotWidth,
+                    toBaseScale: 1.0);
                 keep.Add(col);
             }
 
@@ -492,54 +502,163 @@ public sealed class SlotReelPresenter : Grid
             return;
         }
 
-        List<ReelColumn> visible = GetActiveReels();
-        if (visible.Count == 0 || visible.Count > 4)
+        List<SlotUnit> visible = GetActiveReels();
+        if (visible.Count == 0 || visible.Count > SlotReelPhysics.MaxRollingSlotCount)
         {
             SetStaticText("准备点名");
             _isRolling = true;
             visible = GetActiveReels();
+            _currentLogicalNaturalWidth = SlotReelPhysics.NameSlotWidth * 3.0;
+            AnimateFitScaleTo(ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth), 0.42);
         }
 
+        // Immediate t=0 ordered alignment into neutral 3 rolling CJK columns (zero delayed lurch, zero length spoilers)
         if (visible.Count == 4)
         {
-            _pending4To3Merge = true;
+            // Classic 4->3 magnetic middle converge at t=0
+            visible[0].PoolIndex = 0;
+            visible[0].PoolKind = SlotPoolKind.Cjk;
+            visible[0].CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(0);
+            visible[0].BeginMorph(SlotReelPhysics.EqualSlotX(0, 3), 1.0, 0.48, false, SlotMorphRole.Normal, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
+            visible[1].PoolIndex = 1;
+            visible[1].PoolKind = SlotPoolKind.Cjk;
+            visible[1].CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(1);
+            visible[1].BeginMorph(SlotReelPhysics.EqualSlotX(1, 3), 1.0, 0.48, false, SlotMorphRole.MergeAbsorb, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
+            visible[2].PoolKind = SlotPoolKind.Cjk;
+            visible[2].CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(1) * 0.94;
+            visible[2].BeginMorph(SlotReelPhysics.EqualSlotX(1, 3), 0.0, 0.48, true, SlotMorphRole.MergeDissolve, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
+            visible[3].PoolIndex = 2;
+            visible[3].PoolKind = SlotPoolKind.Cjk;
+            visible[3].CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(2);
+            visible[3].BeginMorph(SlotReelPhysics.EqualSlotX(2, 3), 1.0, 0.48, false, SlotMorphRole.Normal, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
             BeginInhaleForReels(visible);
         }
         else if (visible.Count == 2)
         {
-            _pending2To3Split = true;
-            for (int i = 0; i < visible.Count; i++)
+            // Classic 2->3 right fission at t=0
+            SlotUnit left = visible[0];
+            SlotUnit parent = visible[1];
+            left.PoolIndex = 0;
+            left.PoolKind = SlotPoolKind.Cjk;
+            left.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(0);
+
+            parent.PoolIndex = 1;
+            parent.PoolKind = SlotPoolKind.Cjk;
+            parent.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(1);
+
+            SlotUnit twin = CreateColumn(
+                SlotKind.NameChar,
+                PickPoolChar(2, SlotPoolKind.Cjk, ""),
+                parent.X,
+                SlotReelPhysics.NameSlotWidth,
+                2,
+                SlotReelPhysics.ComputeCruiseSpeed(2),
+                SlotPoolKind.Cjk);
+            twin.Opacity = 0.0;
+            twin.Pos = parent.Pos + 0.35;
+            _reels.Add(twin);
+
+            left.BeginMorph(SlotReelPhysics.EqualSlotX(0, 3), 1.0, 0.46, false, SlotMorphRole.Normal, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+            parent.BeginMorph(SlotReelPhysics.EqualSlotX(1, 3), 1.0, 0.46, false, SlotMorphRole.FissionParent, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+            twin.BeginMorph(SlotReelPhysics.EqualSlotX(2, 3), 1.0, 0.46, false, SlotMorphRole.FissionChild, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
+            BeginInhaleForReels([left, parent, twin]);
+        }
+        else if (visible.Count == 1)
+        {
+            SlotUnit first = visible[0];
+            first.PoolIndex = 0;
+            first.PoolKind = SlotPoolKind.Cjk;
+            first.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(0);
+            first.BeginMorph(SlotReelPhysics.EqualSlotX(0, 3), 1.0, 0.42, false, SlotMorphRole.FissionParent, toWidth: SlotReelPhysics.NameSlotWidth, toBaseScale: 1.0);
+
+            var trio = new List<SlotUnit>(3) { first };
+            for (int i = 1; i < 3; i++)
             {
-                visible[i].PoolIndex = i;
-                visible[i].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[i];
+                SlotUnit extra = CreateColumn(
+                    SlotKind.NameChar,
+                    PickPoolChar(i, SlotPoolKind.Cjk, ""),
+                    first.X,
+                    SlotReelPhysics.NameSlotWidth,
+                    i,
+                    SlotReelPhysics.ComputeCruiseSpeed(i),
+                    SlotPoolKind.Cjk);
+                extra.Opacity = 0.0;
+                _reels.Add(extra);
+                extra.BeginMorph(
+                    SlotReelPhysics.EqualSlotX(i, 3),
+                    1.0,
+                    0.44,
+                    false,
+                    SlotMorphRole.FissionChild,
+                    toWidth: SlotReelPhysics.NameSlotWidth,
+                    toBaseScale: 1.0,
+                    delay: (i - 1) * 0.03);
+                trio.Add(extra);
+            }
+
+            BeginInhaleForReels(trio);
+        }
+        else if (visible.Count >= 5)
+        {
+            // Ordered non-crossing fold: keep [0..2] strictly on the left, tuck [3..m-1] into slot 2 in reverse order
+            int m = visible.Count;
+            double tuckTargetX = SlotReelPhysics.EqualSlotX(2, 3);
+            for (int i = 0; i < 3; i++)
+            {
+                SlotUnit col = visible[i];
+                col.PoolIndex = i;
+                col.PoolKind = SlotPoolKind.Cjk;
+                col.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
+                col.BeginMorph(
+                    SlotReelPhysics.EqualSlotX(i, 3),
+                    1.0,
+                    0.42,
+                    false,
+                    i == 2 ? SlotMorphRole.MergeAbsorb : SlotMorphRole.Normal,
+                    toWidth: SlotReelPhysics.NameSlotWidth,
+                    toBaseScale: 1.0);
+            }
+
+            for (int i = 3; i < m; i++)
+            {
+                SlotUnit extra = visible[i];
+                double delay = Math.Min(0.14, (m - 1 - i) * 0.020);
+                extra.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(2) * 0.94;
+                extra.BeginMorph(
+                    tuckTargetX,
+                    0.0,
+                    0.34,
+                    true,
+                    SlotMorphRole.MergeDissolve,
+                    toWidth: SlotReelPhysics.NameSlotWidth,
+                    toBaseScale: 1.0,
+                    delay: delay);
             }
 
             BeginInhaleForReels(visible);
         }
-        else if (visible.Count == 1)
-        {
-            // Expand single-char previous name cleanly into 3 rolling reels
-            ReelColumn first = visible[0];
-            first.PoolIndex = 0;
-            first.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[0];
-            MorphReel(first, SlotReelPhysics.EqualSlotX(0, 3), 1.0, 0.35, false, MorphRole.Normal);
-            for (int i = 1; i < 3; i++)
-            {
-                ReelColumn extra = CreateColumn(ColumnKind.NameChar, PickPoolChar(i, ""), first.X, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.CruiseSpeeds[i]);
-                extra.Opacity = 0.0;
-                _reels.Add(extra);
-                MorphReel(extra, SlotReelPhysics.EqualSlotX(i, 3), 1.0, 0.45, false, MorphRole.FissionChild);
-            }
-
-            BeginInhaleForReels(GetActiveReels());
-        }
         else
         {
+            // Already 3 columns: normalize widths & positions cleanly
             for (int i = 0; i < visible.Count; i++)
             {
-                visible[i].PoolIndex = i;
-                visible[i].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[Math.Min(i, 3)];
-                MorphReel(visible[i], SlotReelPhysics.EqualSlotX(i, 3), 1.0, 0.32, false, MorphRole.Normal);
+                SlotUnit col = visible[i];
+                col.PoolIndex = i;
+                col.PoolKind = SlotPoolKind.Cjk;
+                col.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
+                col.BeginMorph(
+                    SlotReelPhysics.EqualSlotX(i, 3),
+                    1.0,
+                    0.30,
+                    false,
+                    SlotMorphRole.Normal,
+                    toWidth: SlotReelPhysics.NameSlotWidth,
+                    toBaseScale: 1.0);
             }
 
             BeginInhaleForReels(visible);
@@ -558,20 +677,19 @@ public sealed class SlotReelPresenter : Grid
         ClearDeveloperState();
         _isRolling = false;
         _isRevealing = false;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
         _pending2CharFusion = null;
-        _pending4To3Merge = false;
-        _pending2To3Split = false;
 
-        List<ReelColumn> active = GetActiveReels();
+        List<SlotUnit> active = GetActiveReels();
         if (active.Count == 0 || active.Count > 4)
         {
             ClearAllReels();
+            SnapFitScale(1.0);
             string[] seed = ["准", "备", "点"];
             for (int i = 0; i < 3; i++)
             {
                 double x = SlotReelPhysics.EqualSlotX(i, 3);
-                ReelColumn col = CreateColumn(ColumnKind.NameChar, seed[i], x, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.CruiseSpeeds[i]);
+                SlotUnit col = CreateColumn(SlotKind.NameChar, seed[i], x, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.ComputeCruiseSpeed(i));
                 col.DrumPresence = 0.0;
                 col.DrumTarget = 0.0;
                 _reels.Add(col);
@@ -597,17 +715,14 @@ public sealed class SlotReelPresenter : Grid
         _developerRollBackEmpty = returnToEmptyState;
         _developerRollBackElapsed = 0.0;
         _developerRollBackStopTriggered = false;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
 
         if (returnToEmptyState)
         {
-            foreach (ReelColumn r in _reels)
+            foreach (SlotUnit r in _reels)
             {
-                r.ImpactOffsetX = 0.0;
-                r.ImpactScaleX = 1.0;
-                r.ImpactScaleY = 1.0;
-                r.ImpactSkewDeg = 0.0;
-                MorphReel(r, r.X, 0.0, 0.32, true, MorphRole.MergeDissolve);
+                r.ResetImpact();
+                r.BeginMorph(r.X, 0.0, 0.32, true, SlotMorphRole.MergeDissolve);
             }
 
             _developerPhase = DeveloperPhase.RollBackEmptyFading;
@@ -617,41 +732,64 @@ public sealed class SlotReelPresenter : Grid
         }
 
         string[] targetChars = SplitTextElements(_developerRollBackTarget);
-        int targetCount = Math.Clamp(targetChars.Length, 1, 4);
-        var survivors = new List<ReelColumn>(targetCount);
+        int targetCount = Math.Clamp(targetChars.Length, 1, SlotReelPhysics.MaxRollingSlotCount);
+        double[] widths = SlotReelPhysics.ComputeSlotWidths(targetChars.AsSpan(0, targetCount));
+        double[] xs = SlotReelPhysics.ComputeCenteredSlotPositions(widths);
+        _currentLogicalNaturalWidth = SlotReelPhysics.ComputeTotalWidth(widths);
+        AnimateFitScaleTo(ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth), 0.42);
 
         if (_developerLeftCols is { Length: 3 } && _developerRightCols is { Length: 3 })
         {
-            // Keep [开, 发, 者, 陈] (up to targetCount) and dissolve the colon + trailing reels cleanly
-            ReelColumn[] candidates = [_developerLeftCols[0], _developerLeftCols[1], _developerLeftCols[2], _developerRightCols[0]];
-            for (int i = 0; i < targetCount; i++)
+            SlotUnit[] available =
+            [
+                _developerLeftCols[0], _developerLeftCols[1], _developerLeftCols[2],
+                _developerRightCols[0], _developerRightCols[1], _developerRightCols[2]
+            ];
+
+            int reuseCount = Math.Min(targetCount, available.Length);
+            var survivors = new List<SlotUnit>(targetCount);
+            for (int i = 0; i < reuseCount; i++)
             {
-                survivors.Add(candidates[i]);
+                survivors.Add(available[i]);
             }
 
-            foreach (ReelColumn r in _reels)
+            foreach (SlotUnit r in _reels)
             {
-                r.ImpactOffsetX = 0.0;
-                r.ImpactScaleX = 1.0;
-                r.ImpactScaleY = 1.0;
-                r.ImpactSkewDeg = 0.0;
+                r.ResetImpact();
                 if (!survivors.Contains(r))
                 {
-                    double dissolveTargetX = r == _developerColonCol
-                        ? 0.0
-                        : SlotReelPhysics.EqualSlotX(targetCount - 1, targetCount);
-                    MorphReel(r, dissolveTargetX, 0.0, 0.34, true, MorphRole.MergeDissolve);
+                    double dissolveTargetX = r == _developerColonCol ? 0.0 : xs[Math.Min(reuseCount - 1, xs.Length - 1)];
+                    r.BeginMorph(dissolveTargetX, 0.0, 0.34, true, SlotMorphRole.MergeDissolve);
                 }
             }
 
-            for (int i = 0; i < survivors.Count; i++)
+            for (int i = 0; i < reuseCount; i++)
             {
-                ReelColumn col = survivors[i];
+                SlotUnit col = survivors[i];
                 col.CustomStripChars = null;
                 col.PoolIndex = i;
-                col.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[Math.Min(i, 3)];
+                col.PoolKind = ClassifyPoolKind(targetChars[i]);
+                col.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
                 col.TargetChar = targetChars[i];
-                MorphReel(col, SlotReelPhysics.EqualSlotX(i, targetCount), 1.0, 0.42, false, MorphRole.Normal, toBaseScale: 1.0);
+                col.BeginMorph(xs[i], 1.0, 0.42, false, SlotMorphRole.Normal, toWidth: widths[i], toBaseScale: 1.0);
+            }
+
+            for (int i = reuseCount; i < targetCount; i++)
+            {
+                SlotPoolKind pk = ClassifyPoolKind(targetChars[i]);
+                SlotUnit extra = CreateColumn(
+                    SlotKind.NameChar,
+                    PickPoolChar(i, pk, ""),
+                    xs[reuseCount - 1],
+                    widths[i],
+                    i,
+                    SlotReelPhysics.ComputeCruiseSpeed(i),
+                    pk);
+                extra.Opacity = 0.0;
+                extra.TargetChar = targetChars[i];
+                _reels.Add(extra);
+                extra.BeginMorph(xs[i], 1.0, 0.42, false, SlotMorphRole.FissionChild, toWidth: widths[i], toBaseScale: 1.0, delay: (i - reuseCount) * SlotReelPhysics.FanOutStaggerStep);
+                survivors.Add(extra);
             }
 
             BeginInhaleForReels(survivors);
@@ -678,39 +816,26 @@ public sealed class SlotReelPresenter : Grid
         _currentLogicalText = targetName;
 
         string[] targetChars = SplitTextElements(targetName.Trim());
-        if (targetChars.Length == 0 || targetChars.Length > 4)
+        if (targetChars.Length == 0 || targetChars.Length > SlotReelPhysics.MaxRollingSlotCount)
         {
             ForceCompleteTo(targetName);
             RevealCompleted?.Invoke(this, EventArgs.Empty);
             return;
         }
 
-        double extraWait = 0.0;
-        if (_pending4To3Merge)
-        {
-            _pending4To3Merge = false;
-            if (targetChars.Length != 4)
-            {
-                Execute4To3Merge();
-                extraWait = 0.45;
-            }
-        }
+        int n = targetChars.Length;
+        double[] widths = SlotReelPhysics.ComputeSlotWidths(targetChars);
+        double[] xs = SlotReelPhysics.ComputeCenteredSlotPositions(widths);
+        _currentLogicalNaturalWidth = SlotReelPhysics.ComputeTotalWidth(widths);
+        double targetFit = ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth);
 
-        if (_pending2To3Split)
-        {
-            _pending2To3Split = false;
-            if (targetChars.Length != 2)
-            {
-                Execute2To3Split();
-                extraWait = 0.45;
-            }
-        }
+        List<SlotUnit> active = GetActiveReels();
 
-        List<ReelColumn> active = GetActiveReels();
-
-        if (targetChars.Length == 4 && active.Count == 3)
+        if (n == 4 && active.Count == 3)
         {
-            active = Execute3To4Split();
+            // Classic 3->4 center fission
+            AnimateFitScaleTo(targetFit, SlotReelPhysics.FissionDuration);
+            active = Execute3To4Split(targetChars, widths, xs);
             active[0].StopDelay = 0.0;
             active[0].TargetChar = targetChars[0];
             double postSplitBase = SlotReelPhysics.FissionDuration * 0.78;
@@ -720,46 +845,150 @@ public sealed class SlotReelPresenter : Grid
                 active[i].TargetChar = targetChars[i];
             }
         }
-        else if (targetChars.Length == 2 && active.Count >= 3)
+        else if (n == 2 && active.Count >= 3)
         {
-            active[0].StopDelay = extraWait;
+            // Classic spoiler-free 3->2 two-beat fusion
+            AnimateFitScaleTo(targetFit, SlotReelPhysics.TwoCharFusionDuration);
+            active[0].PoolKind = ClassifyPoolKind(targetChars[0]);
+            active[0].StopDelay = 0.0;
             active[0].TargetChar = targetChars[0];
             _pending2CharFusion = new PendingTwoCharFusion
             {
-                Delay = extraWait + SlotReelPhysics.TwoCharFusionDelay,
+                Delay = SlotReelPhysics.TwoCharFusionDelay,
                 LockedFirst = active[0],
                 MergeLeft = active[1],
                 MergeRight = active[2],
-                TargetSecondChar = targetChars[1]
+                TargetSecondChar = targetChars[1],
+                FirstTargetX = xs[0],
+                SecondTargetX = xs[1],
+                FirstTargetWidth = widths[0],
+                SecondTargetWidth = widths[1],
+                SecondPoolKind = ClassifyPoolKind(targetChars[1])
             };
         }
-        else if (targetChars.Length == 1 && active.Count > 1)
+        else if (n == 1 && active.Count >= 1)
         {
+            AnimateFitScaleTo(targetFit, SlotReelPhysics.FusionDuration * 0.7);
             for (int i = 1; i < active.Count; i++)
             {
-                MorphReel(active[i], SlotReelPhysics.EqualSlotX(0, 1), 0.0, SlotReelPhysics.FusionDuration * 0.7, true, MorphRole.MergeDissolve);
+                active[i].BeginMorph(xs[0], 0.0, SlotReelPhysics.FusionDuration * 0.7, true, SlotMorphRole.MergeDissolve, toWidth: widths[0]);
             }
 
-            MorphReel(active[0], SlotReelPhysics.EqualSlotX(0, 1), 1.0, SlotReelPhysics.FusionDuration * 0.7, false, MorphRole.MergeAbsorb);
+            active[0].PoolKind = ClassifyPoolKind(targetChars[0]);
+            active[0].BeginMorph(xs[0], 1.0, SlotReelPhysics.FusionDuration * 0.7, false, SlotMorphRole.MergeAbsorb, toWidth: widths[0]);
             active[0].StopDelay = 0.35;
             active[0].TargetChar = targetChars[0];
         }
-        else
+        else if (n >= 5)
         {
-            double activeMorphLeft = 0.0;
-            foreach (ReelColumn r in active)
+            // Ordered zero-crossing right-edge sequential fan-out:
+            // Keep existing [0..keepCount-1] strictly on the left and fan new [keepCount..n-1] rightward.
+            int keepCount = Math.Min(active.Count, n);
+            var ordered = new List<SlotUnit>(n);
+            double morphDur = SlotReelPhysics.LongNameMorphDuration;
+            double totalFitDur = morphDur + Math.Max(0, n - keepCount) * SlotReelPhysics.FanOutStaggerStep;
+            AnimateFitScaleTo(targetFit, totalFitDur);
+
+            for (int i = 0; i < keepCount; i++)
             {
-                if (r.MorphT < 1.0)
+                SlotUnit col = active[i];
+                col.PoolIndex = i;
+                col.PoolKind = ClassifyPoolKind(targetChars[i]);
+                col.CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
+                col.BeginMorph(
+                    xs[i],
+                    1.0,
+                    morphDur,
+                    false,
+                    i == keepCount - 1 && n > keepCount ? SlotMorphRole.FissionParent : SlotMorphRole.Normal,
+                    toWidth: widths[i],
+                    toBaseScale: 1.0);
+                ordered.Add(col);
+            }
+
+            if (active.Count > n)
+            {
+                for (int i = n; i < active.Count; i++)
                 {
-                    activeMorphLeft = Math.Max(activeMorphLeft, (1.0 - r.MorphT) * r.MorphDuration);
+                    active[i].BeginMorph(xs[n - 1], 0.0, morphDur * 0.8, true, SlotMorphRole.MergeDissolve);
                 }
             }
 
-            double baseDelay = Math.Max(extraWait, activeMorphLeft * 0.65);
-            int count = Math.Min(active.Count, targetChars.Length);
+            SlotUnit? rightAnchor = keepCount > 0 ? active[keepCount - 1] : null;
+            double anchorX = rightAnchor is not null ? rightAnchor.X : 0.0;
+            double anchorPos = rightAnchor is not null ? rightAnchor.Pos : 0.0;
+
+            for (int i = keepCount; i < n; i++)
+            {
+                SlotPoolKind pk = ClassifyPoolKind(targetChars[i]);
+                double speed = SlotReelPhysics.ComputeCruiseSpeed(i);
+                SlotUnit child = CreateColumn(
+                    SlotKind.NameChar,
+                    PickPoolChar(i, pk, ""),
+                    anchorX,
+                    widths[i],
+                    i,
+                    speed,
+                    pk);
+                child.Opacity = 0.0;
+                child.Pos = anchorPos + (i - keepCount + 1) * 0.28;
+                child.Vel = speed;
+                child.State = SlotMotionState.Cruising;
+                child.DrumPresence = 1.0;
+                child.DrumTarget = 1.0;
+                _reels.Add(child);
+
+                double delay = (i - keepCount) * SlotReelPhysics.FanOutStaggerStep;
+                child.BeginMorph(
+                    xs[i],
+                    1.0,
+                    morphDur,
+                    false,
+                    SlotMorphRole.FissionChild,
+                    toWidth: widths[i],
+                    toBaseScale: 1.0,
+                    delay: delay);
+                ordered.Add(child);
+            }
+
+            // Beat 1: wait until ~85% aligned, then Beat 2: crisp left-to-right ripple lock
+            double maxMorphLeft = 0.0;
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                maxMorphLeft = Math.Max(maxMorphLeft, ordered[i].RemainingMorphTime);
+            }
+
+            double lockBase = maxMorphLeft * SlotReelPhysics.LongNameSettleRatio;
+            double stagger = SlotReelPhysics.ComputeRevealStaggerStep(n);
+            for (int i = 0; i < n; i++)
+            {
+                ordered[i].StopDelay = lockBase + i * stagger;
+                ordered[i].TargetChar = targetChars[i];
+            }
+        }
+        else
+        {
+            // Standard 3-char (or same-length <=4) reveal
+            AnimateFitScaleTo(targetFit, 0.34);
+            double activeMorphLeft = 0.0;
+            int count = Math.Min(active.Count, n);
             for (int i = 0; i < count; i++)
             {
-                active[i].StopDelay = baseDelay + i * SlotReelPhysics.StopStagger;
+                SlotUnit r = active[i];
+                r.PoolKind = ClassifyPoolKind(targetChars[i]);
+                if (Math.Abs(r.ToX - xs[i]) > 0.5 || Math.Abs(r.ToWidth - widths[i]) > 0.5)
+                {
+                    r.BeginMorph(xs[i], 1.0, 0.34, false, SlotMorphRole.Normal, toWidth: widths[i], toBaseScale: 1.0);
+                }
+
+                activeMorphLeft = Math.Max(activeMorphLeft, r.RemainingMorphTime);
+            }
+
+            double baseDelay = activeMorphLeft * 0.65;
+            double stagger = SlotReelPhysics.ComputeRevealStaggerStep(count);
+            for (int i = 0; i < count; i++)
+            {
+                active[i].StopDelay = baseDelay + i * stagger;
                 active[i].TargetChar = targetChars[i];
             }
         }
@@ -779,10 +1008,9 @@ public sealed class SlotReelPresenter : Grid
             ClearDeveloperState();
             _isRolling = false;
             _isRevealing = false;
-            _pending4To3Merge = false;
-            _pending2To3Split = false;
             _pending2CharFusion = null;
-            _celebrationT = -1;
+            _celebrationT = -1.0;
+            SnapFitScale(1.0);
             ClearAllReels();
         }
     }
@@ -796,13 +1024,17 @@ public sealed class SlotReelPresenter : Grid
         ClearAllReels();
 
         string[] chars = SplitTextElements(centerName.Trim());
-        int count = Math.Clamp(chars.Length, 1, 4);
-        double[] offsets = [0.22, -0.31, 0.36, -0.18];
+        int count = Math.Clamp(chars.Length, 1, SlotReelPhysics.MaxRollingSlotCount);
+        double[] widths = SlotReelPhysics.ComputeSlotWidths(chars.AsSpan(0, count));
+        double[] xs = SlotReelPhysics.ComputeCenteredSlotPositions(widths);
+        _currentLogicalNaturalWidth = SlotReelPhysics.ComputeTotalWidth(widths);
+        SnapFitScale(ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth));
 
+        double[] offsets = [0.22, -0.31, 0.36, -0.18];
         for (int i = 0; i < count; i++)
         {
-            double x = SlotReelPhysics.EqualSlotX(i, count);
-            ReelColumn r = CreateColumn(ColumnKind.NameChar, chars[i], x, SlotReelPhysics.NameSlotWidth, i, SlotReelPhysics.CruiseSpeeds[i]);
+            SlotPoolKind pk = ClassifyPoolKind(chars[i]);
+            SlotUnit r = CreateColumn(SlotKind.NameChar, chars[i], xs[i], widths[i], i, SlotReelPhysics.ComputeCruiseSpeed(i), pk);
             r.Pos = offsets[i % offsets.Length];
             r.DrumPresence = 1.0;
             r.DrumTarget = 1.0;
@@ -825,15 +1057,16 @@ public sealed class SlotReelPresenter : Grid
         _realInstallProgress = 0.0;
         _realInstallFinished = false;
         _displayedProgressPct = 0.0;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
+        SnapFitScale(1.0);
         _stageTransform.ScaleX = 1.0;
         _stageTransform.ScaleY = 1.0;
 
         ClearAllReels();
 
         double[] xs2 = SlotReelPhysics.ComputeCenteredSlotPositions([SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-        ReelColumn d0 = CreateColumn(ColumnKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 11.2);
-        ReelColumn pct = CreateColumn(ColumnKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+        SlotUnit d0 = CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 11.2);
+        SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
         d0.Pos = 0.0;
         d0.DrumPresence = 0.0;
         d0.DrumTarget = 0.0;
@@ -861,15 +1094,13 @@ public sealed class SlotReelPresenter : Grid
         _progressPhase = ProgressPhase.Idle;
     }
 
-    /// <summary>
-    /// Deterministic snapshot for installer --capture-ui screenshots.
-    /// </summary>
     public void SetPreviewProgressFrame(double percentage, bool spinning)
     {
         StopRenderingLoop();
         _mode = PresenterMode.InstallProgress;
         _progressPhase = spinning ? ProgressPhase.Cruise5 : ProgressPhase.Done;
-        _celebrationT = -1;
+        _celebrationT = -1.0;
+        SnapFitScale(1.0);
         _stageTransform.ScaleX = 1.0;
         _stageTransform.ScaleY = 1.0;
         ClearAllReels();
@@ -877,10 +1108,10 @@ public sealed class SlotReelPresenter : Grid
         if (percentage < 10.0)
         {
             double[] xs2 = SlotReelPhysics.ComputeCenteredSlotPositions([SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-            ReelColumn d0 = CreateColumn(ColumnKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 10.0);
+            SlotUnit d0 = CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 10.0);
             d0.Pos = Math.Max(0.0, percentage);
             d0.DrumPresence = spinning ? 1.0 : 0.0;
-            ReelColumn pct = CreateColumn(ColumnKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
             _reels.Add(d0);
             _reels.Add(pct);
         }
@@ -888,10 +1119,10 @@ public sealed class SlotReelPresenter : Grid
         {
             double[] xs4 = SlotReelPhysics.ComputeCenteredSlotPositions(
                 [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-            ReelColumn d1 = CreateColumn(ColumnKind.Digit, "1", xs4[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            ReelColumn d2 = CreateColumn(ColumnKind.Digit, "0", xs4[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            ReelColumn d3 = CreateColumn(ColumnKind.Digit, "0", xs4[2], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            ReelColumn pct = CreateColumn(ColumnKind.Percent, "%", xs4[3], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            SlotUnit d1 = CreateColumn(SlotKind.Digit, "1", xs4[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit d2 = CreateColumn(SlotKind.Digit, "0", xs4[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit d3 = CreateColumn(SlotKind.Digit, "0", xs4[2], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs4[3], SlotReelPhysics.ProgressPercentWidth, 0, 0);
             d1.Pos = 1.0;
             d2.Pos = 0.0;
             d3.Pos = 0.0;
@@ -908,21 +1139,21 @@ public sealed class SlotReelPresenter : Grid
             double ones = percentage % 10.0;
             double tenths = (percentage * 10.0) % 10.0;
 
-            ReelColumn rTens = CreateColumn(ColumnKind.Digit, tens.ToString(), xs5[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rTens = CreateColumn(SlotKind.Digit, tens.ToString(), xs5[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rTens.Pos = tens + (spinning ? -0.04 : 0.0);
             rTens.DrumPresence = spinning ? 0.45 : 0.0;
 
-            ReelColumn rOnes = CreateColumn(ColumnKind.Digit, ((int)ones).ToString(), xs5[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rOnes = CreateColumn(SlotKind.Digit, ((int)ones).ToString(), xs5[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rOnes.Pos = Math.Floor(ones) + (spinning ? 0.16 : 0.0);
             rOnes.DrumPresence = spinning ? 1.0 : 0.0;
 
-            ReelColumn rDot = CreateColumn(ColumnKind.Dot, ".", xs5[2], SlotReelPhysics.ProgressDotWidth, 0, 0);
+            SlotUnit rDot = CreateColumn(SlotKind.Dot, ".", xs5[2], SlotReelPhysics.ProgressDotWidth, 0, 0);
 
-            ReelColumn rTenths = CreateColumn(ColumnKind.Digit, ((int)tenths).ToString(), xs5[3], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rTenths = CreateColumn(SlotKind.Digit, ((int)tenths).ToString(), xs5[3], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rTenths.Pos = Math.Floor(tenths) + (spinning ? -0.24 : 0.0);
             rTenths.DrumPresence = spinning ? 1.0 : 0.0;
 
-            ReelColumn rPct = CreateColumn(ColumnKind.Percent, "%", xs5[4], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            SlotUnit rPct = CreateColumn(SlotKind.Percent, "%", xs5[4], SlotReelPhysics.ProgressPercentWidth, 0, 0);
 
             _reels.Add(rTens);
             _reels.Add(rOnes);
@@ -981,21 +1212,7 @@ public sealed class SlotReelPresenter : Grid
 
     private void StepNameDraw(double dt)
     {
-        if (_isRolling)
-        {
-            _rollingElapsed += dt;
-            if (_pending4To3Merge && _rollingElapsed >= SlotReelPhysics.MergeDelay4To3)
-            {
-                _pending4To3Merge = false;
-                Execute4To3Merge();
-            }
-
-            if (_pending2To3Split && _rollingElapsed >= SlotReelPhysics.SplitDelay2To3)
-            {
-                _pending2To3Split = false;
-                Execute2To3Split();
-            }
-        }
+        StepFitScale(dt);
 
         if (_pending2CharFusion is not null)
         {
@@ -1005,9 +1222,10 @@ public sealed class SlotReelPresenter : Grid
                 PendingTwoCharFusion fusion = _pending2CharFusion;
                 _pending2CharFusion = null;
                 double dur = SlotReelPhysics.TwoCharFusionDuration;
-                MorphReel(fusion.LockedFirst, SlotReelPhysics.EqualSlotX(0, 2), 1.0, dur, false, MorphRole.Normal);
-                MorphReel(fusion.MergeLeft, SlotReelPhysics.EqualSlotX(1, 2), 1.0, dur, false, MorphRole.MergeAbsorb);
-                MorphReel(fusion.MergeRight, SlotReelPhysics.EqualSlotX(1, 2), 0.0, dur, true, MorphRole.MergeDissolve);
+                fusion.LockedFirst.BeginMorph(fusion.FirstTargetX, 1.0, dur, false, SlotMorphRole.Normal, toWidth: fusion.FirstTargetWidth);
+                fusion.MergeLeft.PoolKind = fusion.SecondPoolKind;
+                fusion.MergeLeft.BeginMorph(fusion.SecondTargetX, 1.0, dur, false, SlotMorphRole.MergeAbsorb, toWidth: fusion.SecondTargetWidth);
+                fusion.MergeRight.BeginMorph(fusion.SecondTargetX, 0.0, dur, true, SlotMorphRole.MergeDissolve, toWidth: fusion.SecondTargetWidth);
                 fusion.MergeRight.CruiseSpeed = fusion.MergeLeft.CruiseSpeed * 0.94;
                 fusion.MergeLeft.TargetChar = fusion.TargetSecondChar;
                 fusion.MergeLeft.StopDelay = dur * 0.78;
@@ -1018,8 +1236,8 @@ public sealed class SlotReelPresenter : Grid
 
         for (int i = _reels.Count - 1; i >= 0; i--)
         {
-            ReelColumn r = _reels[i];
-            if (!StepMorph(r, dt))
+            SlotUnit r = _reels[i];
+            if (!r.StepMorph(dt))
             {
                 RemoveReelAt(i);
                 continue;
@@ -1038,7 +1256,7 @@ public sealed class SlotReelPresenter : Grid
                 }
             }
 
-            if (r.State == ReelMotionState.Starting)
+            if (r.State == SlotMotionState.Starting)
             {
                 if (r.StartDelay > 0.0)
                 {
@@ -1053,18 +1271,18 @@ public sealed class SlotReelPresenter : Grid
                     r.Vel = vel;
                     if (u >= 1.0)
                     {
-                        r.State = ReelMotionState.Cruising;
+                        r.State = SlotMotionState.Cruising;
                         r.Vel = r.CruiseSpeed;
                     }
                 }
             }
-            else if (r.State == ReelMotionState.Cruising)
+            else if (r.State == SlotMotionState.Cruising)
             {
                 r.Pos += r.CruiseSpeed * dt;
                 r.Vel = r.CruiseSpeed;
-                PruneStrip(r);
+                r.PruneStrip();
             }
-            else if (r.State == ReelMotionState.Decelerating)
+            else if (r.State == SlotMotionState.Decelerating)
             {
                 r.SpringT += dt;
                 double err = SlotReelPhysics.EvaluateSpringDisplacement(r.SpringT, r.SpringA, r.SpringB);
@@ -1085,7 +1303,7 @@ public sealed class SlotReelPresenter : Grid
                 {
                     r.Pos = r.SpringTarget;
                     r.Vel = 0.0;
-                    r.State = ReelMotionState.Locked;
+                    r.State = SlotMotionState.Locked;
                     r.DrumTarget = 0.0;
                 }
             }
@@ -1099,18 +1317,18 @@ public sealed class SlotReelPresenter : Grid
                 }
             }
 
-            if (!r.RemoveWhenMorphed && r.State != ReelMotionState.Locked)
+            if (!r.RemoveWhenMorphed && r.State != SlotMotionState.Locked)
             {
                 allDone = false;
             }
         }
 
-        if (_isRevealing && allDone && _reels.All(r => r.MorphT >= 1.0 || r.RemoveWhenMorphed))
+        if (_isRevealing && allDone && _reels.All(r => !r.IsMorphing || r.RemoveWhenMorphed))
         {
             _isRevealing = false;
             if (_developerPhase == DeveloperPhase.RevealingDeveloper)
             {
-                List<ReelColumn> revealed = GetActiveReels();
+                List<SlotUnit> revealed = GetActiveReels();
                 if (revealed.Count == 3)
                 {
                     _developerLeftCols = [revealed[0], revealed[1], revealed[2]];
@@ -1136,7 +1354,7 @@ public sealed class SlotReelPresenter : Grid
             StepDeveloperChoreography(dt);
         }
 
-        double groupScale = 1.0;
+        double bounceScale = 1.0;
         if (_celebrationT >= 0.0)
         {
             _celebrationT += dt;
@@ -1146,16 +1364,15 @@ public sealed class SlotReelPresenter : Grid
             }
             else
             {
-                groupScale = SlotReelPhysics.EvaluateGroupBounceScale(_celebrationT);
+                bounceScale = SlotReelPhysics.EvaluateGroupBounceScale(_celebrationT);
             }
         }
 
-        RenderAllReels(groupScale);
+        RenderAllReels(bounceScale);
 
-        // Stop 60fps loop when completely settled
         bool developerActive = _developerPhase != DeveloperPhase.None && _developerPhase != DeveloperPhase.Showing;
-        bool anyActiveVisual = _isRolling || _isRevealing || developerActive || _celebrationT >= 0.0
-            || _reels.Any(r => r.MorphT < 1.0 || r.LockAccentT >= 0.0 || r.DrumPresence > 0.01);
+        bool anyActiveVisual = _isRolling || _isRevealing || developerActive || _celebrationT >= 0.0 || _fitScaleT < 1.0
+            || _reels.Any(r => r.IsMorphing || r.LockAccentT >= 0.0 || r.DrumPresence > 0.01);
         if (!anyActiveVisual)
         {
             StopRenderingLoop();
@@ -1196,32 +1413,30 @@ public sealed class SlotReelPresenter : Grid
 
                     for (int i = 0; i < 3; i++)
                     {
-                        ReelColumn col = _developerLeftCols[i];
-                        col.ImpactOffsetX = 0.0;
-                        col.ImpactScaleX = 1.0;
-                        col.ImpactScaleY = 1.0;
-                        MorphReel(
-                            col,
+                        SlotUnit col = _developerLeftCols[i];
+                        col.ResetImpact();
+                        col.BeginMorph(
                             preXs[i],
                             1.0,
                             SlotReelPhysics.DeveloperShiftLeftDuration,
                             false,
-                            MorphRole.Normal,
+                            SlotMorphRole.Normal,
+                            toWidth: SlotReelPhysics.DeveloperCharSlotWidth,
                             toBaseScale: compact);
                     }
 
                     string[] rightChars = ["陈", "消", "元"];
-                    _developerRightCols = new ReelColumn[3];
+                    _developerRightCols = new SlotUnit[3];
                     for (int i = 0; i < 3; i++)
                     {
                         double startX = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset;
-                        ReelColumn rCol = CreateColumn(
-                            ColumnKind.NameChar,
+                        SlotUnit rCol = CreateColumn(
+                            SlotKind.NameChar,
                             rightChars[i],
                             startX,
                             SlotReelPhysics.DeveloperCharSlotWidth,
                             i,
-                            SlotReelPhysics.CruiseSpeeds[i]);
+                            SlotReelPhysics.ComputeCruiseSpeed(i));
                         rCol.BaseScale = compact;
                         rCol.FromBaseScale = compact;
                         rCol.ToBaseScale = compact;
@@ -1230,7 +1445,7 @@ public sealed class SlotReelPresenter : Grid
                         rCol.ToOpacity = 0.0;
                         rCol.DrumPresence = 0.0;
                         rCol.DrumTarget = 0.0;
-                        rCol.State = ReelMotionState.Locked;
+                        rCol.State = SlotMotionState.Locked;
                         _reels.Add(rCol);
                         _developerRightCols[i] = rCol;
                     }
@@ -1266,7 +1481,7 @@ public sealed class SlotReelPresenter : Grid
 
                     for (int i = 0; i < 3; i++)
                     {
-                        ReelColumn rCol = _developerRightCols[i];
+                        SlotUnit rCol = _developerRightCols[i];
                         double startX = preXs[3 + i] + SlotReelPhysics.DeveloperSlideStartOffset;
                         double targetContactX = preXs[3 + i] - pen;
                         rCol.X = startX + (targetContactX - startX) * ease;
@@ -1287,7 +1502,7 @@ public sealed class SlotReelPresenter : Grid
                     double pen = SlotReelPhysics.DeveloperContactPenetrationX;
                     for (int i = 0; i < 3; i++)
                     {
-                        ReelColumn rCol = _developerRightCols[i];
+                        SlotUnit rCol = _developerRightCols[i];
                         rCol.X = preXs[3 + i];
                         rCol.FromX = rCol.X;
                         rCol.ToX = rCol.X;
@@ -1300,7 +1515,6 @@ public sealed class SlotReelPresenter : Grid
                         rCol.ImpactSkewDeg = 0.0;
                     }
 
-                    // Impact highlight pop on the colliding pair ("者" and "陈")
                     _developerLeftCols[2].LockAccentT = 0.0;
                     _developerRightCols[0].LockAccentT = 0.0;
 
@@ -1320,7 +1534,6 @@ public sealed class SlotReelPresenter : Grid
                     return;
                 }
 
-                // Struck group ("开发者"): knocked hard left from contact point "者" outward to "开"
                 double[] leftDelays = [0.036, 0.018, 0.0];
                 double[] leftPushes = [-8.0, -11.5, -15.0];
                 double[] leftSquashes = [0.09, 0.15, 0.23];
@@ -1341,7 +1554,6 @@ public sealed class SlotReelPresenter : Grid
                     _developerLeftCols[i].ImpactSkewDeg = skew;
                 }
 
-                // Incoming group ("陈消元"): C1-continuous leftward momentum slam & rear-end pileup, then elastic bounce-off right
                 double pen = SlotReelPhysics.DeveloperContactPenetrationX;
                 double[] rightSinAmps = [-29.0, -34.0, -38.0];
                 double[] rightSquashes = [0.22, 0.15, 0.10];
@@ -1368,19 +1580,13 @@ public sealed class SlotReelPresenter : Grid
 
                     for (int i = 0; i < 3; i++)
                     {
-                        ReelColumn lCol = _developerLeftCols[i];
-                        lCol.ImpactOffsetX = 0.0;
-                        lCol.ImpactScaleX = 1.0;
-                        lCol.ImpactScaleY = 1.0;
-                        lCol.ImpactSkewDeg = 0.0;
-                        MorphReel(lCol, finalXs[i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
+                        SlotUnit lCol = _developerLeftCols[i];
+                        lCol.ResetImpact();
+                        lCol.BeginMorph(finalXs[i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, SlotMorphRole.Normal, toBaseScale: compact);
 
-                        ReelColumn rCol = _developerRightCols[i];
-                        rCol.ImpactOffsetX = 0.0;
-                        rCol.ImpactScaleX = 1.0;
-                        rCol.ImpactScaleY = 1.0;
-                        rCol.ImpactSkewDeg = 0.0;
-                        MorphReel(rCol, finalXs[4 + i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, MorphRole.Normal, toBaseScale: compact);
+                        SlotUnit rCol = _developerRightCols[i];
+                        rCol.ResetImpact();
+                        rCol.BeginMorph(finalXs[4 + i], 1.0, SlotReelPhysics.DeveloperSeparateDuration, false, SlotMorphRole.Normal, toBaseScale: compact);
                     }
 
                     _developerColonSpawned = false;
@@ -1400,8 +1606,8 @@ public sealed class SlotReelPresenter : Grid
                     double[] finalXs = SlotReelPhysics.ComputeDeveloperFinalXs();
                     double compact = SlotReelPhysics.DeveloperCompactScale;
 
-                    ReelColumn colon = CreateColumn(
-                        ColumnKind.NameChar,
+                    SlotUnit colon = CreateColumn(
+                        SlotKind.NameChar,
                         "·",
                         finalXs[3],
                         SlotReelPhysics.DeveloperColonSlotWidth,
@@ -1420,10 +1626,10 @@ public sealed class SlotReelPresenter : Grid
                     colon.Opacity = 0.0;
                     colon.Pos = -0.35;
                     colon.Vel = 14.0;
-                    colon.State = ReelMotionState.Cruising;
+                    colon.State = SlotMotionState.Cruising;
                     colon.DrumPresence = 1.0;
                     colon.DrumTarget = 1.0;
-                    MorphReel(colon, finalXs[3], 1.0, 0.16, false, MorphRole.FissionChild, toBaseScale: compact);
+                    colon.BeginMorph(finalXs[3], 1.0, 0.16, false, SlotMorphRole.FissionChild, toBaseScale: compact);
                     _reels.Add(colon);
                     _developerColonCol = colon;
                 }
@@ -1440,8 +1646,8 @@ public sealed class SlotReelPresenter : Grid
 
                 if (_developerColonStopTriggered
                     && _developerColonCol is not null
-                    && _developerColonCol.State == ReelMotionState.Locked
-                    && _reels.All(r => r.MorphT >= 1.0 || r.RemoveWhenMorphed))
+                    && _developerColonCol.State == SlotMotionState.Locked
+                    && _reels.All(r => !r.IsMorphing || r.RemoveWhenMorphed))
                 {
                     _developerPhase = DeveloperPhase.Showing;
                     _developerPhaseElapsed = 0.0;
@@ -1454,19 +1660,20 @@ public sealed class SlotReelPresenter : Grid
             case DeveloperPhase.RollBackSpinning:
             {
                 _developerRollBackElapsed += dt;
-                List<ReelColumn> active = GetActiveReels();
+                List<SlotUnit> active = GetActiveReels();
 
                 if (!_developerRollBackStopTriggered && _developerRollBackElapsed >= SlotReelPhysics.DeveloperRollBackSpinDuration)
                 {
                     _developerRollBackStopTriggered = true;
+                    double stagger = Math.Min(0.14, SlotReelPhysics.ComputeRevealStaggerStep(active.Count));
                     for (int i = 0; i < active.Count; i++)
                     {
-                        active[i].StopDelay = i * 0.14;
+                        active[i].StopDelay = i * stagger;
                     }
                 }
 
                 if (_developerRollBackStopTriggered
-                    && active.All(r => r.State == ReelMotionState.Locked && r.MorphT >= 1.0)
+                    && active.All(r => r.State == SlotMotionState.Locked && !r.IsMorphing)
                     && _reels.All(r => !r.RemoveWhenMorphed))
                 {
                     bool wasEmpty = _developerRollBackEmpty;
@@ -1497,16 +1704,16 @@ public sealed class SlotReelPresenter : Grid
 
         if (_progressPhase == ProgressPhase.Warmup)
         {
-            ReelColumn r0 = _reels[0];
-            if (_progressElapsed >= 0.20 && r0.State == ReelMotionState.Idle)
+            SlotUnit r0 = _reels[0];
+            if (_progressElapsed >= 0.20 && r0.State == SlotMotionState.Idle)
             {
-                r0.State = ReelMotionState.Starting;
+                r0.State = SlotMotionState.Starting;
                 r0.StartElapsed = 0.0;
                 r0.StartOriginPos = 0.0;
                 r0.DrumTarget = 1.0;
             }
 
-            if (r0.State == ReelMotionState.Starting)
+            if (r0.State == SlotMotionState.Starting)
             {
                 r0.StartElapsed += dt;
                 double u = Math.Min(1.0, r0.StartElapsed / SlotReelPhysics.StartDuration);
@@ -1515,11 +1722,11 @@ public sealed class SlotReelPresenter : Grid
                 r0.Vel = Math.Max(0.0, vel);
                 if (u >= 1.0)
                 {
-                    r0.State = ReelMotionState.Drive;
+                    r0.State = SlotMotionState.Drive;
                     r0.Vel = 10.6;
                 }
             }
-            else if (r0.State == ReelMotionState.Drive)
+            else if (r0.State == SlotMotionState.Drive)
             {
                 r0.Vel = 10.6;
                 r0.Pos += r0.Vel * dt;
@@ -1535,7 +1742,6 @@ public sealed class SlotReelPresenter : Grid
         }
         else if (_progressPhase is ProgressPhase.Fission2To5 or ProgressPhase.Cruise5)
         {
-            // Choreographed ~2.8s smooth glide capped by real install completion before 100%
             double timeU = SlotReelPhysics.Clamp01((_progressElapsed - 1.12) / 2.80);
             double easedTimePct = 10.0 + SlotReelPhysics.CubicBezier(timeU, 0.25, 0.1, 0.25, 1.0) * 88.6;
             double realCapPct = _realInstallFinished ? 98.6 : Math.Max(14.0, Math.Min(96.0, 10.0 + _realInstallProgress * 88.0));
@@ -1543,9 +1749,9 @@ public sealed class SlotReelPresenter : Grid
             _displayedProgressPct = Math.Max(_displayedProgressPct, pct);
             ProgressChanged?.Invoke(this, _displayedProgressPct);
 
-            ReelColumn tens = _reels[0];
-            ReelColumn ones = _reels[1];
-            ReelColumn tenths = _reels[3];
+            SlotUnit tens = _reels[0];
+            SlotUnit ones = _reels[1];
+            SlotUnit tenths = _reels[3];
 
             double targetTenths = _displayedProgressPct * 10.0;
             tenths.Vel = (targetTenths - tenths.Pos) / Math.Max(dt, 0.016);
@@ -1578,14 +1784,14 @@ public sealed class SlotReelPresenter : Grid
         else if (_progressPhase == ProgressPhase.Fuse5To4)
         {
             bool allSettled = true;
-            foreach (ReelColumn r in _reels)
+            foreach (SlotUnit r in _reels)
             {
-                if (r.Kind != ColumnKind.Digit)
+                if (r.Kind != SlotKind.Digit)
                 {
                     continue;
                 }
 
-                if (r.State == ReelMotionState.Cruising)
+                if (r.State == SlotMotionState.Cruising)
                 {
                     r.Pos += r.Vel * dt;
                     r.StopDelay -= dt;
@@ -1596,7 +1802,7 @@ public sealed class SlotReelPresenter : Grid
 
                     allSettled = false;
                 }
-                else if (r.State == ReelMotionState.Decelerating)
+                else if (r.State == SlotMotionState.Decelerating)
                 {
                     r.SpringT += dt;
                     double disp = SlotReelPhysics.EvaluateSpringDisplacement(r.SpringT, r.SpringA, r.SpringB);
@@ -1610,7 +1816,7 @@ public sealed class SlotReelPresenter : Grid
                     if (r.SpringT > 0.32 && Math.Abs(disp) < 0.004)
                     {
                         r.Pos = r.SpringTarget;
-                        r.State = ReelMotionState.Locked;
+                        r.State = SlotMotionState.Locked;
                         r.DrumTarget = 0.0;
                     }
                     else
@@ -1639,9 +1845,9 @@ public sealed class SlotReelPresenter : Grid
 
         for (int i = _reels.Count - 1; i >= 0; i--)
         {
-            ReelColumn r = _reels[i];
+            SlotUnit r = _reels[i];
             r.DrumPresence += (r.DrumTarget - r.DrumPresence) * Math.Min(1.0, dt * 11.0);
-            if (!StepMorph(r, dt))
+            if (!r.StepMorph(dt))
             {
                 RemoveReelAt(i);
             }
@@ -1663,7 +1869,7 @@ public sealed class SlotReelPresenter : Grid
 
         RenderAllReels(groupScale);
 
-        if (_progressPhase == ProgressPhase.Done && _celebrationT < 0.0 && _reels.All(r => r.MorphT >= 1.0 && r.DrumPresence <= 0.01))
+        if (_progressPhase == ProgressPhase.Done && _celebrationT < 0.0 && _reels.All(r => !r.IsMorphing && r.DrumPresence <= 0.01))
         {
             StopRenderingLoop();
         }
@@ -1675,36 +1881,36 @@ public sealed class SlotReelPresenter : Grid
         double[] xs5 = SlotReelPhysics.ComputeCenteredSlotPositions(
             [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDotWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
 
-        ReelColumn parent = _reels[0];
-        ReelColumn pctReel = _reels[1];
+        SlotUnit parent = _reels[0];
+        SlotUnit pctReel = _reels[1];
         double originX = parent.X;
 
         parent.Pos = 0.65;
         parent.Vel = 2.2;
-        parent.State = ReelMotionState.Drive;
+        parent.State = SlotMotionState.Drive;
         parent.DrumTarget = 1.0;
-        MorphReel(parent, xs5[0], 1.0, SlotReelPhysics.InstallerFissionDuration, false, MorphRole.FissionParent);
+        parent.BeginMorph(xs5[0], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionParent);
 
-        ReelColumn ones = CreateColumn(ColumnKind.Digit, "0", originX, SlotReelPhysics.ProgressDigitWidth, 0, 5.4);
+        SlotUnit ones = CreateColumn(SlotKind.Digit, "0", originX, SlotReelPhysics.ProgressDigitWidth, 0, 5.4);
         ones.Pos = 9.2;
         ones.Vel = 5.4;
-        ones.State = ReelMotionState.Drive;
+        ones.State = SlotMotionState.Drive;
         ones.DrumTarget = 1.0;
         ones.DrumPresence = 0.8;
-        MorphReel(ones, xs5[1], 1.0, SlotReelPhysics.InstallerFissionDuration, false, MorphRole.FissionChild);
+        ones.BeginMorph(xs5[1], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionChild);
 
-        ReelColumn dot = CreateColumn(ColumnKind.Dot, ".", originX + 10.0, SlotReelPhysics.ProgressDotWidth, 0, 0);
-        MorphReel(dot, xs5[2], 1.0, SlotReelPhysics.InstallerFissionDuration, false, MorphRole.FissionChild);
+        SlotUnit dot = CreateColumn(SlotKind.Dot, ".", originX + 10.0, SlotReelPhysics.ProgressDotWidth, 0, 0);
+        dot.BeginMorph(xs5[2], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionChild);
 
-        ReelColumn tenths = CreateColumn(ColumnKind.Digit, "0", originX + 16.0, SlotReelPhysics.ProgressDigitWidth, 0, 16.5);
+        SlotUnit tenths = CreateColumn(SlotKind.Digit, "0", originX + 16.0, SlotReelPhysics.ProgressDigitWidth, 0, 16.5);
         tenths.Pos = 0.0;
         tenths.Vel = 16.5;
-        tenths.State = ReelMotionState.Drive;
+        tenths.State = SlotMotionState.Drive;
         tenths.DrumTarget = 1.0;
         tenths.DrumPresence = 0.9;
-        MorphReel(tenths, xs5[3], 1.0, SlotReelPhysics.InstallerFissionDuration, false, MorphRole.FissionChild);
+        tenths.BeginMorph(xs5[3], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionChild);
 
-        MorphReel(pctReel, xs5[4], 1.0, SlotReelPhysics.InstallerFissionDuration, false, MorphRole.Normal);
+        pctReel.BeginMorph(xs5[4], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.Normal);
 
         _reels.Clear();
         _reels.Add(parent);
@@ -1720,49 +1926,49 @@ public sealed class SlotReelPresenter : Grid
         double[] xs4 = SlotReelPhysics.ComputeCenteredSlotPositions(
             [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
 
-        ReelColumn rTens = _reels[0];
-        ReelColumn rOnes = _reels[1];
-        ReelColumn rDot = _reels[2];
-        ReelColumn rTenths = _reels[3];
-        ReelColumn rPct = _reels[4];
+        SlotUnit rTens = _reels[0];
+        SlotUnit rOnes = _reels[1];
+        SlotUnit rDot = _reels[2];
+        SlotUnit rTenths = _reels[3];
+        SlotUnit rPct = _reels[4];
 
         rTens.Vel = 11.5;
-        rTens.State = ReelMotionState.Cruising;
+        rTens.State = SlotMotionState.Cruising;
         rTens.DrumTarget = 1.0;
         rTens.StopDelay = 0.22;
         rTens.TargetDigit = 1;
-        MorphReel(rTens, xs4[0], 1.0, SlotReelPhysics.InstallerFusionDuration, false, MorphRole.Normal);
+        rTens.BeginMorph(xs4[0], 1.0, SlotReelPhysics.InstallerFusionDuration, false, SlotMorphRole.Normal);
 
         rOnes.Vel = 12.8;
-        rOnes.State = ReelMotionState.Cruising;
+        rOnes.State = SlotMotionState.Cruising;
         rOnes.DrumTarget = 1.0;
         rOnes.StopDelay = 0.22 + SlotReelPhysics.InstallerStopStagger;
         rOnes.TargetDigit = 0;
-        MorphReel(rOnes, xs4[1], 1.0, SlotReelPhysics.InstallerFusionDuration, false, MorphRole.Normal);
+        rOnes.BeginMorph(xs4[1], 1.0, SlotReelPhysics.InstallerFusionDuration, false, SlotMorphRole.Normal);
 
-        MorphReel(rDot, xs4[2], 0.0, SlotReelPhysics.InstallerFusionDuration, true, MorphRole.MergeDissolve);
+        rDot.BeginMorph(xs4[2], 0.0, SlotReelPhysics.InstallerFusionDuration, true, SlotMorphRole.MergeDissolve);
 
         rTenths.Vel = 14.0;
-        rTenths.State = ReelMotionState.Cruising;
+        rTenths.State = SlotMotionState.Cruising;
         rTenths.DrumTarget = 1.0;
         rTenths.StopDelay = 0.22 + SlotReelPhysics.InstallerStopStagger * 2.0;
         rTenths.TargetDigit = 0;
-        MorphReel(rTenths, xs4[2], 1.0, SlotReelPhysics.InstallerFusionDuration, false, MorphRole.MergeAbsorb);
+        rTenths.BeginMorph(xs4[2], 1.0, SlotReelPhysics.InstallerFusionDuration, false, SlotMorphRole.MergeAbsorb);
 
-        MorphReel(rPct, xs4[3], 1.0, SlotReelPhysics.InstallerFusionDuration, false, MorphRole.Normal);
+        rPct.BeginMorph(xs4[3], 1.0, SlotReelPhysics.InstallerFusionDuration, false, SlotMorphRole.Normal);
     }
 
     // =========================================================================
-    // Name Draw Transitions
+    // Name Draw Helpers
     // =========================================================================
 
-    private void BeginInhaleForReels(List<ReelColumn> visible)
+    private void BeginInhaleForReels(List<SlotUnit> visible)
     {
         for (int i = 0; i < visible.Count; i++)
         {
-            ReelColumn r = visible[i];
-            r.State = ReelMotionState.Starting;
-            r.StartDelay = i * SlotReelPhysics.StartStagger;
+            SlotUnit r = visible[i];
+            r.State = SlotMotionState.Starting;
+            r.StartDelay = Math.Min(0.18, i * SlotReelPhysics.StartStagger);
             r.StartElapsed = 0.0;
             r.StartOriginPos = r.Pos;
             r.Vel = 0.0;
@@ -1772,92 +1978,51 @@ public sealed class SlotReelPresenter : Grid
         }
     }
 
-    private void Execute4To3Merge()
+    private List<SlotUnit> Execute3To4Split(string[] targetChars, double[] widths, double[] xs)
     {
-        List<ReelColumn> active = GetActiveReels();
-        if (active.Count != 4)
-        {
-            return;
-        }
-
-        MorphReel(active[0], SlotReelPhysics.EqualSlotX(0, 3), 1.0, SlotReelPhysics.FusionDuration, false, MorphRole.Normal);
-        MorphReel(active[1], SlotReelPhysics.EqualSlotX(1, 3), 1.0, SlotReelPhysics.FusionDuration, false, MorphRole.MergeAbsorb);
-        MorphReel(active[2], SlotReelPhysics.EqualSlotX(1, 3), 0.0, SlotReelPhysics.FusionDuration, true, MorphRole.MergeDissolve);
-        MorphReel(active[3], SlotReelPhysics.EqualSlotX(2, 3), 1.0, SlotReelPhysics.FusionDuration, false, MorphRole.Normal);
-
-        active[0].PoolIndex = 0;
-        active[0].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[0];
-        active[1].PoolIndex = 1;
-        active[1].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[1];
-        active[2].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[1] * 0.94;
-        active[3].PoolIndex = 2;
-        active[3].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[2];
-    }
-
-    private void Execute2To3Split()
-    {
-        List<ReelColumn> active = GetActiveReels();
-        if (active.Count != 2)
-        {
-            return;
-        }
-
-        ReelColumn parent = active[1];
-        ReelColumn twin = CreateColumn(ColumnKind.NameChar, PickPoolChar(2, ""), parent.X, SlotReelPhysics.NameSlotWidth, 2, SlotReelPhysics.CruiseSpeeds[2]);
-        twin.Opacity = 0.0;
-        twin.Pos = parent.Pos + 0.35;
-        twin.Vel = SlotReelPhysics.CruiseSpeeds[2];
-        twin.State = ReelMotionState.Cruising;
-        twin.DrumPresence = 1.0;
-        twin.DrumTarget = 1.0;
-        _reels.Add(twin);
-
-        MorphReel(active[0], SlotReelPhysics.EqualSlotX(0, 3), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.Normal);
-        MorphReel(parent, SlotReelPhysics.EqualSlotX(1, 3), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.FissionParent);
-        MorphReel(twin, SlotReelPhysics.EqualSlotX(2, 3), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.FissionChild);
-
-        active[0].PoolIndex = 0;
-        active[0].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[0];
-        parent.PoolIndex = 1;
-        parent.CruiseSpeed = SlotReelPhysics.CruiseSpeeds[1];
-    }
-
-    private List<ReelColumn> Execute3To4Split()
-    {
-        List<ReelColumn> active = GetActiveReels();
+        List<SlotUnit> active = GetActiveReels();
         if (active.Count != 3)
         {
             return active;
         }
 
-        ReelColumn centerParent = active[1];
-        ReelColumn twin = CreateColumn(ColumnKind.NameChar, PickPoolChar(2, ""), centerParent.X, SlotReelPhysics.NameSlotWidth, 2, SlotReelPhysics.CruiseSpeeds[2]);
+        SlotUnit centerParent = active[1];
+        SlotPoolKind twinPoolKind = ClassifyPoolKind(targetChars[2]);
+        SlotUnit twin = CreateColumn(
+            SlotKind.NameChar,
+            PickPoolChar(2, twinPoolKind, ""),
+            centerParent.X,
+            widths[2],
+            2,
+            SlotReelPhysics.ComputeCruiseSpeed(2),
+            twinPoolKind);
         twin.Opacity = 0.0;
         twin.Pos = centerParent.Pos + 0.35;
-        twin.Vel = SlotReelPhysics.CruiseSpeeds[2];
-        twin.State = ReelMotionState.Cruising;
+        twin.Vel = SlotReelPhysics.ComputeCruiseSpeed(2);
+        twin.State = SlotMotionState.Cruising;
         twin.DrumPresence = 1.0;
         twin.DrumTarget = 1.0;
 
         int parentIdx = _reels.IndexOf(centerParent);
         _reels.Insert(parentIdx + 1, twin);
 
-        List<ReelColumn> nextActive = [active[0], centerParent, twin, active[2]];
-        MorphReel(nextActive[0], SlotReelPhysics.EqualSlotX(0, 4), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.Normal);
-        MorphReel(nextActive[1], SlotReelPhysics.EqualSlotX(1, 4), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.FissionParent);
-        MorphReel(nextActive[2], SlotReelPhysics.EqualSlotX(2, 4), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.FissionChild);
-        MorphReel(nextActive[3], SlotReelPhysics.EqualSlotX(3, 4), 1.0, SlotReelPhysics.FissionDuration, false, MorphRole.Normal);
+        List<SlotUnit> nextActive = [active[0], centerParent, twin, active[2]];
+        nextActive[0].BeginMorph(xs[0], 1.0, SlotReelPhysics.FissionDuration, false, SlotMorphRole.Normal, toWidth: widths[0]);
+        nextActive[1].BeginMorph(xs[1], 1.0, SlotReelPhysics.FissionDuration, false, SlotMorphRole.FissionParent, toWidth: widths[1]);
+        nextActive[2].BeginMorph(xs[2], 1.0, SlotReelPhysics.FissionDuration, false, SlotMorphRole.FissionChild, toWidth: widths[2]);
+        nextActive[3].BeginMorph(xs[3], 1.0, SlotReelPhysics.FissionDuration, false, SlotMorphRole.Normal, toWidth: widths[3]);
 
         for (int i = 0; i < 4; i++)
         {
             nextActive[i].PoolIndex = i;
-            nextActive[i].CruiseSpeed = SlotReelPhysics.CruiseSpeeds[i];
+            nextActive[i].PoolKind = ClassifyPoolKind(targetChars[i]);
+            nextActive[i].CruiseSpeed = SlotReelPhysics.ComputeCruiseSpeed(i);
         }
 
         return nextActive;
     }
 
-    private void BeginNameReelDeceleration(ReelColumn r)
+    private void BeginNameReelDeceleration(SlotUnit r)
     {
         double v0 = r.Vel > 1.5
             ? Math.Max(4.5, r.Vel)
@@ -1868,7 +2033,7 @@ public sealed class SlotReelPresenter : Grid
         r.Strip[targetIdx + 1] = PickCharForColumn(r, r.TargetChar);
 
         (double a, double b, _) = SlotReelPhysics.ComputeSpringCoefficients(r.Pos, v0, targetIdx);
-        r.State = ReelMotionState.Decelerating;
+        r.State = SlotMotionState.Decelerating;
         r.SpringT = 0.0;
         r.SpringTarget = targetIdx;
         r.SpringA = a;
@@ -1876,12 +2041,12 @@ public sealed class SlotReelPresenter : Grid
         r.HasFlashed = false;
     }
 
-    private static void BeginDigitReelDeceleration(ReelColumn r, int finalDigit)
+    private static void BeginDigitReelDeceleration(SlotUnit r, int finalDigit)
     {
         double v0 = Math.Max(5.0, r.Vel);
         int targetCell = SlotReelPhysics.ChooseDigitStopTargetCell(r.Pos, v0, finalDigit);
         (double a, double b, _) = SlotReelPhysics.ComputeSpringCoefficients(r.Pos, v0, targetCell);
-        r.State = ReelMotionState.Decelerating;
+        r.State = SlotMotionState.Decelerating;
         r.SpringT = 0.0;
         r.SpringTarget = targetCell;
         r.SpringA = a;
@@ -1890,125 +2055,64 @@ public sealed class SlotReelPresenter : Grid
     }
 
     // =========================================================================
-    // Morph & Visual Rendering
+    // Fit Scaling & Visual Rendering
     // =========================================================================
 
-    private static void MorphReel(
-        ReelColumn r,
-        double toX,
-        double toOpacity,
-        double duration,
-        bool removeWhenDone,
-        MorphRole role,
-        double? toBaseScale = null)
+    private double ComputeFitScaleForNaturalWidth(double totalNaturalWidth)
     {
-        r.FromX = r.X;
-        r.ToX = toX;
-        r.FromOpacity = r.Opacity;
-        r.ToOpacity = toOpacity;
-        r.FromBaseScale = r.BaseScale;
-        r.ToBaseScale = toBaseScale ?? r.BaseScale;
-        r.MorphT = 0.0;
-        r.MorphDuration = Math.Max(0.05, duration);
-        r.RemoveWhenMorphed = removeWhenDone;
-        r.MorphRole = role;
+        if (_mode == PresenterMode.InstallProgress)
+        {
+            return 1.0;
+        }
+
+        double available = Math.Max(140.0, (ActualWidth > 1.0 ? ActualWidth : 340.0) - 18.0);
+        return SlotReelPhysics.ComputeFitScale(totalNaturalWidth, available);
     }
 
-    private static bool StepMorph(ReelColumn r, double dt)
+    private void SnapFitScale(double scale)
     {
-        if (r.MorphT >= 1.0)
-        {
-            return true;
-        }
-
-        r.MorphT = Math.Min(1.0, r.MorphT + dt / r.MorphDuration);
-        double p = r.MorphT;
-
-        switch (r.MorphRole)
-        {
-            case MorphRole.MergeDissolve:
-            {
-                double k = SlotReelPhysics.MagneticMergeEase(p);
-                r.X = r.FromX + (r.ToX - r.FromX) * k;
-                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
-                double blend = SlotReelPhysics.Smoothstep(0.38, 0.92, p);
-                r.Opacity = r.FromOpacity * (1.0 - blend);
-                r.ScaleX = 1.0 - 0.18 * blend;
-                r.ScaleY = 1.0 - 0.04 * blend;
-                break;
-            }
-            case MorphRole.MergeAbsorb:
-            {
-                double k = SlotReelPhysics.MagneticMergeEase(p);
-                r.X = r.FromX + (r.ToX - r.FromX) * k;
-                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
-                double blend = SlotReelPhysics.Smoothstep(0.38, 0.92, p);
-                r.Opacity = 1.0 - 0.22 * Math.Sin(Math.PI * blend);
-                double swellP = SlotReelPhysics.Clamp01((p - 0.68) / 0.32);
-                double swell = Math.Sin(Math.PI * swellP) * Math.Exp(-1.5 * swellP) * 0.095;
-                r.ScaleX = 1.0 + swell;
-                r.ScaleY = 1.0 + swell;
-                break;
-            }
-            case MorphRole.FissionParent:
-            {
-                double k = SlotReelPhysics.FissionEase(p);
-                r.X = r.FromX + (r.ToX - r.FromX) * k;
-                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
-                double swellP = SlotReelPhysics.Clamp01(p / 0.28);
-                double swell = Math.Sin(Math.PI * swellP) * 0.075;
-                double blend = SlotReelPhysics.Smoothstep(0.06, 0.56, p);
-                r.Opacity = 1.0 - 0.20 * Math.Sin(Math.PI * blend);
-                r.ScaleX = 1.0 + swell;
-                r.ScaleY = 1.0 + swell;
-                break;
-            }
-            case MorphRole.FissionChild:
-            {
-                double k = SlotReelPhysics.FissionEase(p);
-                r.X = r.FromX + (r.ToX - r.FromX) * k;
-                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
-                double blend = SlotReelPhysics.Smoothstep(0.06, 0.58, p);
-                r.Opacity = blend;
-                r.ScaleX = 0.82 + 0.18 * blend;
-                r.ScaleY = 0.96 + 0.04 * blend;
-                break;
-            }
-            default:
-            {
-                double k = SlotReelPhysics.MagneticMergeEase(p);
-                r.X = r.FromX + (r.ToX - r.FromX) * k;
-                r.BaseScale = r.FromBaseScale + (r.ToBaseScale - r.FromBaseScale) * k;
-                r.Opacity = r.FromOpacity + (r.ToOpacity - r.FromOpacity) * k;
-                r.ScaleX = 1.0;
-                r.ScaleY = 1.0;
-                break;
-            }
-        }
-
-        if (r.MorphT >= 1.0)
-        {
-            r.X = r.ToX;
-            r.BaseScale = r.ToBaseScale;
-            r.ScaleX = 1.0;
-            r.ScaleY = 1.0;
-            r.Opacity = r.ToOpacity;
-            r.MorphRole = MorphRole.Normal;
-            if (r.RemoveWhenMorphed)
-            {
-                return false;
-            }
-        }
-
-        return true;
+        _groupFitScale = scale;
+        _fromFitScale = scale;
+        _targetFitScale = scale;
+        _fitScaleT = 1.0;
     }
 
-    private void RenderAllReels(double groupScale)
+    private void AnimateFitScaleTo(double targetScale, double duration)
+    {
+        _fromFitScale = _groupFitScale;
+        _targetFitScale = targetScale;
+        if (Math.Abs(_targetFitScale - _fromFitScale) < 0.001)
+        {
+            _groupFitScale = targetScale;
+            _fitScaleT = 1.0;
+            return;
+        }
+
+        _fitScaleT = 0.0;
+        _fitScaleDuration = Math.Max(0.10, duration);
+    }
+
+    private void StepFitScale(double dt)
+    {
+        if (_fitScaleT >= 1.0)
+        {
+            return;
+        }
+
+        _fitScaleT = Math.Min(1.0, _fitScaleT + dt / _fitScaleDuration);
+        double k = SlotReelPhysics.FluentEase(_fitScaleT);
+        _groupFitScale = _fromFitScale + (_targetFitScale - _fromFitScale) * k;
+        if (_fitScaleT >= 1.0)
+        {
+            _groupFitScale = _targetFitScale;
+        }
+    }
+
+    private void RenderAllReels(double bounceScale)
     {
         double w = ActualWidth > 1.0 ? ActualWidth : (_mode == PresenterMode.InstallProgress ? 620.0 : 340.0);
         double h = ActualHeight > 1.0 ? ActualHeight : (_mode == PresenterMode.InstallProgress ? 230.0 : 96.0);
         double centerX = w / 2.0;
-        double halfH = h / 2.0;
 
         bool isDark = _useSurfaceOverride ? _darkSurfaceOverride : ActualTheme == ElementTheme.Dark;
         Color primaryColor = isDark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 18, 24, 34);
@@ -2016,234 +2120,66 @@ public sealed class SlotReelPresenter : Grid
         Color accentColor = isDark ? Color.FromArgb(255, 96, 205, 255) : Color.FromArgb(255, 0, 103, 192);
         Color shadowColor = isDark ? Color.FromArgb(135, 0, 0, 0) : Color.FromArgb(46, 15, 35, 72);
 
-        foreach (ReelColumn r in _reels)
+        double effectiveGroupScale = (_mode == PresenterMode.InstallProgress ? 1.0 : _groupFitScale) * bounceScale;
+        bool isProgress = _mode == PresenterMode.InstallProgress;
+
+        for (int i = 0; i < _reels.Count; i++)
         {
-            if (Math.Abs(r.Root.Height - h) > 0.1)
-            {
-                r.Root.Height = h;
-            }
-
-            double targetLeft = centerX - r.Width / 2.0;
-            if (Math.Abs(Canvas.GetLeft(r.Root) - targetLeft) > 0.1)
-            {
-                Canvas.SetLeft(r.Root, targetLeft);
-            }
-
-            r.Transform.TranslateX = (r.X + r.ImpactOffsetX) * groupScale;
-            r.Transform.ScaleX = r.BaseScale * r.ScaleX * r.ImpactScaleX * groupScale;
-            r.Transform.ScaleY = r.BaseScale * r.ScaleY * r.ImpactScaleY * groupScale;
-            r.Transform.SkewX = r.ImpactSkewDeg;
-            double rootOpacity = SlotReelPhysics.Clamp01(r.Opacity);
-            if (Math.Abs(r.Root.Opacity - rootOpacity) > 0.001)
-            {
-                r.Root.Opacity = rootOpacity;
-            }
-
-            if (r.Kind is ColumnKind.Dot or ColumnKind.Percent)
-            {
-                Color staticColor = r.Kind == ColumnKind.Dot ? accentColor : mutedColor;
-                for (int j = 0; j < r.Glyphs.Length; j++)
-                {
-                    GlyphVisual gv = r.Glyphs[j];
-                    if (j == 2)
-                    {
-                        if (gv.MainText.Text != r.FixedGlyph)
-                        {
-                            gv.MainText.Text = r.FixedGlyph;
-                            gv.ShadowText.Text = r.FixedGlyph;
-                        }
-
-                        if (gv.MainBrush.Color != staticColor)
-                        {
-                            gv.MainBrush.Color = staticColor;
-                        }
-
-                        if (gv.ShadowBrush.Color != shadowColor)
-                        {
-                            gv.ShadowBrush.Color = shadowColor;
-                        }
-
-                        gv.Container.Opacity = 1.0;
-                        gv.Transform.TranslateY = r.Kind == ColumnKind.Percent ? 18.0 : 8.0;
-                        gv.Transform.ScaleY = 1.0;
-                    }
-                    else if (gv.Container.Opacity != 0.0)
-                    {
-                        gv.Container.Opacity = 0.0;
-                    }
-                }
-
-                continue;
-            }
-
-            int baseIdx = (int)Math.Round(r.Pos);
-            double accentMix = SlotReelPhysics.EvaluateAccentFlash(r.LockAccentT);
-
-            for (int j = 0; j < r.Glyphs.Length; j++)
-            {
-                int idx = baseIdx + (j - 2);
-                GlyphVisual gv = r.Glyphs[j];
-
-                // Both modes scroll downward as Pos increases (new glyphs enter from top)
-                double offsetY = (r.Pos - idx) * _cellHeight;
-                string glyphText = r.Kind == ColumnKind.Digit
-                    ? (((idx % 10) + 10) % 10).ToString()
-                    : GetStripChar(r, idx);
-
-                if (gv.MainText.Text != glyphText)
-                {
-                    gv.MainText.Text = glyphText;
-                    gv.ShadowText.Text = glyphText;
-                }
-
-                double normDist = Math.Abs(offsetY) / _cellHeight;
-                double gOpacity = 1.0;
-                if (idx != baseIdx)
-                {
-                    double falloff = _mode == PresenterMode.InstallProgress ? 0.56 : 0.42;
-                    gOpacity = Math.Max(0.0, 1.0 - normDist * falloff) * r.DrumPresence;
-                }
-
-                if (_enableNakedEdgeFade)
-                {
-                    gOpacity *= SlotReelPhysics.ComputeVerticalEdgeFade(offsetY, halfH);
-                }
-
-                double scaleY = Math.Max(
-                    _mode == PresenterMode.InstallProgress ? 0.68 : 0.84,
-                    1.0 - normDist * (_mode == PresenterMode.InstallProgress ? 0.14 : 0.08) * r.DrumPresence);
-
-                gv.Transform.TranslateY = offsetY;
-                gv.Transform.ScaleY = scaleY;
-                gv.Container.Opacity = SlotReelPhysics.Clamp01(gOpacity);
-
-                Color targetMain = (idx == baseIdx && accentMix > 0.01)
-                    ? LerpColor(primaryColor, accentColor, accentMix)
-                    : primaryColor;
-                if (gv.MainBrush.Color != targetMain)
-                {
-                    gv.MainBrush.Color = targetMain;
-                }
-
-                if (gv.ShadowBrush.Color != shadowColor)
-                {
-                    gv.ShadowBrush.Color = shadowColor;
-                }
-            }
+            _reels[i].Render(
+                centerX,
+                h,
+                _cellHeight,
+                effectiveGroupScale,
+                isProgress,
+                _enableNakedEdgeFade,
+                primaryColor,
+                mutedColor,
+                accentColor,
+                shadowColor,
+                GetStripChar);
         }
     }
 
-    private ReelColumn CreateColumn(
-        ColumnKind kind,
+    private SlotUnit CreateColumn(
+        SlotKind kind,
         string initialGlyph,
         double x,
         double width,
         int poolIndex,
-        double cruiseSpeed)
+        double cruiseSpeed,
+        SlotPoolKind poolKind = SlotPoolKind.Cjk)
     {
-        var transform = new CompositeTransform();
-        var root = new Grid
+        double stageHeight = ActualHeight > 1.0 ? ActualHeight : (_mode == PresenterMode.InstallProgress ? 230.0 : 96.0);
+        SlotUnit col = SlotUnit.Create(
+            kind,
+            initialGlyph,
+            x,
+            width,
+            stageHeight,
+            _cellHeight,
+            _displayFont,
+            _glyphFontSize,
+            _glyphFontWeight,
+            _enableGlyphDropShadow,
+            poolIndex,
+            cruiseSpeed,
+            poolKind);
+
+        _stageCanvas.Children.Add(col.Root);
+
+        if (kind == SlotKind.NameChar)
         {
-            Width = width,
-            Height = ActualHeight > 1.0 ? ActualHeight : (_mode == PresenterMode.InstallProgress ? 230.0 : 96.0),
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = transform,
-            IsHitTestVisible = false
-        };
-
-        double fontSize = kind switch
-        {
-            ColumnKind.Percent => _glyphFontSize * 0.48,
-            ColumnKind.Dot => _glyphFontSize * 0.82,
-            _ => _glyphFontSize
-        };
-        FontWeight weight = kind == ColumnKind.Percent ? FontWeights.SemiBold : _glyphFontWeight;
-
-        var glyphs = new GlyphVisual[5];
-        for (int i = 0; i < 5; i++)
-        {
-            var gTransform = new CompositeTransform();
-            var mainBrush = new SolidColorBrush(Color.FromArgb(255, 24, 24, 24));
-            var shadowBrush = new SolidColorBrush(Color.FromArgb(48, 0, 0, 0));
-
-            var shadowText = new TextBlock
-            {
-                FontFamily = _displayFont,
-                FontSize = fontSize,
-                FontWeight = weight,
-                Foreground = shadowBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsTextScaleFactorEnabled = false,
-                Visibility = _enableGlyphDropShadow ? Visibility.Visible : Visibility.Collapsed,
-                RenderTransform = new TranslateTransform { X = 0, Y = 4 }
-            };
-
-            var mainText = new TextBlock
-            {
-                FontFamily = _displayFont,
-                FontSize = fontSize,
-                FontWeight = weight,
-                Foreground = mainBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsTextScaleFactorEnabled = false
-            };
-
-            var container = new Grid
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Center,
-                Height = _cellHeight,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = gTransform,
-                IsHitTestVisible = false
-            };
-            container.Children.Add(shadowText);
-            container.Children.Add(mainText);
-            root.Children.Add(container);
-
-            glyphs[i] = new GlyphVisual
-            {
-                Container = container,
-                MainText = mainText,
-                ShadowText = shadowText,
-                Transform = gTransform,
-                MainBrush = mainBrush,
-                ShadowBrush = shadowBrush
-            };
-        }
-
-        _stageCanvas.Children.Add(root);
-
-        var col = new ReelColumn
-        {
-            Kind = kind,
-            Root = root,
-            Transform = transform,
-            Glyphs = glyphs,
-            Width = width,
-            FixedGlyph = initialGlyph,
-            PoolIndex = poolIndex,
-            CruiseSpeed = cruiseSpeed,
-            X = x,
-            FromX = x,
-            ToX = x
-        };
-
-        if (kind == ColumnKind.NameChar)
-        {
-            col.Strip[-2] = PickPoolChar(poolIndex, initialGlyph);
-            col.Strip[-1] = PickPoolChar(poolIndex, initialGlyph);
+            col.Strip[-2] = PickPoolChar(poolIndex, poolKind, initialGlyph);
+            col.Strip[-1] = PickPoolChar(poolIndex, poolKind, initialGlyph);
             col.Strip[0] = initialGlyph;
-            col.Strip[1] = PickPoolChar(poolIndex, initialGlyph);
-            col.Strip[2] = PickPoolChar(poolIndex, initialGlyph);
+            col.Strip[1] = PickPoolChar(poolIndex, poolKind, initialGlyph);
+            col.Strip[2] = PickPoolChar(poolIndex, poolKind, initialGlyph);
         }
 
         return col;
     }
 
-    private string GetStripChar(ReelColumn reel, int idx)
+    private string GetStripChar(SlotUnit reel, int idx)
     {
         if (!reel.Strip.TryGetValue(idx, out string? value))
         {
@@ -2255,7 +2191,7 @@ public sealed class SlotReelPresenter : Grid
         return value;
     }
 
-    private string PickCharForColumn(ReelColumn reel, string avoid)
+    private string PickCharForColumn(SlotUnit reel, string avoid)
     {
         if (reel.CustomStripChars is { Count: > 0 } custom)
         {
@@ -2269,39 +2205,45 @@ public sealed class SlotReelPresenter : Grid
             return candidate;
         }
 
-        return PickPoolChar(reel.PoolIndex, avoid);
+        return PickPoolChar(reel.PoolIndex, reel.PoolKind, avoid);
     }
 
-    private static void PruneStrip(ReelColumn reel)
+    private string PickPoolChar(int poolIdx, SlotPoolKind kind, string avoid)
     {
-        if (reel.Strip.Count <= 28)
+        if (kind == SlotPoolKind.Middot)
         {
-            return;
-        }
-
-        int center = (int)Math.Round(reel.Pos);
-        List<int>? stale = null;
-        foreach (int k in reel.Strip.Keys)
-        {
-            if (Math.Abs(k - center) > 12)
+            int mIdx = _random.Next(MiddotChars.Length);
+            string mCand = MiddotChars[mIdx];
+            if (mCand == avoid && MiddotChars.Length > 1)
             {
-                stale ??= [];
-                stale.Add(k);
+                mCand = MiddotChars[(mIdx + 1) % MiddotChars.Length];
             }
+
+            return mCand;
         }
 
-        if (stale is not null)
+        if (kind == SlotPoolKind.Ascii)
         {
-            foreach (int k in stale)
+            List<string> aPool = _asciiPool;
+            if (aPool.Count == 0)
             {
-                reel.Strip.Remove(k);
+                return "A";
             }
-        }
-    }
 
-    private string PickPoolChar(int poolIdx, string avoid)
-    {
-        List<string> pool = _pools[Math.Clamp(poolIdx, 0, _pools.Length - 1)];
+            int aIdx = _random.Next(aPool.Count);
+            string aCand = aPool[aIdx];
+            if (aCand == avoid && aPool.Count > 1)
+            {
+                aCand = aPool[(aIdx + 1 + _random.Next(aPool.Count - 1)) % aPool.Count];
+            }
+
+            return aCand;
+        }
+
+        List<string> pool = (_positionPools.Count > 0 && poolIdx >= 0 && poolIdx < _positionPools.Count && _positionPools[poolIdx].Count > 0)
+            ? _positionPools[poolIdx]
+            : _cjkPool;
+
         if (pool.Count == 0)
         {
             return "点";
@@ -2317,7 +2259,23 @@ public sealed class SlotReelPresenter : Grid
         return candidate;
     }
 
-    private List<ReelColumn> GetActiveReels() => _reels.Where(r => !r.RemoveWhenMorphed).ToList();
+    private static SlotPoolKind ClassifyPoolKind(string grapheme)
+    {
+        double w = SlotReelPhysics.ClassifySlotWidth(grapheme);
+        if (w <= SlotReelPhysics.NameMiddotSlotWidth + 0.1)
+        {
+            return SlotPoolKind.Middot;
+        }
+
+        if (SlotReelPhysics.IsNarrowAsciiGrapheme(grapheme))
+        {
+            return SlotPoolKind.Ascii;
+        }
+
+        return SlotPoolKind.Cjk;
+    }
+
+    private List<SlotUnit> GetActiveReels() => _reels.Where(r => !r.RemoveWhenMorphed).ToList();
 
     private void RemoveReelAt(int index)
     {
@@ -2334,6 +2292,19 @@ public sealed class SlotReelPresenter : Grid
     private void OnPresenterSizeChanged(object sender, SizeChangedEventArgs e)
     {
         _clipGeometry.Rect = new Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height));
+        if (_mode == PresenterMode.NameDraw && _developerPhase == DeveloperPhase.None)
+        {
+            double recomputed = ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth);
+            if (_fitScaleT >= 1.0)
+            {
+                SnapFitScale(recomputed);
+            }
+            else
+            {
+                _targetFitScale = recomputed;
+            }
+        }
+
         RenderAllReels(1.0);
     }
 
@@ -2347,15 +2318,5 @@ public sealed class SlotReelPresenter : Grid
         }
 
         return result.ToArray();
-    }
-
-    private static Color LerpColor(Color from, Color to, double t)
-    {
-        double k = SlotReelPhysics.Clamp01(t);
-        return Color.FromArgb(
-            (byte)Math.Round(from.A + (to.A - from.A) * k),
-            (byte)Math.Round(from.R + (to.R - from.R) * k),
-            (byte)Math.Round(from.G + (to.G - from.G) * k),
-            (byte)Math.Round(from.B + (to.B - from.B) * k));
     }
 }

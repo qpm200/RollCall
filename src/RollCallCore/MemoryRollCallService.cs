@@ -26,8 +26,12 @@ namespace RollCallCore
         private readonly Random _random;
         private readonly Func<DateTime> _utcNowProvider;
         private readonly DynamicWeightEngine _weightEngine = new DynamicWeightEngine();
+        private readonly HashSet<string> _temporarilyExcluded = new HashSet<string>(StringComparer.Ordinal);
+        private List<RosterEntry> _rawRoster = new List<RosterEntry>();
         private List<RosterEntry> _roster = new List<RosterEntry>();
         private List<string> _names = new List<string>();
+        private FontMetricsFilterData _fontFilter = FontMetricsFilterData.Empty;
+        private bool _drawAndExcludeMode;
         private string _currentName = string.Empty;
         private bool _isRolling;
         private bool _disposed;
@@ -105,6 +109,46 @@ namespace RollCallCore
             }
         }
 
+        public bool DrawAndExcludeMode
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _drawAndExcludeMode;
+                }
+            }
+            set
+            {
+                lock (_syncLock)
+                {
+                    _drawAndExcludeMode = value;
+                }
+            }
+        }
+
+        public int RemainingPoolCount
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return CountRemainingPoolLocked();
+                }
+            }
+        }
+
+        public int TemporarilyExcludedCount
+        {
+            get
+            {
+                lock (_syncLock)
+                {
+                    return _temporarilyExcluded.Count;
+                }
+            }
+        }
+
         public event Action<string> NameChanged;
 
         public void LoadNames(IEnumerable<string> names)
@@ -116,6 +160,223 @@ namespace RollCallCore
         }
 
         public void LoadRoster(IEnumerable<RosterEntry> entries)
+        {
+            List<RosterEntry> normalizedRaw = NormalizeRawEntries(entries);
+
+#if NET9_0_OR_GREATER
+            RollingSession sessionToCancel = null;
+            lock (_syncLock)
+            {
+                _rawRoster = normalizedRaw;
+                _currentName = string.Empty;
+                RebuildVisibleRosterLocked();
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    sessionToCancel = _rollingSession;
+                    _rollingSession = null;
+                }
+            }
+
+            sessionToCancel?.Cancel();
+#else
+            lock (_syncLock)
+            {
+                _rawRoster = normalizedRaw;
+                _currentName = string.Empty;
+                RebuildVisibleRosterLocked();
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    DisposeTimerLocked();
+                }
+            }
+#endif
+        }
+
+        public bool IsTemporarilyExcluded(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return false;
+            }
+
+            lock (_syncLock)
+            {
+                return _temporarilyExcluded.Contains(name.Trim());
+            }
+        }
+
+        public bool TemporarilyExclude(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return false;
+            }
+
+            string trimmed = name.Trim();
+            lock (_syncLock)
+            {
+                if (!_names.Contains(trimmed))
+                {
+                    return false;
+                }
+
+                return _temporarilyExcluded.Add(trimmed);
+            }
+        }
+
+        public int ResetTemporaryExclusions()
+        {
+            lock (_syncLock)
+            {
+                int cleared = _temporarilyExcluded.Count;
+                _temporarilyExcluded.Clear();
+                return cleared;
+            }
+        }
+
+        public void ApplyFontMetricsFilter(FontMetricsFilterData filter)
+        {
+            FontMetricsFilterData effective = filter ?? FontMetricsFilterData.Empty;
+#if NET9_0_OR_GREATER
+            RollingSession sessionToCancel = null;
+            lock (_syncLock)
+            {
+                _fontFilter = effective;
+                RebuildVisibleRosterLocked();
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    sessionToCancel = _rollingSession;
+                    _rollingSession = null;
+                }
+            }
+
+            sessionToCancel?.Cancel();
+#else
+            lock (_syncLock)
+            {
+                _fontFilter = effective;
+                RebuildVisibleRosterLocked();
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    DisposeTimerLocked();
+                }
+            }
+#endif
+        }
+
+        public RosterEntry[] MergeVisibleEditsWithHiddenEntries(IEnumerable<RosterEntry> editedVisibleEntries)
+        {
+            lock (_syncLock)
+            {
+                var merged = new List<RosterEntry>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                if (editedVisibleEntries != null)
+                {
+                    foreach (RosterEntry entry in editedVisibleEntries)
+                    {
+                        if (entry == null || string.IsNullOrWhiteSpace(entry.Name))
+                        {
+                            continue;
+                        }
+
+                        string trimmed = entry.Name.Trim();
+                        if (trimmed == "孙笑川" || !seen.Add(trimmed))
+                        {
+                            continue;
+                        }
+
+                        merged.Add(new RosterEntry(trimmed, entry.IsExcluded));
+                    }
+                }
+
+                if (_fontFilter != null && _fontFilter.ExcludedNames.Count > 0 && _rawRoster.Count > 0)
+                {
+                    for (int i = 0; i < _rawRoster.Count; i++)
+                    {
+                        RosterEntry raw = _rawRoster[i];
+                        if (!_fontFilter.IsExcluded(raw.Name))
+                        {
+                            continue;
+                        }
+
+                        if (!seen.Add(raw.Name))
+                        {
+                            continue;
+                        }
+
+                        int insertAt = i <= merged.Count ? i : merged.Count;
+                        merged.Insert(insertAt, new RosterEntry(raw.Name, raw.IsExcluded));
+                    }
+                }
+
+                return merged.ToArray();
+            }
+        }
+
+        public bool ApplyImportedRoster(IEnumerable<RosterEntry> importedEntries)
+        {
+            List<RosterEntry> normalizedRaw = NormalizeRawEntries(importedEntries);
+            bool resetCounts;
+
+#if NET9_0_OR_GREATER
+            RollingSession sessionToCancel = null;
+            lock (_syncLock)
+            {
+                List<string> previousVisibleNames = _roster.Select(e => e.Name).ToList();
+                _rawRoster = normalizedRaw;
+                _temporarilyExcluded.Clear();
+                _currentName = string.Empty;
+                RebuildVisibleRosterLocked();
+
+                List<string> currentVisibleNames = _roster.Select(e => e.Name).ToList();
+                resetCounts = _weightEngine.ResetCountsIfDifferentClass(previousVisibleNames, currentVisibleNames);
+                _weightEngine.SyncRosterStudents(_names);
+                _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
+
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    sessionToCancel = _rollingSession;
+                    _rollingSession = null;
+                }
+            }
+
+            sessionToCancel?.Cancel();
+#else
+            lock (_syncLock)
+            {
+                List<string> previousVisibleNames = _roster.Select(e => e.Name).ToList();
+                _rawRoster = normalizedRaw;
+                _temporarilyExcluded.Clear();
+                _currentName = string.Empty;
+                RebuildVisibleRosterLocked();
+
+                List<string> currentVisibleNames = _roster.Select(e => e.Name).ToList();
+                resetCounts = _weightEngine.ResetCountsIfDifferentClass(previousVisibleNames, currentVisibleNames);
+                _weightEngine.SyncRosterStudents(_names);
+                _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
+
+                if (CountRemainingPoolLocked() == 0 && _isRolling)
+                {
+                    _isRolling = false;
+                    Interlocked.Increment(ref _sessionId);
+                    DisposeTimerLocked();
+                }
+            }
+#endif
+            return resetCounts;
+        }
+
+        private static List<RosterEntry> NormalizeRawEntries(IEnumerable<RosterEntry> entries)
         {
             var normalized = new List<RosterEntry>();
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
@@ -138,54 +399,77 @@ namespace RollCallCore
                 }
             }
 
-            bool hasActiveZeng = normalized.Any(e => !e.IsExcluded && e.Name == "曾沛洋");
-            bool hasAnyLuo = seenNames.Contains("罗宇豪");
-            if (hasActiveZeng && !hasAnyLuo)
+            return normalized;
+        }
+
+        private void RebuildVisibleRosterLocked()
+        {
+            var visible = new List<RosterEntry>(_rawRoster.Count);
+            var seenVisible = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < _rawRoster.Count; i++)
             {
-                normalized.Add(new RosterEntry("罗宇豪", false));
-                seenNames.Add("罗宇豪");
+                RosterEntry raw = _rawRoster[i];
+                if (_fontFilter != null && _fontFilter.IsExcluded(raw.Name))
+                {
+                    continue;
+                }
+
+                if (seenVisible.Add(raw.Name))
+                {
+                    visible.Add(new RosterEntry(raw.Name, raw.IsExcluded));
+                }
             }
 
-            List<string> activeNames = normalized
+            bool hasActiveZeng = visible.Any(e => !e.IsExcluded && e.Name == "曾沛洋");
+            bool hasAnyLuo = seenVisible.Contains("罗宇豪");
+            bool luoFilteredOut = _fontFilter != null && _fontFilter.IsExcluded("罗宇豪");
+            if (hasActiveZeng && !hasAnyLuo && !luoFilteredOut)
+            {
+                visible.Add(new RosterEntry("罗宇豪", false));
+                seenVisible.Add("罗宇豪");
+            }
+
+            List<string> activeNames = visible
                 .Where(e => !e.IsExcluded)
                 .Select(e => e.Name)
                 .ToList();
 
-#if NET9_0_OR_GREATER
-            RollingSession sessionToCancel = null;
-            lock (_syncLock)
+            _roster = visible;
+            _names = activeNames;
+
+            if (_temporarilyExcluded.Count > 0)
             {
-                _roster = normalized;
-                _names = activeNames;
-                _currentName = string.Empty;
-                _weightEngine.SyncRosterStudents(activeNames);
-                _weightEngine.UpdateRosterContext(activeNames.Count, normalized.Count);
-                if (activeNames.Count == 0 && _isRolling)
+                var activeSet = new HashSet<string>(activeNames, StringComparer.Ordinal);
+                _temporarilyExcluded.RemoveWhere(n => !activeSet.Contains(n));
+            }
+
+            _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
+            _weightEngine.SyncRosterStudents(activeNames);
+            _weightEngine.UpdateRosterContext(activeNames.Count, visible.Count);
+        }
+
+        private int CountRemainingPoolLocked()
+        {
+            if (_names.Count == 0)
+            {
+                return 0;
+            }
+
+            if (_temporarilyExcluded.Count == 0)
+            {
+                return _names.Count;
+            }
+
+            int remaining = 0;
+            for (int i = 0; i < _names.Count; i++)
+            {
+                if (!_temporarilyExcluded.Contains(_names[i]))
                 {
-                    _isRolling = false;
-                    Interlocked.Increment(ref _sessionId);
-                    sessionToCancel = _rollingSession;
-                    _rollingSession = null;
+                    remaining++;
                 }
             }
 
-            sessionToCancel?.Cancel();
-#else
-            lock (_syncLock)
-            {
-                _roster = normalized;
-                _names = activeNames;
-                _currentName = string.Empty;
-                _weightEngine.SyncRosterStudents(activeNames);
-                _weightEngine.UpdateRosterContext(activeNames.Count, normalized.Count);
-                if (activeNames.Count == 0 && _isRolling)
-                {
-                    _isRolling = false;
-                    Interlocked.Increment(ref _sessionId);
-                    DisposeTimerLocked();
-                }
-            }
-#endif
+            return remaining;
         }
 
         public RosterEntry[] GetRoster()
@@ -217,6 +501,7 @@ namespace RollCallCore
             lock (_syncLock)
             {
                 _weightEngine.ImportSnapshot(snapshot);
+                _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
                 _weightEngine.SyncRosterStudents(_names);
                 _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
             }
@@ -227,6 +512,7 @@ namespace RollCallCore
             lock (_syncLock)
             {
                 _weightEngine.Reset();
+                _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
                 _weightEngine.SyncRosterStudents(_names);
                 _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
             }
@@ -320,7 +606,7 @@ namespace RollCallCore
 #if NET9_0_OR_GREATER
             lock (_syncLock)
             {
-                if (_disposed || _isRolling || _names.Count == 0) return;
+                if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return;
 
                 long sessionId = Interlocked.Increment(ref _sessionId);
                 var session = new RollingSession();
@@ -331,7 +617,7 @@ namespace RollCallCore
 #else
             lock (_syncLock)
             {
-                if (_disposed || _isRolling || _names.Count == 0) return;
+                if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return;
 
                 Interlocked.Increment(ref _sessionId);
                 _timer = new System.Timers.Timer(50) { AutoReset = true };
@@ -434,10 +720,40 @@ namespace RollCallCore
         {
             if (_names.Count == 0) return null;
 
-            string selected = _weightEngine.SelectNext(_names, _random, _utcNowProvider());
+            IList<string> candidates;
+            if (_temporarilyExcluded.Count == 0)
+            {
+                candidates = _names;
+            }
+            else
+            {
+                var remaining = new List<string>(_names.Count);
+                for (int i = 0; i < _names.Count; i++)
+                {
+                    string name = _names[i];
+                    if (!_temporarilyExcluded.Contains(name))
+                    {
+                        remaining.Add(name);
+                    }
+                }
+
+                candidates = remaining;
+            }
+
+            if (candidates.Count == 0)
+            {
+                return null;
+            }
+
+            bool suppressScenarioLearning = _temporarilyExcluded.Count > 0 || _drawAndExcludeMode;
+            string selected = _weightEngine.SelectNext(candidates, _random, _utcNowProvider(), suppressScenarioLearning);
             if (selected != null)
             {
                 _currentName = selected;
+                if (_drawAndExcludeMode)
+                {
+                    _temporarilyExcluded.Add(selected);
+                }
             }
 
             return selected;

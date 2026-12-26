@@ -40,6 +40,20 @@ internal static class WindowHelper
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
     private static extern int SetWindowLong32(nint hWnd, int nIndex, int dwNewLong);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    private const int SwRestore = 9;
+
     public static void TryApplySystemBackdrop(Window window)
     {
         try
@@ -87,7 +101,9 @@ internal static class WindowHelper
         int widthDip,
         int heightDip,
         bool alwaysOnTop,
-        bool tallTitleBar)
+        bool tallTitleBar,
+        int? savedLeftPx = null,
+        int? savedTopPx = null)
     {
         window.ExtendsContentIntoTitleBar = true;
         window.SetTitleBar(titleBarElement);
@@ -111,11 +127,52 @@ internal static class WindowHelper
         int heightPx = Math.Max(1, (int)Math.Round(heightDip * scale));
         appWindow.Resize(new SizeInt32(widthPx, heightPx));
 
+        if (savedLeftPx.HasValue && savedTopPx.HasValue)
+        {
+            DisplayArea nearest = DisplayArea.GetFromPoint(
+                new PointInt32(savedLeftPx.Value + widthPx / 2, savedTopPx.Value + heightPx / 2),
+                DisplayAreaFallback.Primary);
+            RectInt32 wa = nearest.WorkArea;
+            var (cx, cy) = Motion.SlotReelPhysics.ClampWindowPositionToWorkArea(
+                savedLeftPx.Value,
+                savedTopPx.Value,
+                widthPx,
+                heightPx,
+                wa.X,
+                wa.Y,
+                wa.Width,
+                wa.Height);
+            appWindow.Move(new PointInt32(cx, cy));
+            return;
+        }
+
         DisplayArea displayArea = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
         RectInt32 workArea = displayArea.WorkArea;
         int posX = workArea.X + (workArea.Width - widthPx) / 2;
         int posY = workArea.Y + (workArea.Height - heightPx) / 2;
         appWindow.Move(new PointInt32(posX, posY));
+    }
+
+    public static void BringWindowToForeground(Window window)
+    {
+        try
+        {
+            nint hwnd = WindowNative.GetWindowHandle(window);
+            if (hwnd != 0)
+            {
+                if (IsIconic(hwnd))
+                {
+                    ShowWindow(hwnd, SwRestore);
+                }
+
+                SetForegroundWindow(hwnd);
+            }
+
+            window.Activate();
+        }
+        catch
+        {
+        }
     }
 
     public static void ConfigureOwnedChildWindow(

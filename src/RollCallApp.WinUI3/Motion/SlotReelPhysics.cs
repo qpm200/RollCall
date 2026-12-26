@@ -11,6 +11,14 @@ public static class SlotReelPhysics
     // Geometry & timing constants (1:1 match with approved prototypes)
     public const double NameCellHeight = 54.0;
     public const double NameSlotWidth = 54.0;
+    public const double NameAsciiSlotWidth = 29.0;
+    public const double NameMiddotSlotWidth = 22.0;
+    public const int MaxRollingSlotCount = 20;
+    public const double MinFitScale = 0.50;
+    public const double LongNameMaxTotalStagger = 1.25;
+    public const double FanOutStaggerStep = 0.026;
+    public const double LongNameMorphDuration = 0.44;
+    public const double LongNameSettleRatio = 0.85;
 
     public const double ProgressCellHeight = 124.0;
     public const double ProgressDigitWidth = 74.0;
@@ -56,6 +64,120 @@ public static class SlotReelPhysics
     public const double DeveloperRollBackSpinDuration = 0.56;
 
     public static readonly double[] CruiseSpeeds = new[] { 13.2, 14.5, 12.7, 13.9 };
+
+    public static double ClassifySlotWidth(string grapheme)
+    {
+        if (string.IsNullOrEmpty(grapheme))
+        {
+            return NameSlotWidth;
+        }
+
+        if (grapheme.Length == 1)
+        {
+            char c = grapheme[0];
+            if (char.IsWhiteSpace(c) || c is '·' or '•' or '・' or '.' or '-' or '—' or '\'' or '’' or ':' or '：')
+            {
+                return NameMiddotSlotWidth;
+            }
+
+            if (c <= 0x7E)
+            {
+                return NameAsciiSlotWidth;
+            }
+        }
+
+        return NameSlotWidth;
+    }
+
+    public static bool IsNarrowAsciiGrapheme(string grapheme)
+    {
+        return !string.IsNullOrEmpty(grapheme) && grapheme.Length == 1 && grapheme[0] <= 0x7E;
+    }
+
+    public static double[] ComputeSlotWidths(ReadOnlySpan<string> graphemes)
+    {
+        double[] widths = new double[graphemes.Length];
+        for (int i = 0; i < graphemes.Length; i++)
+        {
+            widths[i] = ClassifySlotWidth(graphemes[i]);
+        }
+
+        return widths;
+    }
+
+    public static double ComputeTotalWidth(ReadOnlySpan<double> widths)
+    {
+        double sum = 0.0;
+        for (int i = 0; i < widths.Length; i++)
+        {
+            sum += widths[i];
+        }
+
+        return sum;
+    }
+
+    public static double ComputeFitScale(double totalNaturalWidth, double availableWidth)
+    {
+        if (!IsFiniteNumber(totalNaturalWidth) || !IsFiniteNumber(availableWidth) ||
+            totalNaturalWidth <= 1.0 || availableWidth <= 1.0)
+        {
+            return 1.0;
+        }
+
+        if (totalNaturalWidth <= availableWidth)
+        {
+            return 1.0;
+        }
+
+        return Math.Max(MinFitScale, Math.Min(1.0, availableWidth / totalNaturalWidth));
+    }
+
+    public static double ComputeRevealStaggerStep(int slotCount)
+    {
+        if (slotCount <= 1)
+        {
+            return 0.0;
+        }
+
+        if (slotCount <= 4)
+        {
+            return StopStagger;
+        }
+
+        return Math.Min(StopStagger, LongNameMaxTotalStagger / (slotCount - 1));
+    }
+
+    public static double ComputeCruiseSpeed(int slotIndex)
+    {
+        int idx = Math.Max(0, slotIndex);
+        if (idx < CruiseSpeeds.Length)
+        {
+            return CruiseSpeeds[idx];
+        }
+
+        double baseSpeed = CruiseSpeeds[idx % CruiseSpeeds.Length];
+        double offset = (((idx / CruiseSpeeds.Length) % 3) - 1) * 0.35;
+        return Math.Max(11.5, Math.Min(15.2, baseSpeed + offset));
+    }
+
+    public static (int X, int Y) ClampWindowPositionToWorkArea(
+        int x,
+        int y,
+        int width,
+        int height,
+        int workX,
+        int workY,
+        int workWidth,
+        int workHeight)
+    {
+        int safeW = Math.Max(1, width);
+        int safeH = Math.Max(1, height);
+        int maxX = Math.Max(workX, workX + workWidth - safeW);
+        int maxY = Math.Max(workY, workY + workHeight - safeH);
+        int clampedX = Math.Max(workX, Math.Min(maxX, x));
+        int clampedY = Math.Max(workY, Math.Min(maxY, y));
+        return (clampedX, clampedY);
+    }
 
     public static double Clamp01(double value) => value <= 0.0 ? 0.0 : (value >= 1.0 ? 1.0 : value);
 

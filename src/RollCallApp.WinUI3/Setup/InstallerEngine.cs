@@ -41,11 +41,13 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.4.0";
+    public const string AppVersion = "3.5.0";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";
     public const string WeightStateFileName = "随机点名助手.weights.json";
+    public const string SettingsFileName = "settings.json";
+    public const string FontMetricsFileName = "font-metrics.dat";
     public const string InstallManifestFileName = ".rollcall-installed-manifest.txt";
     public const string InstallManifestHeader = "ROLLCALL_WINUI3_INSTALL_MANIFEST_V1";
     public const string UninstallRegistryKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RollCallWinUI3";
@@ -622,6 +624,30 @@ internal static class InstallerEngine
                 TryGrantUsersModifyOnFile(targetWeightState);
             }
 
+            string targetSettings = Path.Combine(targetDir, SettingsFileName);
+            if (!File.Exists(targetSettings) && !HasReparsePointInPath(targetSettings))
+            {
+                RecordBeforeWrite(targetSettings);
+                File.WriteAllText(targetSettings, "{}", new UTF8Encoding(false));
+            }
+
+            if (File.Exists(targetSettings) && !HasReparsePointInPath(targetSettings))
+            {
+                TryGrantUsersModifyOnFile(targetSettings);
+            }
+
+            string targetFontMetrics = Path.Combine(targetDir, FontMetricsFileName);
+            if (!File.Exists(targetFontMetrics) && !HasReparsePointInPath(targetFontMetrics))
+            {
+                RecordBeforeWrite(targetFontMetrics);
+                FontMetricsFilterLoader.TryEnsureHiddenEmptyFile(targetFontMetrics);
+            }
+
+            if (File.Exists(targetFontMetrics) && !HasReparsePointInPath(targetFontMetrics))
+            {
+                TryGrantUsersModifyOnFile(targetFontMetrics);
+            }
+
             // Write install manifest so uninstall only removes installed app files and never wipes arbitrary folders
             RecordBeforeWrite(manifestPath);
             var manifestLines = new List<string>(installedRelatives.Count + 2)
@@ -788,7 +814,7 @@ internal static class InstallerEngine
 
                 if (!keepRoster)
                 {
-                    foreach (string rosterName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName })
+                    foreach (string rosterName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName, SettingsFileName, FontMetricsFileName })
                     {
                         string p = Path.Combine(fullDir, rosterName);
                         if (File.Exists(p) && !HasReparsePointInPath(p))
@@ -975,6 +1001,8 @@ internal static class InstallerEngine
         string relative = Path.GetRelativePath(rootDir, filePath);
         if (string.Equals(relative, RosterFileName, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(relative, WeightStateFileName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(relative, SettingsFileName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(relative, FontMetricsFileName, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(relative, InstallManifestFileName, StringComparison.OrdinalIgnoreCase))
         {
             return true;
@@ -1184,12 +1212,19 @@ internal static class InstallerEngine
                 return;
             }
 
-            foreach (string fileName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName })
+            foreach (string fileName in new[] { RosterFileName, RosterBackupFileName, WeightStateFileName, SettingsFileName, FontMetricsFileName })
             {
                 string path = Path.Combine(localDir, fileName);
                 if (File.Exists(path) && !HasReparsePointInPath(path))
                 {
-                    try { File.Delete(path); } catch { }
+                    try
+                    {
+                        File.SetAttributes(path, FileAttributes.Normal);
+                        File.Delete(path);
+                    }
+                    catch
+                    {
+                    }
                 }
             }
 
@@ -1356,7 +1391,7 @@ internal static class InstallerEngine
                 "    } " +
                 "  }; " +
                 "  if (-not $keep) { " +
-                "    foreach ($extra in @($env:ROLLCALL_ROSTER_FILE, $env:ROLLCALL_ROSTER_BAK, $env:ROLLCALL_WEIGHT_FILE)) { " +
+                "    foreach ($extra in @($env:ROLLCALL_ROSTER_FILE, $env:ROLLCALL_ROSTER_BAK, $env:ROLLCALL_WEIGHT_FILE, $env:ROLLCALL_SETTINGS_FILE, $env:ROLLCALL_FONT_METRICS_FILE)) { " +
                 "      if ([string]::IsNullOrWhiteSpace($extra)) { continue }; " +
                 "      $ep = Join-Path $root $extra; " +
                 "      if (Test-Path -LiteralPath $ep -PathType Leaf) { " +
@@ -1396,6 +1431,8 @@ internal static class InstallerEngine
             psi.Environment["ROLLCALL_ROSTER_FILE"] = RosterFileName;
             psi.Environment["ROLLCALL_ROSTER_BAK"] = RosterBackupFileName;
             psi.Environment["ROLLCALL_WEIGHT_FILE"] = WeightStateFileName;
+            psi.Environment["ROLLCALL_SETTINGS_FILE"] = SettingsFileName;
+            psi.Environment["ROLLCALL_FONT_METRICS_FILE"] = FontMetricsFileName;
 
             using Process? proc = Process.Start(psi);
             return proc is not null;

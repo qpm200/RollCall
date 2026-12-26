@@ -7,7 +7,12 @@
     xmlns:models="using:RollCallApp.WinUI3.Models"
     Title="名册管理">
 
-    <Grid x:Name="RootGrid">
+    <Grid
+        x:Name="RootGrid"
+        AllowDrop="True"
+        DragOver="OnRootDragOver"
+        DragLeave="OnRootDragLeave"
+        Drop="OnRootDrop">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindAcceleratorInvoked" />
             <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveAcceleratorInvoked" />
@@ -20,7 +25,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Official WinUI 3 TitleBar (full drag support + filename subtitle + open-folder action) -->
+        <!-- Official WinUI 3 TitleBar (import roster + open-folder actions) -->
         <TitleBar
             x:Name="AppTitleBar"
             Grid.Row="0"
@@ -30,16 +35,26 @@
                 <FontIconSource Glyph="&#xE8FD;" />
             </TitleBar.IconSource>
             <TitleBar.RightHeader>
-                <Button
-                    x:Name="OpenFolderButton"
-                    Style="{StaticResource TitleBarIconButtonStyle}"
-                    TitleBar.IsDragRegion="False"
-                    Margin="0,0,4,0"
-                    ToolTipService.ToolTip="在文件资源管理器中定位"
-                    AutomationProperties.Name="打开名单文件所在位置"
-                    Click="OnOpenRosterFileLocationClick">
-                    <FontIcon Glyph="&#xED25;" FontSize="16" />
-                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
+                    <Button
+                        x:Name="ImportRosterButton"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
+                        TitleBar.IsDragRegion="False"
+                        ToolTipService.ToolTip="导入名单文件 (.txt)..."
+                        AutomationProperties.Name="导入名单文件"
+                        Click="OnImportRosterClick">
+                        <FontIcon Glyph="&#xE8B5;" FontSize="16" />
+                    </Button>
+                    <Button
+                        x:Name="OpenFolderButton"
+                        Style="{StaticResource TitleBarIconButtonStyle}"
+                        TitleBar.IsDragRegion="False"
+                        ToolTipService.ToolTip="在文件资源管理器中定位"
+                        AutomationProperties.Name="打开名单文件所在位置"
+                        Click="OnOpenRosterFileLocationClick">
+                        <FontIcon Glyph="&#xED25;" FontSize="16" />
+                    </Button>
+                </StackPanel>
             </TitleBar.RightHeader>
         </TitleBar>
 
@@ -53,7 +68,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Optional notice bar (e.g. when all students are excluded) -->
+            <!-- Optional notice bar (e.g. when all students are excluded or roster imported) -->
             <InfoBar
                 x:Name="NoticeInfoBar"
                 Grid.Row="0"
@@ -143,148 +158,205 @@
                 </ToggleButton>
             </Grid>
 
-            <!-- Roster list card with empty-state placeholder -->
+            <!-- Roster list card with inline quick-add bar and hover-revealed row delete -->
             <Border Grid.Row="3" Style="{StaticResource FluentCardStyle}">
                 <Grid>
-                    <ListView
-                        x:Name="RosterListView"
-                        Padding="4"
-                        SelectionMode="None"
-                        IsItemClickEnabled="True"
-                        ItemClick="OnRosterItemClick"
-                        ContainerContentChanging="OnRosterContainerContentChanging">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,1" />
-                                <Setter Property="MinHeight" Value="38" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:RosterItemViewModel">
-                                <Border
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Loaded="OnRosterRowLoaded">
-                                    <Grid>
-                                        <Border
-                                            x:Name="ExcludedTintBorder"
-                                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
-                                            Opacity="0"
-                                            IsHitTestVisible="False" />
-                                        <Grid Padding="10,7" ColumnSpacing="10" AutomationProperties.Name="{x:Bind Name}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" MinWidth="26" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
-                                            <CheckBox
-                                                Grid.Column="0"
-                                                MinWidth="0"
-                                                MinHeight="0"
-                                                Width="20"
-                                                Height="20"
-                                                Padding="0"
-                                                VerticalAlignment="Center"
-                                                IsHitTestVisible="False"
-                                                IsTabStop="False"
-                                                IsChecked="{x:Bind IsActive, Mode=OneWay}" />
+                    <!-- Minimalist inline quick-add student bar -->
+                    <Border
+                        Grid.Row="0"
+                        Padding="10,7"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                                            <TextBlock
-                                                x:Name="RowIndexText"
-                                                Grid.Column="1"
-                                                Text="{x:Bind DisplayIndex}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                VerticalAlignment="Center" />
+                            <TextBox
+                                x:Name="AddStudentTextBox"
+                                Grid.Column="0"
+                                PlaceholderText="+ 添加学生（回车确认，支持逗号/换行粘贴）"
+                                KeyDown="OnAddStudentKeyDown" />
 
-                                            <Grid Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <TextBlock
-                                                    x:Name="RowNameText"
-                                                    Text="{x:Bind Name}"
-                                                    Style="{StaticResource BodyTextBlockStyle}"
-                                                    FontSize="15"
-                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                                    VerticalAlignment="Center" />
-                                                <Rectangle
-                                                    x:Name="RowStrikeLine"
-                                                    Height="1.8"
-                                                    Margin="-3,0,-3,0"
-                                                    VerticalAlignment="Center"
-                                                    HorizontalAlignment="Stretch"
-                                                    RadiusX="1"
-                                                    RadiusY="1"
-                                                    IsHitTestVisible="False"
-                                                    Fill="{ThemeResource SystemFillColorCriticalBrush}"
-                                                    Opacity="0"
-                                                    RenderTransformOrigin="0,0.5">
-                                                    <Rectangle.RenderTransform>
-                                                        <CompositeTransform ScaleX="0" />
-                                                    </Rectangle.RenderTransform>
-                                                </Rectangle>
-                                            </Grid>
+                            <Button
+                                x:Name="AddStudentButton"
+                                Grid.Column="1"
+                                Content="添加"
+                                Padding="12,0"
+                                VerticalAlignment="Stretch"
+                                Click="OnAddStudentClick" />
+                        </Grid>
+                    </Border>
 
+                    <Grid Grid.Row="1">
+                        <ListView
+                            x:Name="RosterListView"
+                            Padding="4"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            ItemClick="OnRosterItemClick"
+                            ContainerContentChanging="OnRosterContainerContentChanging">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0,1" />
+                                    <Setter Property="MinHeight" Value="38" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="models:RosterItemViewModel">
+                                    <Border
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Loaded="OnRosterRowLoaded"
+                                        PointerEntered="OnRosterRowPointerEntered"
+                                        PointerExited="OnRosterRowPointerExited">
+                                        <Grid>
                                             <Border
-                                                x:Name="ExcludedPill"
-                                                Grid.Column="3"
-                                                CornerRadius="10"
-                                                Padding="8,2"
-                                                VerticalAlignment="Center"
+                                                x:Name="ExcludedTintBorder"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
                                                 Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
-                                                BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
-                                                BorderThickness="1"
                                                 Opacity="0"
-                                                IsHitTestVisible="False">
-                                                <Border.RenderTransform>
-                                                    <CompositeTransform TranslateX="6" />
-                                                </Border.RenderTransform>
-                                                <TextBlock
-                                                    Text="已划掉"
-                                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                                    FontWeight="SemiBold"
-                                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                                            </Border>
-                                        </Grid>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                                IsHitTestVisible="False" />
+                                            <Grid Padding="10,6" ColumnSpacing="10" AutomationProperties.Name="{x:Bind Name}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" MinWidth="26" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
 
-                    <StackPanel
-                        x:Name="EmptyStatePanel"
-                        Spacing="8"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Visibility="Collapsed">
-                        <Image
-                            x:Name="EmptyStateImage"
-                            Width="148"
-                            Height="108"
-                            Stretch="Uniform"
-                            HorizontalAlignment="Center" />
-                        <TextBlock
-                            x:Name="EmptyStateText"
-                            Text="没有匹配的学生"
-                            Style="{StaticResource BodyTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            HorizontalAlignment="Center" />
-                        <HyperlinkButton
-                            x:Name="ClearFilterButton"
-                            Content="清除筛选条件"
+                                                <CheckBox
+                                                    Grid.Column="0"
+                                                    MinWidth="0"
+                                                    MinHeight="0"
+                                                    Width="20"
+                                                    Height="20"
+                                                    Padding="0"
+                                                    VerticalAlignment="Center"
+                                                    IsHitTestVisible="False"
+                                                    IsTabStop="False"
+                                                    IsChecked="{x:Bind IsActive, Mode=OneWay}" />
+
+                                                <TextBlock
+                                                    x:Name="RowIndexText"
+                                                    Grid.Column="1"
+                                                    Text="{x:Bind DisplayIndex, Mode=OneWay}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    VerticalAlignment="Center" />
+
+                                                <Grid Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        x:Name="RowNameText"
+                                                        Text="{x:Bind Name}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        FontSize="15"
+                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <Rectangle
+                                                        x:Name="RowStrikeLine"
+                                                        Height="1.8"
+                                                        Margin="-3,0,-3,0"
+                                                        VerticalAlignment="Center"
+                                                        HorizontalAlignment="Stretch"
+                                                        RadiusX="1"
+                                                        RadiusY="1"
+                                                        IsHitTestVisible="False"
+                                                        Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                                                        Opacity="0"
+                                                        RenderTransformOrigin="0,0.5">
+                                                        <Rectangle.RenderTransform>
+                                                            <CompositeTransform ScaleX="0" />
+                                                        </Rectangle.RenderTransform>
+                                                    </Rectangle>
+                                                </Grid>
+
+                                                <Border
+                                                    x:Name="ExcludedPill"
+                                                    Grid.Column="3"
+                                                    CornerRadius="10"
+                                                    Padding="8,2"
+                                                    VerticalAlignment="Center"
+                                                    Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                                    BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
+                                                    BorderThickness="1"
+                                                    Opacity="0"
+                                                    IsHitTestVisible="False">
+                                                    <Border.RenderTransform>
+                                                        <CompositeTransform TranslateX="6" />
+                                                    </Border.RenderTransform>
+                                                    <TextBlock
+                                                        Text="已划掉"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                </Border>
+
+                                                <Button
+                                                    x:Name="RowDeleteButton"
+                                                    Grid.Column="4"
+                                                    Width="26"
+                                                    Height="26"
+                                                    Padding="0"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    VerticalAlignment="Center"
+                                                    Opacity="0"
+                                                    ToolTipService.ToolTip="从名单移除"
+                                                    AutomationProperties.Name="从名单移除"
+                                                    Click="OnDeleteRowClick">
+                                                    <FontIcon
+                                                        Glyph="&#xE711;"
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </Button>
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <StackPanel
+                            x:Name="EmptyStatePanel"
+                            Spacing="8"
                             HorizontalAlignment="Center"
-                            Click="OnClearFilterClick" />
-                    </StackPanel>
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                            <Image
+                                x:Name="EmptyStateImage"
+                                Width="148"
+                                Height="108"
+                                Stretch="Uniform"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="EmptyStateText"
+                                Text="没有匹配的学生"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center" />
+                            <HyperlinkButton
+                                x:Name="ClearFilterButton"
+                                Content="清除筛选条件"
+                                HorizontalAlignment="Center"
+                                Click="OnClearFilterClick" />
+                        </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
 
             <TextBlock
                 x:Name="HintText"
                 Grid.Row="4"
-                Text="点击学生行即可划掉/恢复 · 保存后以 # 注释写回原名单文件"
+                Text="点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后写回原文件"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
         </Grid>
@@ -326,6 +398,31 @@
                         Click="OnCancelClick" />
                 </StackPanel>
             </Grid>
+        </Border>
+
+        <!-- Subtle drag-and-drop overlay -->
+        <Border
+            x:Name="DropHintOverlay"
+            Grid.Row="0"
+            Grid.RowSpan="3"
+            Margin="12"
+            CornerRadius="12"
+            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}"
+            BorderThickness="2"
+            Opacity="0.94"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE8B5;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock
+                    Text="松开鼠标载入新名单 (.txt)"
+                    FontFamily="{StaticResource DisplayFontFamily}"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    VerticalAlignment="Center" />
+            </StackPanel>
         </Border>
     </Grid>
 </Window>

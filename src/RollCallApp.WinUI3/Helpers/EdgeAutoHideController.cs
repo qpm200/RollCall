@@ -35,12 +35,15 @@ internal sealed class EdgeAutoHideController : IDisposable
     private RectInt32 _hiddenScreenBounds;
     private PointInt32 _slideStartPos;
     private PointInt32 _slideTargetPos;
+    private PointInt32 _lastExpandedPos;
+    private bool _hasLastExpandedPos;
     private bool _isSliding;
     private bool _enabled = true;
     private int _pauseCount;
     private bool _disposed;
 
     public bool IsEnabled => _enabled;
+    public bool IsHiddenAtEdge => _hiddenEdge != HiddenEdge.None;
 
     public EdgeAutoHideController(Window window)
     {
@@ -54,6 +57,29 @@ internal sealed class EdgeAutoHideController : IDisposable
         _slideTimer = _window.DispatcherQueue.CreateTimer();
         _slideTimer.Interval = TimeSpan.FromMilliseconds(SlideIntervalMs);
         _slideTimer.Tick += OnSlideTick;
+    }
+
+    public PointInt32 GetExpandedPosition()
+    {
+        if (_hiddenEdge != HiddenEdge.None && _hasLastExpandedPos)
+        {
+            return _lastExpandedPos;
+        }
+
+        return _window.AppWindow.Position;
+    }
+
+    public void ForceShowFromEdge()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_hiddenEdge != HiddenEdge.None)
+        {
+            ShowFromEdge();
+        }
     }
 
     public void SetEnabled(bool enabled)
@@ -224,6 +250,8 @@ internal sealed class EdgeAutoHideController : IDisposable
         PointInt32 pos = appWindow.Position;
         SizeInt32 size = appWindow.Size;
 
+        _lastExpandedPos = pos;
+        _hasLastExpandedPos = true;
         _hiddenScreenBounds = screenBounds;
         _hiddenEdge = edge;
 
