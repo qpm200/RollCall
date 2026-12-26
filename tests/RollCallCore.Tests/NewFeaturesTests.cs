@@ -51,7 +51,13 @@ namespace RollCallCore.Tests
                 Assert.Equal(0L, new FileInfo(emptyPath).Length);
 
                 // Ensure calling again does not overwrite existing content
-                File.WriteAllText(emptyPath, "/张三\n", new UTF8Encoding(true));
+                // (On Windows, FileMode.Create denies overwriting a Hidden file; editors use FileMode.Open + Truncate)
+                using (var fs = new FileStream(emptyPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                using (var writer = new StreamWriter(fs, new UTF8Encoding(true)))
+                {
+                    writer.Write("/张三\n");
+                }
+
                 Assert.True(FontMetricsFilterLoader.TryEnsureHiddenEmptyFile(emptyPath));
                 FontMetricsFilterData utf8 = FontMetricsFilterLoader.Load(emptyPath);
                 Assert.True(utf8.IsExcluded("张三"));
