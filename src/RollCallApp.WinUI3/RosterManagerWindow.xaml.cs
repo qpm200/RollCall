@@ -3,9 +3,11 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Models;
+using RollCallApp.WinUI3.Motion;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3;
@@ -89,7 +91,7 @@ public sealed partial class RosterManagerWindow : Window
         Closed += OnWindowClosed;
 
         ApplyFilter();
-        UpdateStats();
+        UpdateStats(animate: false);
     }
 
     public Task<RosterEntry[]?> ShowAndWaitAsync()
@@ -155,10 +157,13 @@ public sealed partial class RosterManagerWindow : Window
 
     private void UpdateEmptyState(string keyword, bool onlyExcluded)
     {
+        bool wasVisible = EmptyStatePanel.Visibility == Visibility.Visible;
         bool isEmpty = _visibleItems.Count == 0;
         EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         if (!isEmpty)
         {
+            UiMotion.StopAnimation(EmptyStatePanel, "Opacity");
+            EmptyStatePanel.Opacity = 0.0;
             return;
         }
 
@@ -181,6 +186,15 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         UpdateEmptyIllustration();
+
+        if (!wasVisible)
+        {
+            UiMotion.AnimateOpacity(EmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+        }
+        else
+        {
+            EmptyStatePanel.Opacity = 1.0;
+        }
     }
 
     private void UpdateEmptyIllustration()
@@ -206,6 +220,33 @@ public sealed partial class RosterManagerWindow : Window
         }
     }
 
+    private void OnRosterRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement root && root.DataContext is RosterItemViewModel item)
+        {
+            ApplyRowVisualState(root, item.IsExcluded, animate: false);
+        }
+    }
+
+    private void OnRosterContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue)
+        {
+            if (args.ItemContainer?.ContentTemplateRoot is FrameworkElement recycledRoot)
+            {
+                StopRowAnimations(recycledRoot);
+            }
+
+            return;
+        }
+
+        if (args.Item is RosterItemViewModel item &&
+            args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
+        {
+            ApplyRowVisualState(root, item.IsExcluded, animate: false);
+        }
+    }
+
     private void OnRosterItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not RosterItemViewModel item)
@@ -214,7 +255,13 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         item.IsExcluded = !item.IsExcluded;
-        UpdateStats();
+        if (RosterListView.ContainerFromItem(item) is ListViewItem container &&
+            container.ContentTemplateRoot is FrameworkElement root)
+        {
+            ApplyRowVisualState(root, item.IsExcluded, animate: true);
+        }
+
+        UpdateStats(animate: true);
 
         if (OnlyExcludedToggle.IsChecked == true && !item.IsExcluded)
         {
@@ -231,10 +278,14 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         _usedExcludeAll = false;
-        UpdateStats();
+        UpdateStats(animate: true);
         if (OnlyExcludedToggle.IsChecked == true)
         {
             ApplyFilter();
+        }
+        else
+        {
+            AnimateAllRealizedRows();
         }
     }
 
@@ -246,22 +297,131 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         _usedExcludeAll = true;
-        UpdateStats();
+        UpdateStats(animate: true);
         if (OnlyExcludedToggle.IsChecked == true)
         {
             ApplyFilter();
         }
+        else
+        {
+            AnimateAllRealizedRows();
+        }
     }
 
-    private void UpdateStats()
+    private void AnimateAllRealizedRows()
+    {
+        foreach (RosterItemViewModel item in _visibleItems)
+        {
+            if (RosterListView.ContainerFromItem(item) is ListViewItem container &&
+                container.ContentTemplateRoot is FrameworkElement root)
+            {
+                ApplyRowVisualState(root, item.IsExcluded, animate: true);
+            }
+        }
+    }
+
+    private static void StopRowAnimations(FrameworkElement root)
+    {
+        if (root.FindName("ExcludedTintBorder") is UIElement tint) UiMotion.StopAnimation(tint, "Opacity");
+        if (root.FindName("RowIndexText") is UIElement idx) UiMotion.StopAnimation(idx, "Opacity");
+        if (root.FindName("RowNameText") is UIElement name) UiMotion.StopAnimation(name, "Opacity");
+        if (root.FindName("RowStrikeLine") is UIElement strike)
+        {
+            UiMotion.StopAnimation(strike, "Opacity");
+            UiMotion.StopAnimation(strike, "Transform.ScaleX");
+        }
+
+        if (root.FindName("ExcludedPill") is UIElement pill)
+        {
+            UiMotion.StopAnimation(pill, "Opacity");
+            UiMotion.StopAnimation(pill, "Transform.TranslateX");
+        }
+    }
+
+    private static void ApplyRowVisualState(FrameworkElement root, bool isExcluded, bool animate)
+    {
+        double tintOpacity = isExcluded ? 1.0 : 0.0;
+        double textOpacity = isExcluded ? 0.55 : 1.0;
+        double strikeOpacity = isExcluded ? 1.0 : 0.0;
+        double strikeScaleX = isExcluded ? 1.0 : 0.0;
+        double pillOpacity = isExcluded ? 1.0 : 0.0;
+        double pillTranslateX = isExcluded ? 0.0 : 6.0;
+
+        bool runMotion = animate && UiMotion.IsEnabled;
+        int dur = UiMotion.RowTransitionDurationMs;
+
+        if (root.FindName("ExcludedTintBorder") is UIElement tint)
+        {
+            if (runMotion) UiMotion.AnimateOpacity(tint, tintOpacity, dur);
+            else { UiMotion.StopAnimation(tint, "Opacity"); tint.Opacity = tintOpacity; }
+        }
+
+        if (root.FindName("RowIndexText") is UIElement idx)
+        {
+            if (runMotion) UiMotion.AnimateOpacity(idx, textOpacity, dur);
+            else { UiMotion.StopAnimation(idx, "Opacity"); idx.Opacity = textOpacity; }
+        }
+
+        if (root.FindName("RowNameText") is UIElement name)
+        {
+            if (runMotion) UiMotion.AnimateOpacity(name, textOpacity, dur);
+            else { UiMotion.StopAnimation(name, "Opacity"); name.Opacity = textOpacity; }
+        }
+
+        if (root.FindName("RowStrikeLine") is UIElement strike)
+        {
+            CompositeTransform st = UiMotion.EnsureCompositeTransform(strike);
+            if (runMotion)
+            {
+                UiMotion.AnimateOpacity(strike, strikeOpacity, dur);
+                UiMotion.AnimateTransformProperty(strike, st, "ScaleX", strikeScaleX, dur);
+            }
+            else
+            {
+                UiMotion.StopAnimation(strike, "Opacity");
+                UiMotion.StopAnimation(strike, "Transform.ScaleX");
+                strike.Opacity = strikeOpacity;
+                st.ScaleX = strikeScaleX;
+            }
+        }
+
+        if (root.FindName("ExcludedPill") is UIElement pill)
+        {
+            CompositeTransform pt = UiMotion.EnsureCompositeTransform(pill);
+            if (runMotion)
+            {
+                UiMotion.AnimateOpacity(pill, pillOpacity, dur);
+                UiMotion.AnimateTransformProperty(pill, pt, "TranslateX", pillTranslateX, dur);
+            }
+            else
+            {
+                UiMotion.StopAnimation(pill, "Opacity");
+                UiMotion.StopAnimation(pill, "Transform.TranslateX");
+                pill.Opacity = pillOpacity;
+                pt.TranslateX = pillTranslateX;
+            }
+        }
+    }
+
+    private void UpdateStats(bool animate)
     {
         int total = _allItems.Count;
         int excluded = _allItems.Count(item => item.IsExcluded);
         int active = total - excluded;
 
-        TotalCountText.Text = total.ToString();
-        ActiveCountText.Text = active.ToString();
-        ExcludedCountText.Text = excluded.ToString();
+        if (animate)
+        {
+            TotalCountText.SetValue(total);
+            ActiveCountText.SetValue(active);
+            ExcludedCountText.SetValue(excluded);
+        }
+        else
+        {
+            TotalCountText.SnapToValue(total);
+            ActiveCountText.SnapToValue(active);
+            ExcludedCountText.SnapToValue(excluded);
+        }
+
         RestoreAllButton.IsEnabled = excluded > 0;
         ExcludeAllButton.IsEnabled = active > 0;
     }

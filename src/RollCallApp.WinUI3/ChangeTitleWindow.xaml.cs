@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using RollCallApp.WinUI3.Helpers;
+using RollCallApp.WinUI3.Motion;
 using Windows.System;
 
 namespace RollCallApp.WinUI3;
@@ -88,9 +89,15 @@ public sealed partial class ChangeTitleWindow : Window
 
     private void OnResetDefaultClick(object sender, RoutedEventArgs e)
     {
+        bool changed = !string.Equals(TitleTextBox.Text, _defaultTitle, StringComparison.Ordinal);
         TitleTextBox.Text = _defaultTitle;
         TitleTextBox.Focus(FocusState.Programmatic);
         TitleTextBox.SelectAll();
+
+        if (changed && UiMotion.IsEnabled)
+        {
+            UiMotion.AnimateOpacity(TitleTextBox, 1.0, UiMotion.ResetDefaultFadeDurationMs, from: 0.45);
+        }
     }
 
     private void OnConfirmClick(object sender, RoutedEventArgs e) => Confirm();

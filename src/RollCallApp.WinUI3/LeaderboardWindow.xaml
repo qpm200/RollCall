@@ -3,6 +3,7 @@
     x:Class="RollCallApp.WinUI3.LeaderboardWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:RollCallApp.WinUI3.Controls"
     xmlns:models="using:RollCallApp.WinUI3.Models"
     Title="点名排行榜">
 
@@ -35,7 +36,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Fluent 2 KPI stat cards -->
+            <!-- Fluent 2 KPI stat cards with directional rolling numbers -->
             <Grid Grid.Row="0" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -49,12 +50,12 @@
                             Text="累计点名"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock
+                        <controls:RollingNumberText
                             x:Name="TotalDrawsText"
-                            Text="0"
                             FontFamily="{StaticResource DisplayFontFamily}"
                             FontSize="22"
-                            FontWeight="SemiBold" />
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </StackPanel>
                 </Border>
 
@@ -64,9 +65,9 @@
                             Text="已抽到人数"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock
+                        <controls:RollingNumberText
                             x:Name="CoveredCountText"
-                            Text="0/0"
+                            Suffix="/0"
                             FontFamily="{StaticResource DisplayFontFamily}"
                             FontSize="22"
                             FontWeight="SemiBold"
@@ -80,12 +81,13 @@
                             Text="班级覆盖率"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock
+                        <controls:RollingNumberText
                             x:Name="CoverageRateText"
-                            Text="0%"
+                            Suffix="%"
                             FontFamily="{StaticResource DisplayFontFamily}"
                             FontSize="22"
-                            FontWeight="SemiBold" />
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -97,7 +99,8 @@
                         x:Name="LeaderboardListView"
                         Padding="4"
                         SelectionMode="None"
-                        IsItemClickEnabled="False">
+                        IsItemClickEnabled="False"
+                        ContainerContentChanging="OnLeaderboardContainerContentChanging">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -108,7 +111,11 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:LeaderboardRowItem">
-                                <Grid Padding="10,7" ColumnSpacing="10" AutomationProperties.Name="{x:Bind Name}">
+                                <Grid
+                                    Padding="10,7"
+                                    ColumnSpacing="10"
+                                    AutomationProperties.Name="{x:Bind Name}"
+                                    Loaded="OnLeaderboardRowLoaded">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="28" />
                                         <ColumnDefinition Width="*" />
@@ -176,13 +183,19 @@
                                             CornerRadius="3"
                                             Background="{ThemeResource SubtleFillColorSecondaryBrush}" />
                                         <Border
+                                            x:Name="CountBarFill"
                                             Height="6"
                                             Width="{x:Bind BarWidth}"
                                             CornerRadius="3"
                                             HorizontalAlignment="Left"
                                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                                             Opacity="{x:Bind RowTextOpacity}"
-                                            Visibility="{x:Bind BarVisibility}" />
+                                            Visibility="{x:Bind BarVisibility}"
+                                            RenderTransformOrigin="0,0.5">
+                                            <Border.RenderTransform>
+                                                <CompositeTransform ScaleX="1" />
+                                            </Border.RenderTransform>
+                                        </Border>
                                     </Grid>
 
                                     <!-- Draw count -->

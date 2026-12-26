@@ -1,12 +1,16 @@
+using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using RollCallApp.WinUI3.Motion;
+using RollCallCore;
 using Windows.Graphics;
 
 namespace RollCallApp.WinUI3.Helpers;
 
 /// <summary>
-/// Manages DPI- and multi-monitor-aware edge auto-hide behavior for a WinUI 3 AppWindow.
+/// Manages DPI- and multi-monitor-aware edge auto-hide behavior for a WinUI 3 AppWindow,
+/// with interruptible silky Cubic-Out sliding when animations are enabled.
 /// </summary>
 internal sealed class EdgeAutoHideController : IDisposable
 {
@@ -21,11 +25,17 @@ internal sealed class EdgeAutoHideController : IDisposable
     private const int BaseHideMarginDip = 6;
     private const int BaseShowThresholdDip = 50;
     private const int PollIntervalMs = 200;
+    private const int SlideIntervalMs = 16;
 
     private readonly Window _window;
     private readonly DispatcherQueueTimer _timer;
+    private readonly DispatcherQueueTimer _slideTimer;
+    private readonly Stopwatch _slideClock = new();
     private HiddenEdge _hiddenEdge = HiddenEdge.None;
     private RectInt32 _hiddenScreenBounds;
+    private PointInt32 _slideStartPos;
+    private PointInt32 _slideTargetPos;
+    private bool _isSliding;
     private bool _enabled = true;
     private int _pauseCount;
     private bool _disposed;
@@ -36,9 +46,14 @@ internal sealed class EdgeAutoHideController : IDisposable
     {
         ArgumentNullException.ThrowIfNull(window);
         _window = window;
+
         _timer = _window.DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(PollIntervalMs);
         _timer.Tick += OnTick;
+
+        _slideTimer = _window.DispatcherQueue.CreateTimer();
+        _slideTimer.Interval = TimeSpan.FromMilliseconds(SlideIntervalMs);
+        _slideTimer.Tick += OnSlideTick;
     }
 
     public void SetEnabled(bool enabled)
@@ -73,6 +88,7 @@ internal sealed class EdgeAutoHideController : IDisposable
             return;
         }
 
+        StopSlide();
         _timer.Stop();
     }
 
@@ -107,6 +123,8 @@ internal sealed class EdgeAutoHideController : IDisposable
         }
 
         _disposed = true;
+        StopSlide();
+        _slideTimer.Tick -= OnSlideTick;
         _timer.Stop();
         _timer.Tick -= OnTick;
     }
@@ -120,6 +138,7 @@ internal sealed class EdgeAutoHideController : IDisposable
 
         if (WindowHelper.IsPrimaryMouseButtonPressed())
         {
+            StopSlide();
             return;
         }
 
@@ -145,6 +164,11 @@ internal sealed class EdgeAutoHideController : IDisposable
 
         if (_hiddenEdge == HiddenEdge.None)
         {
+            if (_isSliding)
+            {
+                return;
+            }
+
             int hideMargin = Math.Max(2, (int)Math.Round(BaseHideMarginDip * scale));
             RectInt32 screenBounds = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
             int screenRight = screenBounds.X + screenBounds.Width;
@@ -203,18 +227,15 @@ internal sealed class EdgeAutoHideController : IDisposable
         _hiddenScreenBounds = screenBounds;
         _hiddenEdge = edge;
 
-        switch (edge)
+        PointInt32 target = edge switch
         {
-            case HiddenEdge.Left:
-                appWindow.Move(new PointInt32(screenBounds.X - (size.Width - hideMargin), pos.Y));
-                break;
-            case HiddenEdge.Right:
-                appWindow.Move(new PointInt32(screenBounds.X + screenBounds.Width - hideMargin, pos.Y));
-                break;
-            case HiddenEdge.Top:
-                appWindow.Move(new PointInt32(pos.X, screenBounds.Y - (size.Height - hideMargin)));
-                break;
-        }
+            HiddenEdge.Left => new PointInt32(screenBounds.X - (size.Width - hideMargin), pos.Y),
+            HiddenEdge.Right => new PointInt32(screenBounds.X + screenBounds.Width - hideMargin, pos.Y),
+            HiddenEdge.Top => new PointInt32(pos.X, screenBounds.Y - (size.Height - hideMargin)),
+            _ => pos
+        };
+
+        SlideWindowTo(target);
     }
 
     private void ShowFromEdge()
@@ -223,19 +244,74 @@ internal sealed class EdgeAutoHideController : IDisposable
         PointInt32 pos = appWindow.Position;
         SizeInt32 size = appWindow.Size;
 
-        switch (_hiddenEdge)
+        PointInt32 target = _hiddenEdge switch
         {
-            case HiddenEdge.Left:
-                appWindow.Move(new PointInt32(_hiddenScreenBounds.X, pos.Y));
-                break;
-            case HiddenEdge.Right:
-                appWindow.Move(new PointInt32(_hiddenScreenBounds.X + _hiddenScreenBounds.Width - size.Width, pos.Y));
-                break;
-            case HiddenEdge.Top:
-                appWindow.Move(new PointInt32(pos.X, _hiddenScreenBounds.Y));
-                break;
-        }
+            HiddenEdge.Left => new PointInt32(_hiddenScreenBounds.X, pos.Y),
+            HiddenEdge.Right => new PointInt32(_hiddenScreenBounds.X + _hiddenScreenBounds.Width - size.Width, pos.Y),
+            HiddenEdge.Top => new PointInt32(pos.X, _hiddenScreenBounds.Y),
+            _ => pos
+        };
 
         _hiddenEdge = HiddenEdge.None;
+        SlideWindowTo(target);
+    }
+
+    private void SlideWindowTo(PointInt32 targetPos)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        AppWindow appWindow = _window.AppWindow;
+        PointInt32 current = appWindow.Position;
+
+        if (!UiMotion.IsEnabled || (current.X == targetPos.X && current.Y == targetPos.Y))
+        {
+            StopSlide();
+            appWindow.Move(targetPos);
+            return;
+        }
+
+        _slideStartPos = current;
+        _slideTargetPos = targetPos;
+        _slideClock.Restart();
+        _isSliding = true;
+        _slideTimer.Start();
+    }
+
+    private void OnSlideTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_disposed || !_isSliding)
+        {
+            StopSlide();
+            return;
+        }
+
+        if (WindowHelper.IsPrimaryMouseButtonPressed())
+        {
+            StopSlide();
+            return;
+        }
+
+        double t = _slideClock.Elapsed.TotalMilliseconds / UiMotion.EdgeSlideDurationMs;
+        if (t >= 1.0)
+        {
+            StopSlide();
+            _window.AppWindow.Move(_slideTargetPos);
+            return;
+        }
+
+        double ease = RollingNumberPlanner.CubicOut(t);
+        int nextX = _slideStartPos.X + (int)Math.Round((_slideTargetPos.X - _slideStartPos.X) * ease);
+        int nextY = _slideStartPos.Y + (int)Math.Round((_slideTargetPos.Y - _slideStartPos.Y) * ease);
+        _window.AppWindow.Move(new PointInt32(nextX, nextY));
+    }
+
+    private void StopSlide()
+    {
+        _isSliding = false;
+        _slideTimer.Stop();
+        _slideClock.Reset();
     }
 }

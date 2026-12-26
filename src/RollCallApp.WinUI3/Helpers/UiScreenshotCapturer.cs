@@ -28,6 +28,8 @@ internal static class UiScreenshotCapturer
     {
         Directory.CreateDirectory(outputDirectory);
         var createdWindows = new List<Window>();
+        bool previousAnimationsPref = app.AnimationsUserPreference;
+        app.SetAnimationsUserPreference(false);
 
         string stage = "init";
 
@@ -237,6 +239,7 @@ internal static class UiScreenshotCapturer
                 }
             }
 
+            app.SetAnimationsUserPreference(previousAnimationsPref);
             app.Exit();
         }
     }

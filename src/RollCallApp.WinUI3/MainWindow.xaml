@@ -50,12 +50,22 @@
                                 Glyph="&#xE840;"
                                 FontSize="16"
                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                Visibility="Visible" />
+                                Opacity="1"
+                                RenderTransformOrigin="0.5,0.5">
+                                <FontIcon.RenderTransform>
+                                    <CompositeTransform />
+                                </FontIcon.RenderTransform>
+                            </FontIcon>
                             <FontIcon
                                 x:Name="PinIconInactive"
                                 Glyph="&#xE718;"
                                 FontSize="16"
-                                Visibility="Collapsed" />
+                                Opacity="0"
+                                RenderTransformOrigin="0.5,0.5">
+                                <FontIcon.RenderTransform>
+                                    <CompositeTransform Rotation="-18" />
+                                </FontIcon.RenderTransform>
+                            </FontIcon>
                         </Grid>
                     </Button>
                     <Button

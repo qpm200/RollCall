@@ -14,6 +14,11 @@ public partial class App : Application
 
     public ElementTheme CurrentTheme { get; private set; } = ElementTheme.Default;
 
+    public bool AnimationsUserPreference { get; private set; } = true;
+
+    public bool IsAnimationsEnabled =>
+        AnimationsUserPreference && Controls.SlotReelPresenter.IsSystemAnimationsEnabled();
+
     public event Action<ElementTheme>? ThemeChanged;
 
     public App()
@@ -25,6 +30,11 @@ public partial class App : Application
     {
         CurrentTheme = theme;
         ThemeChanged?.Invoke(theme);
+    }
+
+    public void SetAnimationsUserPreference(bool enabled)
+    {
+        AnimationsUserPreference = enabled;
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

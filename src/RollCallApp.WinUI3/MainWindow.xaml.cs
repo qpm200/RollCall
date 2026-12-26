@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
+using RollCallApp.WinUI3.Motion;
 using RollCallCore;
 using Windows.System;
 using Windows.UI;
@@ -105,7 +106,8 @@ public sealed partial class MainWindow : Window
             alwaysOnTop: _alwaysOnTop,
             tallTitleBar: true);
 
-        UpdatePinVisual();
+        _reelAnimationEnabled = ((App)Application.Current).AnimationsUserPreference;
+        UpdatePinVisual(animate: false);
 
         _edgeAutoHide = new EdgeAutoHideController(this);
 
@@ -225,6 +227,7 @@ public sealed partial class MainWindow : Window
         reelAnimItem.Click += (_, _) =>
         {
             _reelAnimationEnabled = reelAnimItem.IsChecked;
+            ((App)Application.Current).SetAnimationsUserPreference(_reelAnimationEnabled);
             if (_rollService.IsRolling)
             {
                 if (ShouldUseReelAnimation)
@@ -376,13 +379,48 @@ public sealed partial class MainWindow : Window
     {
         _alwaysOnTop = !_alwaysOnTop;
         WindowHelper.SetAlwaysOnTop(this, _alwaysOnTop);
-        UpdatePinVisual();
+        UpdatePinVisual(animate: true);
     }
 
-    private void UpdatePinVisual()
+    private void UpdatePinVisual(bool animate = true)
     {
-        PinIconActive.Visibility = _alwaysOnTop ? Visibility.Visible : Visibility.Collapsed;
-        PinIconInactive.Visibility = _alwaysOnTop ? Visibility.Collapsed : Visibility.Visible;
+        CompositeTransform activeTransform = UiMotion.EnsureCompositeTransform(PinIconActive);
+        CompositeTransform inactiveTransform = UiMotion.EnsureCompositeTransform(PinIconInactive);
+
+        double activeOpacity = _alwaysOnTop ? 1.0 : 0.0;
+        double inactiveOpacity = _alwaysOnTop ? 0.0 : 1.0;
+        double activeRotation = _alwaysOnTop ? 0.0 : 18.0;
+        double inactiveRotation = _alwaysOnTop ? -18.0 : 0.0;
+
+        if (!animate || !UiMotion.IsEnabled)
+        {
+            UiMotion.StopAnimation(PinIconActive, "Opacity");
+            UiMotion.StopAnimation(PinIconInactive, "Opacity");
+            UiMotion.StopAnimation(PinIconActive, "Transform.Rotation");
+            UiMotion.StopAnimation(PinIconInactive, "Transform.Rotation");
+
+            PinIconActive.Opacity = activeOpacity;
+            PinIconInactive.Opacity = inactiveOpacity;
+            activeTransform.Rotation = activeRotation;
+            inactiveTransform.Rotation = inactiveRotation;
+        }
+        else
+        {
+            UiMotion.AnimateOpacity(PinIconActive, activeOpacity, UiMotion.PinCrossFadeDurationMs);
+            UiMotion.AnimateOpacity(PinIconInactive, inactiveOpacity, UiMotion.PinCrossFadeDurationMs);
+            UiMotion.AnimateTransformProperty(
+                PinIconActive,
+                activeTransform,
+                "Rotation",
+                activeRotation,
+                UiMotion.PinCrossFadeDurationMs);
+            UiMotion.AnimateTransformProperty(
+                PinIconInactive,
+                inactiveTransform,
+                "Rotation",
+                inactiveRotation,
+                UiMotion.PinCrossFadeDurationMs);
+        }
 
         string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
         ToolTipService.SetToolTip(PinButton, tip);

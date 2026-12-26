@@ -2,9 +2,11 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Models;
+using RollCallApp.WinUI3.Motion;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3;
@@ -19,9 +21,18 @@ public sealed partial class LeaderboardWindow : Window
     private readonly Window _owner;
     private readonly Func<(LeaderboardItem[] Items, int TotalDraws)>? _onResetRequested;
     private readonly ObservableCollection<LeaderboardRowItem> _rows = [];
+    private readonly HashSet<string> _animatedOpenRows = new(StringComparer.Ordinal);
     private readonly TaskCompletionSource<bool> _tcs = new();
     private bool _closed;
     private bool _isResetDialogOpen;
+    private bool _isRootLoaded;
+    private bool _animateBarsOnOpen;
+    private int _openBarAnimIndex;
+    private bool _pendingOpenKpiRoll;
+    private int _targetTotalDraws;
+    private int _targetCoveredStudents;
+    private int _targetTotalStudents;
+    private int _targetCoveragePct;
 
     public LeaderboardWindow(
         Window owner,
@@ -61,10 +72,11 @@ public sealed partial class LeaderboardWindow : Window
                 UpdateEmptyIllustration();
             }
         };
+        RootGrid.Loaded += OnRootGridLoaded;
         Activated += OnWindowActivated;
         Closed += OnWindowClosed;
 
-        BindData(items, totalDraws);
+        BindData(items, totalDraws, animateOpen: UiMotion.IsEnabled);
     }
 
     public Task ShowAndWaitAsync()
@@ -74,7 +86,21 @@ public sealed partial class LeaderboardWindow : Window
         return _tcs.Task;
     }
 
-    private void BindData(IEnumerable<LeaderboardItem> items, int totalDraws)
+    private void OnRootGridLoaded(object sender, RoutedEventArgs e)
+    {
+        _isRootLoaded = true;
+        if (_closed || !_pendingOpenKpiRoll)
+        {
+            return;
+        }
+
+        _pendingOpenKpiRoll = false;
+        TotalDrawsText.SetValue(_targetTotalDraws);
+        CoveredCountText.SetValue(_targetCoveredStudents, $"/{_targetTotalStudents}");
+        CoverageRateText.SetValue(_targetCoveragePct, "%");
+    }
+
+    private void BindData(IEnumerable<LeaderboardItem> items, int totalDraws, bool animateOpen)
     {
         LeaderboardItem[] snapshot = (items ?? [])
             .Where(i => i is not null && !string.IsNullOrWhiteSpace(i.Name))
@@ -82,6 +108,10 @@ public sealed partial class LeaderboardWindow : Window
 
         int maxCount = snapshot.Length > 0 ? snapshot.Max(i => i.DrawCount) : 0;
         int effectiveTotalDraws = Math.Max(totalDraws, snapshot.Sum(i => i.DrawCount));
+
+        _animateBarsOnOpen = animateOpen && UiMotion.IsEnabled && effectiveTotalDraws > 0;
+        _animatedOpenRows.Clear();
+        _openBarAnimIndex = 0;
 
         _rows.Clear();
         foreach (LeaderboardItem item in snapshot)
@@ -95,19 +125,122 @@ public sealed partial class LeaderboardWindow : Window
             ? (int)Math.Round(coveredStudents * 100.0 / totalStudents)
             : 0;
 
-        AppTitleBar.Subtitle = $"累计 {effectiveTotalDraws} 次";
-        TotalDrawsText.Text = effectiveTotalDraws.ToString();
-        CoveredCountText.Text = $"{coveredStudents}/{totalStudents}";
-        CoverageRateText.Text = $"{coveragePct}%";
+        _targetTotalDraws = effectiveTotalDraws;
+        _targetCoveredStudents = coveredStudents;
+        _targetTotalStudents = totalStudents;
+        _targetCoveragePct = coveragePct;
 
+        AppTitleBar.Subtitle = $"累计 {effectiveTotalDraws} 次";
+
+        if (animateOpen && UiMotion.IsEnabled && effectiveTotalDraws > 0)
+        {
+            TotalDrawsText.SnapToValue(0);
+            CoveredCountText.SnapToValue(0, $"/{totalStudents}");
+            CoverageRateText.SnapToValue(0, "%");
+
+            if (_isRootLoaded)
+            {
+                _pendingOpenKpiRoll = false;
+                TotalDrawsText.SetValue(effectiveTotalDraws);
+                CoveredCountText.SetValue(coveredStudents, $"/{totalStudents}");
+                CoverageRateText.SetValue(coveragePct, "%");
+            }
+            else
+            {
+                _pendingOpenKpiRoll = true;
+            }
+        }
+        else
+        {
+            _pendingOpenKpiRoll = false;
+            TotalDrawsText.SnapToValue(effectiveTotalDraws);
+            CoveredCountText.SnapToValue(coveredStudents, $"/{totalStudents}");
+            CoverageRateText.SnapToValue(coveragePct, "%");
+        }
+
+        bool wasEmpty = EmptyStatePanel.Visibility == Visibility.Visible;
         bool isEmpty = _rows.Count == 0;
         EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         if (isEmpty)
         {
             UpdateEmptyIllustration();
+            if (!wasEmpty)
+            {
+                UiMotion.AnimateOpacity(EmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+            }
+            else
+            {
+                EmptyStatePanel.Opacity = 1.0;
+            }
+        }
+        else
+        {
+            UiMotion.StopAnimation(EmptyStatePanel, "Opacity");
+            EmptyStatePanel.Opacity = 0.0;
         }
 
         ResetButton.IsEnabled = _onResetRequested is not null && effectiveTotalDraws > 0;
+    }
+
+    private void OnLeaderboardRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement root && root.DataContext is LeaderboardRowItem item)
+        {
+            ApplyBarVisualForRow(root, item);
+        }
+    }
+
+    private void OnLeaderboardContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue)
+        {
+            if (args.ItemContainer?.ContentTemplateRoot is FrameworkElement recycledRoot &&
+                recycledRoot.FindName("CountBarFill") is UIElement recycledBar)
+            {
+                UiMotion.StopAnimation(recycledBar, "Transform.ScaleX");
+            }
+
+            return;
+        }
+
+        if (args.Item is LeaderboardRowItem item &&
+            args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
+        {
+            ApplyBarVisualForRow(root, item);
+        }
+    }
+
+    private void ApplyBarVisualForRow(FrameworkElement root, LeaderboardRowItem item)
+    {
+        if (root.FindName("CountBarFill") is not UIElement bar)
+        {
+            return;
+        }
+
+        CompositeTransform transform = UiMotion.EnsureCompositeTransform(bar);
+        if (_animateBarsOnOpen &&
+            UiMotion.IsEnabled &&
+            item.DrawCount > 0 &&
+            _animatedOpenRows.Add(item.Name))
+        {
+            int delayMs = Math.Min(
+                _openBarAnimIndex * UiMotion.LeaderboardBarStaggerStepMs,
+                UiMotion.LeaderboardBarMaxStaggerMs);
+            _openBarAnimIndex++;
+            UiMotion.AnimateTransformProperty(
+                bar,
+                transform,
+                "ScaleX",
+                to: 1.0,
+                durationMs: UiMotion.LeaderboardBarDurationMs,
+                from: 0.0,
+                delayMs: delayMs);
+        }
+        else
+        {
+            UiMotion.StopAnimation(bar, "Transform.ScaleX");
+            transform.ScaleX = 1.0;
+        }
     }
 
     private void UpdateEmptyIllustration()
@@ -151,7 +284,42 @@ public sealed partial class LeaderboardWindow : Window
             if (!_closed && result == ContentDialogResult.Primary)
             {
                 (LeaderboardItem[] refreshedItems, int refreshedTotal) = _onResetRequested();
-                BindData(refreshedItems, refreshedTotal);
+                if (UiMotion.IsEnabled)
+                {
+                    _animateBarsOnOpen = false;
+                    ResetButton.IsEnabled = false;
+                    AppTitleBar.Subtitle = "累计 0 次";
+
+                    int totalStudents = refreshedItems.Length;
+                    TotalDrawsText.SetValue(0);
+                    CoveredCountText.SetValue(0, $"/{totalStudents}");
+                    CoverageRateText.SetValue(0, "%");
+
+                    foreach (LeaderboardRowItem row in _rows)
+                    {
+                        if (row.DrawCount > 0 &&
+                            LeaderboardListView.ContainerFromItem(row) is ListViewItem container &&
+                            container.ContentTemplateRoot is FrameworkElement root &&
+                            root.FindName("CountBarFill") is UIElement bar)
+                        {
+                            CompositeTransform transform = UiMotion.EnsureCompositeTransform(bar);
+                            UiMotion.AnimateTransformProperty(
+                                bar,
+                                transform,
+                                "ScaleX",
+                                to: 0.0,
+                                durationMs: UiMotion.LeaderboardBarRetractDurationMs);
+                        }
+                    }
+
+                    await Task.Delay(UiMotion.LeaderboardBarRetractDurationMs);
+                    if (_closed)
+                    {
+                        return;
+                    }
+                }
+
+                BindData(refreshedItems, refreshedTotal, animateOpen: false);
             }
         }
         catch
