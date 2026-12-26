@@ -3,7 +3,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using RollCallApp.WinUI3.Setup;
 using RollCallCore;
@@ -18,6 +17,10 @@ internal sealed record UpdateReleaseInfo(
     string? InstallerDownloadUrl,
     string? PortableZipDownloadUrl,
     string? Sha256SumsUrl,
+    string? MirrorInstallerDownloadUrl,
+    string? MirrorPortableZipDownloadUrl,
+    string? MirrorSha256SumsUrl,
+    bool PreferMirror,
     bool IsNewer);
 
 internal sealed record UpdateCheckResult(
@@ -31,13 +34,16 @@ internal sealed record UpdateApplyResult(
     string? ErrorMessage);
 
 /// <summary>
-/// Non-intrusive GitHub Releases update checker and one-click updater supporting both
-/// Installed (SFX --update floating progress) and Portable ZIP (post-exit in-place swap) modes.
+/// Non-intrusive GitHub Releases update checker and one-click updater with automatic dual-route
+/// failover between the dedicated Cloudflare Worker mirror and direct GitHub Releases.
+/// Supports both Installed (SFX --update floating progress) and Portable ZIP (post-exit swap).
 /// </summary>
 internal static class AppUpdater
 {
     public const string RepoOwner = "qpm200";
     public const string RepoName = "RollCall";
+    public const string WorkerBaseUrl = "https://" + UpdateVersionHelper.OfficialMirrorHost;
+    public const string WorkerLatestApiUrl = WorkerBaseUrl + "/latest";
     public const string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
     public const string LatestReleaseWebUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases/latest";
     public const string InstallerAssetName = "RollCall-WinUI3-Setup-x64.exe";
@@ -47,7 +53,7 @@ internal static class AppUpdater
     private const int MaxRedirects = 6;
     private const long MaxDownloadBytes = 260L * 1024 * 1024;
 
-    private static readonly HttpClient ApiHttp = CreateClient(TimeSpan.FromSeconds(10));
+    private static readonly HttpClient ApiHttp = CreateClient(TimeSpan.FromSeconds(8));
     private static readonly HttpClient DownloadHttp = CreateClient(TimeSpan.FromMinutes(10));
 
     private static HttpClient CreateClient(TimeSpan timeout)
@@ -82,20 +88,34 @@ internal static class AppUpdater
 
     public static async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken ct)
     {
+        // 1. Try dedicated Cloudflare Worker first (edge-cached, avoids campus GitHub API rate limits)
+        UpdateReleaseInfo? workerRelease = await TryFetchReleaseJsonAsync(WorkerLatestApiUrl, preferMirror: true, ct)
+            .ConfigureAwait(false);
+        if (workerRelease is not null)
+        {
+            return new UpdateCheckResult(true, workerRelease, null);
+        }
+
+        if (ct.IsCancellationRequested)
+        {
+            return new UpdateCheckResult(false, null, "已取消");
+        }
+
+        // 2. Fallback to direct GitHub Releases API
         try
         {
             using HttpResponseMessage response = await ApiHttp.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                UpdateReleaseInfo? parsed = ParseReleaseApiJson(json);
+                UpdateReleaseInfo? parsed = ParseReleaseApiJson(json, preferMirror: false);
                 if (parsed is not null)
                 {
                     return new UpdateCheckResult(true, parsed, null);
                 }
             }
 
-            // Campus shared IP rate limit (403/429) or API glitch -> fallback to web redirect Location header
+            // 3. GitHub API rate-limit fallback via web redirect Location header
             if (response.StatusCode is HttpStatusCode.Forbidden or (HttpStatusCode)429)
             {
                 UpdateReleaseInfo? redirectInfo = await TryCheckViaWebRedirectAsync(ct).ConfigureAwait(false);
@@ -113,15 +133,39 @@ internal static class AppUpdater
         }
         catch (TaskCanceledException)
         {
-            return new UpdateCheckResult(false, null, "连接 GitHub 超时，请稍后重试或前往浏览器查看");
+            return new UpdateCheckResult(false, null, "连接更新服务器超时，请稍后重试或前往浏览器查看");
         }
         catch
         {
-            return new UpdateCheckResult(false, null, "无法连接到 GitHub，请检查网络或前往浏览器查看");
+            return new UpdateCheckResult(false, null, "无法连接更新服务器，请检查网络或前往浏览器查看");
         }
     }
 
-    private static UpdateReleaseInfo? ParseReleaseApiJson(string json)
+    private static async Task<UpdateReleaseInfo?> TryFetchReleaseJsonAsync(
+        string url,
+        bool preferMirror,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using HttpResponseMessage response = await ApiHttp.GetAsync(url, linkedCts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            string json = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
+            return ParseReleaseApiJson(json, preferMirror);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static UpdateReleaseInfo? ParseReleaseApiJson(string json, bool preferMirror)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement root = doc.RootElement;
@@ -188,15 +232,30 @@ internal static class AppUpdater
             }
         }
 
-        bool isNewer = UpdateVersionHelper.IsNewerVersion(InstallerEngine.AppVersion, tagName);
+        string normTag = UpdateVersionHelper.NormalizeTag(tagName);
+        string? mirrorInstaller = string.IsNullOrWhiteSpace(installerUrl)
+            ? null
+            : UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tagName, InstallerAssetName);
+        string? mirrorPortable = string.IsNullOrWhiteSpace(portableUrl)
+            ? null
+            : UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tagName, PortableZipAssetName);
+        string? mirrorSha = string.IsNullOrWhiteSpace(shaUrl)
+            ? null
+            : UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tagName, Sha256SumsAssetName);
+
+        bool isNewer = UpdateVersionHelper.IsNewerVersion(InstallerEngine.AppVersion, normTag);
         return new UpdateReleaseInfo(
-            UpdateVersionHelper.NormalizeTag(tagName),
+            normTag,
             title,
             body,
             htmlUrl,
             installerUrl,
             portableUrl,
             shaUrl,
+            string.IsNullOrEmpty(mirrorInstaller) ? null : mirrorInstaller,
+            string.IsNullOrEmpty(mirrorPortable) ? null : mirrorPortable,
+            string.IsNullOrEmpty(mirrorSha) ? null : mirrorSha,
+            preferMirror,
             isNewer);
     }
 
@@ -226,6 +285,10 @@ internal static class AppUpdater
                             $"{dlBase}/{InstallerAssetName}",
                             $"{dlBase}/{PortableZipAssetName}",
                             $"{dlBase}/{Sha256SumsAssetName}",
+                            UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tag, InstallerAssetName),
+                            UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tag, PortableZipAssetName),
+                            UpdateVersionHelper.BuildWorkerDownloadUrl(WorkerBaseUrl, tag, Sha256SumsAssetName),
+                            PreferMirror: false,
                             isNewer);
                     }
                 }
@@ -247,17 +310,25 @@ internal static class AppUpdater
         bool portableWritable = !installedMode && InstallerEngine.CanWriteToDirectory(AppContext.BaseDirectory);
         bool useInstaller = installedMode || !portableWritable;
 
-        string? downloadUrl = useInstaller ? release.InstallerDownloadUrl : release.PortableZipDownloadUrl;
         string assetName = useInstaller ? InstallerAssetName : PortableZipAssetName;
+        string? directUrl = useInstaller ? release.InstallerDownloadUrl : release.PortableZipDownloadUrl;
+        string? mirrorUrl = useInstaller ? release.MirrorInstallerDownloadUrl : release.MirrorPortableZipDownloadUrl;
 
-        if (string.IsNullOrWhiteSpace(downloadUrl))
+        var downloadCandidates = new List<(string Url, string RouteLabel)>(2);
+        if (release.PreferMirror)
         {
-            return new UpdateApplyResult(false, false, $"该版本未找到对应更新包 ({assetName})，请前往浏览器下载。");
+            if (!string.IsNullOrWhiteSpace(mirrorUrl)) downloadCandidates.Add((mirrorUrl, "加速线路"));
+            if (!string.IsNullOrWhiteSpace(directUrl)) downloadCandidates.Add((directUrl, "GitHub 直连"));
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(directUrl)) downloadCandidates.Add((directUrl, "GitHub 直连"));
+            if (!string.IsNullOrWhiteSpace(mirrorUrl)) downloadCandidates.Add((mirrorUrl, "加速线路"));
         }
 
-        if (!UpdateVersionHelper.IsTrustedUpdateDownloadUrl(downloadUrl))
+        if (downloadCandidates.Count == 0)
         {
-            return new UpdateApplyResult(false, false, "更新包链接不在受信任的 GitHub 域名范围内，已中止。");
+            return new UpdateApplyResult(false, false, $"该版本未找到对应更新包 ({assetName})，请前往浏览器下载。");
         }
 
         string workDir = Path.Combine(Path.GetTempPath(), "RollCallUpdate", Guid.NewGuid().ToString("N"));
@@ -266,21 +337,54 @@ internal static class AppUpdater
 
         try
         {
-            // Optional SHA256SUMS.txt lookup (strictly verified whenever published in the release)
-            Dictionary<string, string>? expectedHashes = null;
-            if (!string.IsNullOrWhiteSpace(release.Sha256SumsUrl) &&
-                UpdateVersionHelper.IsTrustedUpdateDownloadUrl(release.Sha256SumsUrl))
+            // Fetch SHA256SUMS.txt (prefer official GitHub when reachable for cross-verification, else Worker mirror)
+            progress?.Report((0.02, "正在获取校验信息…"));
+            Dictionary<string, string>? expectedHashes = await TryFetchSha256SumsWithFallbackAsync(release, ct)
+                .ConfigureAwait(false);
+
+            bool dlOk = false;
+            string? lastErr = null;
+            for (int i = 0; i < downloadCandidates.Count; i++)
             {
-                progress?.Report((0.02, "正在获取校验信息…"));
-                expectedHashes = await TryFetchSha256SumsAsync(release.Sha256SumsUrl, ct).ConfigureAwait(false);
+                (string candidateUrl, string routeLabel) = downloadCandidates[i];
+                if (!UpdateVersionHelper.IsTrustedUpdateDownloadUrl(candidateUrl))
+                {
+                    lastErr = "更新包链接不在受信任域名范围内";
+                    continue;
+                }
+
+                progress?.Report((0.05, i == 0
+                    ? $"正在通过{routeLabel}下载更新…"
+                    : $"主线路不可用，正在切换至{routeLabel}…"));
+
+                try
+                {
+                    (bool ok, string? err) = await DownloadTrustedFileAsync(candidateUrl, localAssetPath, progress, ct)
+                        .ConfigureAwait(false);
+                    if (ok)
+                    {
+                        dlOk = true;
+                        break;
+                    }
+
+                    lastErr = err;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
+
+                try { if (File.Exists(localAssetPath)) File.Delete(localAssetPath); } catch { }
             }
 
-            progress?.Report((0.05, "正在连接下载服务器…"));
-            (bool dlOk, string? dlErr) = await DownloadTrustedFileAsync(downloadUrl, localAssetPath, progress, ct).ConfigureAwait(false);
             if (!dlOk)
             {
                 TryDeleteDirectory(workDir);
-                return new UpdateApplyResult(false, false, dlErr ?? "下载失败");
+                return new UpdateApplyResult(false, false, lastErr ?? "下载失败，请稍后重试或前往浏览器下载。");
             }
 
             if (expectedHashes is not null && expectedHashes.TryGetValue(assetName, out string? expectedSha256))
@@ -357,17 +461,44 @@ internal static class AppUpdater
         }
     }
 
+    private static async Task<Dictionary<string, string>?> TryFetchSha256SumsWithFallbackAsync(
+        UpdateReleaseInfo release,
+        CancellationToken ct)
+    {
+        string?[] urls = release.PreferMirror
+            ? [release.MirrorSha256SumsUrl, release.Sha256SumsUrl]
+            : [release.Sha256SumsUrl, release.MirrorSha256SumsUrl];
+
+        foreach (string? url in urls)
+        {
+            if (string.IsNullOrWhiteSpace(url) || !UpdateVersionHelper.IsTrustedUpdateDownloadUrl(url))
+            {
+                continue;
+            }
+
+            Dictionary<string, string>? parsed = await TryFetchSha256SumsAsync(url, ct).ConfigureAwait(false);
+            if (parsed is not null)
+            {
+                return parsed;
+            }
+        }
+
+        return null;
+    }
+
     private static async Task<Dictionary<string, string>?> TryFetchSha256SumsAsync(string url, CancellationToken ct)
     {
         try
         {
-            using HttpResponseMessage? response = await SendTrustedGetAsync(ApiHttp, url, ct).ConfigureAwait(false);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using HttpResponseMessage? response = await SendTrustedGetAsync(ApiHttp, url, linkedCts.Token).ConfigureAwait(false);
             if (response is null || !response.IsSuccessStatusCode)
             {
                 return null;
             }
 
-            string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            string text = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
             Dictionary<string, string> parsed = UpdateVersionHelper.ParseSha256Sums(text);
             return parsed.Count > 0 ? parsed : null;
         }

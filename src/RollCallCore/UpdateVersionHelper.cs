@@ -164,6 +164,20 @@ namespace RollCallCore
             return result;
         }
 
+        public const string OfficialMirrorHost = "rollcall-updater.qqmammampp.workers.dev";
+
+        public static string BuildWorkerDownloadUrl(string workerBaseUrl, string tag, string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(workerBaseUrl) ||
+                string.IsNullOrWhiteSpace(tag) ||
+                string.IsNullOrWhiteSpace(fileName))
+            {
+                return string.Empty;
+            }
+
+            return workerBaseUrl.Trim().TrimEnd('/') + "/download/" + tag.Trim() + "/" + fileName.Trim();
+        }
+
         public static bool IsTrustedUpdateDownloadUrl(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
@@ -183,7 +197,8 @@ namespace RollCallCore
             }
 
             string host = uri.Host ?? string.Empty;
-            if (string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            if (string.Equals(host, OfficialMirrorHost, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(host, "api.github.com", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase))

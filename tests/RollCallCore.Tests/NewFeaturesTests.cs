@@ -361,12 +361,19 @@ namespace RollCallCore.Tests
             Assert.Equal(hashA, parsed["RollCall-WinUI3-Setup-x64.exe"]);
             Assert.Equal(hashB.ToLowerInvariant(), parsed["RollCall-winui3-win-x64-self-contained.zip"]);
 
+            Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://rollcall-updater.qqmammampp.workers.dev/download/v3.6.1/RollCall-WinUI3-Setup-x64.exe"));
             Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://github.com/qpm200/RollCall/releases/download/v3.6.0/RollCall-WinUI3-Setup-x64.exe"));
             Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/foo"));
             Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://release-assets.githubusercontent.com/bar"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://evil.workers.dev/download/v3.6.1/setup.exe"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://rollcall-updater.qqmammampp.workers.dev.evil.com/setup.exe"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("http://rollcall-updater.qqmammampp.workers.dev/latest"));
             Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("http://github.com/qpm200/RollCall/releases/latest"));
             Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://evil-github.com.attacker.example/setup.exe"));
             Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("file:///C:/temp/setup.exe"));
+            Assert.Equal(
+                "https://rollcall-updater.qqmammampp.workers.dev/download/v3.6.1/SHA256SUMS.txt",
+                UpdateVersionHelper.BuildWorkerDownloadUrl("https://rollcall-updater.qqmammampp.workers.dev/", "v3.6.1", "SHA256SUMS.txt"));
         }
     }
 }
