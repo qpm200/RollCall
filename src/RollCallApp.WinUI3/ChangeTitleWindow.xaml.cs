@@ -22,7 +22,9 @@ public sealed partial class ChangeTitleWindow : Window
         _defaultTitle = defaultTitle;
 
         InitializeComponent();
-        WindowHelper.TryApplySystemBackdrop(this);
+
+        var app = (App)Application.Current;
+        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
             this,
@@ -34,7 +36,6 @@ public sealed partial class ChangeTitleWindow : Window
             modal: true,
             tallTitleBar: false);
 
-        var app = (App)Application.Current;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
 
         TitleTextBox.Text = currentTitle;
@@ -45,6 +46,7 @@ public sealed partial class ChangeTitleWindow : Window
         };
 
         app.ThemeChanged += OnAppThemeChanged;
+        app.BackdropMaterialChanged += OnBackdropMaterialChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_resultSet)
@@ -71,6 +73,14 @@ public sealed partial class ChangeTitleWindow : Window
     private void OnAppThemeChanged(ElementTheme theme)
     {
         WindowHelper.ApplyTheme(this, RootGrid, theme);
+    }
+
+    private void OnBackdropMaterialChanged(AppBackdropMaterial material)
+    {
+        if (!_resultSet)
+        {
+            WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: false);
+        }
     }
 
     private void OnTitleTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
@@ -118,7 +128,9 @@ public sealed partial class ChangeTitleWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
-        ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
+        var app = (App)Application.Current;
+        app.ThemeChanged -= OnAppThemeChanged;
+        app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
         Complete(null);
         try
         {

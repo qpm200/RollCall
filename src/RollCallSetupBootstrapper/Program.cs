@@ -54,11 +54,26 @@ namespace RollCallSetupBootstrapper
                         return 3;
                     }
 
+                    string updateArg = string.Empty;
+                    for (int i = 0; i + 1 < args.Length; i++)
+                    {
+                        if (string.Equals(args[i], "--update", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string rawDir = (args[i + 1] ?? string.Empty).Trim().TrimEnd('\\', '/');
+                            if (rawDir.Length > 0 && rawDir.IndexOf('"') < 0)
+                            {
+                                updateArg = " --update \"" + rawDir + "\"";
+                            }
+
+                            break;
+                        }
+                    }
+
                     string normalizedRoot = secureStagingRoot.TrimEnd('\\');
                     var psi = new ProcessStartInfo
                     {
                         FileName = setupExe,
-                        Arguments = "--setup --payload \"" + normalizedRoot + "\"",
+                        Arguments = "--setup --payload \"" + normalizedRoot + "\"" + updateArg,
                         WorkingDirectory = normalizedRoot,
                         UseShellExecute = false
                     };

@@ -54,24 +54,12 @@ internal static class WindowHelper
 
     private const int SwRestore = 9;
 
-    public static void TryApplySystemBackdrop(Window window)
+    public static void TryApplySystemBackdrop(
+        Window window,
+        AppBackdropMaterial material = AppBackdropMaterial.Mica,
+        bool keepActiveWhenUnfocused = false)
     {
-        try
-        {
-            if (MicaController.IsSupported())
-            {
-                window.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
-                return;
-            }
-
-            if (DesktopAcrylicController.IsSupported())
-            {
-                window.SystemBackdrop = new DesktopAcrylicBackdrop();
-            }
-        }
-        catch
-        {
-        }
+        BackdropManager.ApplyToWindow(window, material, keepActiveWhenUnfocused);
     }
 
     public static double GetScaleFactor(Window window)

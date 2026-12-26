@@ -116,7 +116,19 @@
                         TitleBar.IsDragRegion="False"
                         ToolTipService.ToolTip="更多选项"
                         AutomationProperties.Name="更多选项">
-                        <FontIcon Glyph="&#xE712;" FontSize="16" />
+                        <Grid Width="32" Height="32">
+                            <FontIcon Glyph="&#xE712;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Ellipse
+                                x:Name="UpdateBadgeDot"
+                                Width="7"
+                                Height="7"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,5,5,0"
+                                Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False" />
+                        </Grid>
                     </Button>
                 </StackPanel>
             </TitleBar.RightHeader>

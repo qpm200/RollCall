@@ -79,6 +79,8 @@ public sealed partial class MainWindow : Window
     private readonly List<DateTime> _developerTapTimestampsUtc = [];
     private DispatcherTimer? _developerHoldTimer;
     private DispatcherTimer? _easterEggScheduleTimer;
+    private UpdateReleaseInfo? _availableUpdate;
+    private CancellationTokenSource? _updateCheckCts;
 
     internal MainWindow(
         IRollCallService rollService,
@@ -99,6 +101,7 @@ public sealed partial class MainWindow : Window
         _weightStateFilePath = RosterPathResolver.ResolveInitialWeightStatePath(_rosterFilePath);
         _fontMetricsFilePath = RosterPathResolver.ResolveFontMetricsPath();
 
+        var app = (App)Application.Current;
         if (initialSettings is not null)
         {
             _alwaysOnTop = initialSettings.AlwaysOnTop;
@@ -106,11 +109,11 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            _reelAnimationEnabled = ((App)Application.Current).AnimationsUserPreference;
+            _reelAnimationEnabled = app.AnimationsUserPreference;
         }
 
         InitializeComponent();
-        WindowHelper.TryApplySystemBackdrop(this);
+        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: true);
 
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         _rollingButtonForeground = new SolidColorBrush(Colors.White);
@@ -152,8 +155,8 @@ public sealed partial class MainWindow : Window
         ReelPresenter.DeveloperChoreographyCompleted += OnDeveloperChoreographyCompleted;
         ReelPresenter.DeveloperRollBackCompleted += OnDeveloperRollBackCompleted;
 
-        var app = (App)Application.Current;
         app.ThemeChanged += OnAppThemeChanged;
+        app.BackdropMaterialChanged += OnAppBackdropMaterialChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
         UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
@@ -178,6 +181,12 @@ public sealed partial class MainWindow : Window
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
         Closed += OnWindowClosed;
+
+        // 仅在常规启动（非截图预览模式）下静默延迟检查更新，断网或超时不打扰上课
+        if (initialSettings is not null)
+        {
+            _ = RunSilentStartupUpdateCheckAsync();
+        }
     }
 
     private bool ShouldUseReelAnimation =>
@@ -214,6 +223,7 @@ public sealed partial class MainWindow : Window
         app.Settings.AnimationsEnabled = _reelAnimationEnabled;
         app.Settings.CustomTitle = string.IsNullOrWhiteSpace(Title) ? DefaultWindowTitle : Title.Trim();
         app.Settings.SetElementTheme(app.CurrentTheme);
+        app.Settings.SetBackdropMaterial(app.CurrentBackdropMaterial);
 
         if (includeWindowPosition)
         {
@@ -374,6 +384,41 @@ public sealed partial class MainWindow : Window
         themeSub.Items.Add(lightItem);
         themeSub.Items.Add(darkItem);
 
+        var backdropSub = new MenuFlyoutSubItem
+        {
+            Text = "背景材质",
+            Icon = new FontIcon { Glyph = "\uE81E" }
+        };
+
+        var micaItem = new RadioMenuFlyoutItem { Text = "云母（默认）", GroupName = "Backdrop", Tag = AppBackdropMaterial.Mica };
+        var acrylicItem = new RadioMenuFlyoutItem { Text = "亚克力毛玻璃", GroupName = "Backdrop", Tag = AppBackdropMaterial.Acrylic };
+        var acrylicThinItem = new RadioMenuFlyoutItem { Text = "轻薄毛玻璃", GroupName = "Backdrop", Tag = AppBackdropMaterial.AcrylicThin };
+
+        micaItem.Click += OnBackdropMaterialMenuItemClick;
+        acrylicItem.Click += OnBackdropMaterialMenuItemClick;
+        acrylicThinItem.Click += OnBackdropMaterialMenuItemClick;
+
+        backdropSub.Items.Add(micaItem);
+        backdropSub.Items.Add(acrylicItem);
+        backdropSub.Items.Add(acrylicThinItem);
+
+        var newUpdateItem = new MenuFlyoutItem
+        {
+            Text = "发现新版本",
+            Icon = new FontIcon { Glyph = "\uE896" },
+            Visibility = Visibility.Collapsed
+        };
+        newUpdateItem.Click += OnNewUpdateBannerClick;
+
+        var newUpdateSep = new MenuFlyoutSeparator { Visibility = Visibility.Collapsed };
+
+        var checkUpdateItem = new MenuFlyoutItem
+        {
+            Text = $"检查更新... (v{InstallerEngine.AppVersion})",
+            Icon = new FontIcon { Glyph = "\uE777" }
+        };
+        checkUpdateItem.Click += OnCheckUpdateClick;
+
         var homepageItem = new MenuFlyoutItem
         {
             Text = "作者 GitHub",
@@ -381,6 +426,8 @@ public sealed partial class MainWindow : Window
         };
         homepageItem.Click += OnHomepageClick;
 
+        menu.Items.Add(newUpdateItem);
+        menu.Items.Add(newUpdateSep);
         menu.Items.Add(manageItem);
         menu.Items.Add(leaderboardItem);
         menu.Items.Add(changeTitleItem);
@@ -390,21 +437,41 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(autoHideItem);
         menu.Items.Add(reelAnimItem);
         menu.Items.Add(themeSub);
+        menu.Items.Add(backdropSub);
         menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(checkUpdateItem);
         menu.Items.Add(homepageItem);
 
         menu.Opening += (_, _) =>
         {
             _edgeAutoHide.Pause();
+            if (_availableUpdate is not null)
+            {
+                newUpdateItem.Text = $"发现新版本 {_availableUpdate.TagName}";
+                newUpdateItem.Visibility = Visibility.Visible;
+                newUpdateSep.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                newUpdateItem.Visibility = Visibility.Collapsed;
+                newUpdateSep.Visibility = Visibility.Collapsed;
+            }
+
             autoExcludeItem.IsChecked = IsDrawAndExcludeEnabled();
             pinItem.IsChecked = _alwaysOnTop;
             autoHideItem.IsChecked = _edgeAutoHide.IsEnabled;
             reelAnimItem.IsChecked = _reelAnimationEnabled;
 
-            ElementTheme current = ((App)Application.Current).CurrentTheme;
+            var app = (App)Application.Current;
+            ElementTheme current = app.CurrentTheme;
             followSystem.IsChecked = current == ElementTheme.Default;
             lightItem.IsChecked = current == ElementTheme.Light;
             darkItem.IsChecked = current == ElementTheme.Dark;
+
+            AppBackdropMaterial currentBackdrop = app.CurrentBackdropMaterial;
+            micaItem.IsChecked = currentBackdrop == AppBackdropMaterial.Mica;
+            acrylicItem.IsChecked = currentBackdrop == AppBackdropMaterial.Acrylic;
+            acrylicThinItem.IsChecked = currentBackdrop == AppBackdropMaterial.AcrylicThin;
         };
 
         menu.Closed += (_, _) =>
@@ -435,6 +502,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnAppBackdropMaterialChanged(AppBackdropMaterial material)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: true);
+        ApplyBackdropSurfaceStyling();
+    }
+
     private void UpdateThemeAwareVisuals()
     {
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
@@ -452,7 +530,40 @@ public sealed partial class MainWindow : Window
         {
         }
 
+        ApplyBackdropSurfaceStyling();
         UpdateAutoExcludeModeVisual();
+    }
+
+    private void ApplyBackdropSurfaceStyling()
+    {
+        AppBackdropMaterial material = ((App)Application.Current).CurrentBackdropMaterial;
+        if (!BackdropManager.IsAcrylicMaterial(material))
+        {
+            NameCardBorder.ClearValue(Border.BackgroundProperty);
+            NameCardBorder.ClearValue(Border.BorderBrushProperty);
+            return;
+        }
+
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+        bool isThin = material == AppBackdropMaterial.AcrylicThin;
+
+        Color bgColor = (isDark, isThin) switch
+        {
+            (true, true) => Color.FromArgb(56, 18, 20, 26),
+            (true, false) => Color.FromArgb(78, 24, 26, 32),
+            (false, true) => Color.FromArgb(76, 255, 255, 255),
+            (false, false) => Color.FromArgb(112, 255, 255, 255)
+        };
+        Color borderColor = (isDark, isThin) switch
+        {
+            (true, true) => Color.FromArgb(52, 255, 255, 255),
+            (true, false) => Color.FromArgb(38, 255, 255, 255),
+            (false, true) => Color.FromArgb(115, 255, 255, 255),
+            (false, false) => Color.FromArgb(95, 255, 255, 255)
+        };
+
+        NameCardBorder.Background = new SolidColorBrush(bgColor);
+        NameCardBorder.BorderBrush = new SolidColorBrush(borderColor);
     }
 
     private void OnThemeMenuItemClick(object sender, RoutedEventArgs e)
@@ -460,6 +571,15 @@ public sealed partial class MainWindow : Window
         if (sender is MenuFlyoutItem { Tag: ElementTheme theme })
         {
             ((App)Application.Current).SetTheme(theme);
+            SaveAppSettings();
+        }
+    }
+
+    private void OnBackdropMaterialMenuItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: AppBackdropMaterial material })
+        {
+            ((App)Application.Current).SetBackdropMaterial(material);
             SaveAppSettings();
         }
     }
@@ -1904,9 +2024,418 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // =========================================================================
+    // Non-Intrusive Update Check & One-Click Update
+    // =========================================================================
+
+    private async Task RunSilentStartupUpdateCheckAsync()
+    {
+        var cts = new CancellationTokenSource();
+        _updateCheckCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(4.5), cts.Token);
+            if (_isClosed)
+            {
+                return;
+            }
+
+            UpdateCheckResult result = await AppUpdater.CheckForUpdatesAsync(cts.Token);
+            if (_isClosed || !result.Success || result.Release is null)
+            {
+                return;
+            }
+
+            var app = (App)Application.Current;
+            app.Settings.LastUpdateCheckUtc = DateTime.UtcNow;
+
+            if (!result.Release.IsNewer)
+            {
+                return;
+            }
+
+            string ignored = app.Settings.IgnoredUpdateVersion ?? string.Empty;
+            if (string.Equals(ignored.Trim(), result.Release.TagName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
+
+                _availableUpdate = result.Release;
+                UpdateBadgeDot.Visibility = Visibility.Visible;
+                ToolTipService.SetToolTip(MoreButton, $"更多选项 · 发现新版本 {result.Release.TagName}");
+            });
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnNewUpdateBannerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_availableUpdate is not null)
+            {
+                await ShowUpdateReleaseDialogAsync(_availableUpdate);
+            }
+            else
+            {
+                await CheckForUpdatesInteractiveAsync();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await CheckForUpdatesInteractiveAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task CheckForUpdatesInteractiveAsync()
+    {
+        if (_isSecondaryWindowOpen || _isClosed || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        CancelActiveAnimationAndFinalize();
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+
+        UpdateCheckResult? checkResult = null;
+        try
+        {
+            using var checkCts = new CancellationTokenSource();
+            var checkingPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            checkingPanel.Children.Add(new ProgressRing { IsActive = true, Width = 22, Height = 22 });
+            checkingPanel.Children.Add(new TextBlock
+            {
+                Text = $"正在检查更新（当前 v{InstallerEngine.AppVersion}）…",
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var checkingDialog = new ContentDialog
+            {
+                Title = "检查更新",
+                Content = checkingPanel,
+                CloseButtonText = "取消",
+                XamlRoot = RootGrid.XamlRoot
+            };
+            checkingDialog.Closing += (_, _) => { try { checkCts.Cancel(); } catch { } };
+
+            Task<UpdateCheckResult> checkTask = AppUpdater.CheckForUpdatesAsync(checkCts.Token);
+            Task showTask = checkingDialog.ShowAsync().AsTask();
+            Task completed = await Task.WhenAny(checkTask, showTask);
+            if (completed == checkTask)
+            {
+                checkResult = await checkTask;
+                try { checkingDialog.Hide(); } catch { }
+                try { await showTask; } catch { }
+            }
+            else
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+
+        if (_isClosed || checkResult is null)
+        {
+            return;
+        }
+
+        if (!checkResult.Success || checkResult.Release is null)
+        {
+            await ShowSimpleUpdateNoticeAsync(
+                "检查更新失败",
+                checkResult.ErrorMessage ?? "无法连接到 GitHub，请稍后重试。",
+                AppUpdater.LatestReleaseWebUrl);
+            return;
+        }
+
+        if (!checkResult.Release.IsNewer)
+        {
+            _availableUpdate = null;
+            UpdateBadgeDot.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(MoreButton, "更多选项");
+            await ShowSimpleUpdateNoticeAsync(
+                "已是最新版本",
+                $"当前版本 v{InstallerEngine.AppVersion} 已经是最新正式版（最新：{checkResult.Release.TagName}）。",
+                checkResult.Release.HtmlUrl);
+            return;
+        }
+
+        _availableUpdate = checkResult.Release;
+        UpdateBadgeDot.Visibility = Visibility.Visible;
+        ToolTipService.SetToolTip(MoreButton, $"更多选项 · 发现新版本 {checkResult.Release.TagName}");
+        await ShowUpdateReleaseDialogAsync(checkResult.Release);
+    }
+
+    private async Task ShowSimpleUpdateNoticeAsync(string title, string message, string releaseUrl)
+    {
+        if (_isSecondaryWindowOpen || _isClosed || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = message,
+                SecondaryButtonText = "前往 GitHub",
+                CloseButtonText = "知道了",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot
+            };
+            ContentDialogResult res = await dialog.ShowAsync();
+            if (res == ContentDialogResult.Secondary)
+            {
+                OpenExternalUrl(releaseUrl);
+            }
+        }
+        finally
+        {
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
+    private async Task ShowUpdateReleaseDialogAsync(UpdateReleaseInfo release)
+    {
+        if (_isSecondaryWindowOpen || _isClosed || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        CancelActiveAnimationAndFinalize();
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+
+        CancellationTokenSource? downloadCts = null;
+        bool isDownloading = false;
+        bool exitForUpdate = false;
+
+        try
+        {
+            string modeLabel = AppUpdater.IsInstalledDeployment() ? "安装版原地更新" : "绿色版原地更新";
+            var contentStack = new StackPanel { Spacing = 10, MinWidth = 340 };
+
+            contentStack.Children.Add(new TextBlock
+            {
+                Text = $"当前版本：v{InstallerEngine.AppVersion}  →  最新版本：{release.TagName}（{modeLabel}）",
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            string notesText = string.IsNullOrWhiteSpace(release.ReleaseNotes)
+                ? "点击「立即更新」将自动下载并保留当前名单、点名记录与个性化设置。"
+                : release.ReleaseNotes.Length > 700
+                    ? release.ReleaseNotes[..700] + "\n…"
+                    : release.ReleaseNotes;
+
+            var notesViewer = new ScrollViewer
+            {
+                MaxHeight = 148,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new TextBlock
+                {
+                    Text = notesText,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12,
+                    Opacity = 0.85
+                }
+            };
+            contentStack.Children.Add(new Border
+            {
+                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+                Child = notesViewer
+            });
+
+            var progressPanel = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+            var progressStatusText = new TextBlock { Text = "准备下载…", FontSize = 12 };
+            var progressBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 4 };
+            progressPanel.Children.Add(progressStatusText);
+            progressPanel.Children.Add(progressBar);
+            contentStack.Children.Add(progressPanel);
+
+            var ignoreCheck = new CheckBox
+            {
+                Content = $"忽略 {release.TagName}，下次不再提醒",
+                FontSize = 12
+            };
+            contentStack.Children.Add(ignoreCheck);
+
+            var dialog = new ContentDialog
+            {
+                Title = $"发现新版本 {release.TagName}",
+                Content = contentStack,
+                PrimaryButtonText = "立即更新",
+                SecondaryButtonText = "浏览器下载",
+                CloseButtonText = "稍后再说",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot
+            };
+
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                args.Cancel = true;
+                if (isDownloading)
+                {
+                    return;
+                }
+
+                isDownloading = true;
+                dialog.IsPrimaryButtonEnabled = false;
+                dialog.IsSecondaryButtonEnabled = false;
+                dialog.CloseButtonText = "取消下载";
+                ignoreCheck.IsEnabled = false;
+                progressPanel.Visibility = Visibility.Visible;
+                progressBar.Value = 4;
+                progressStatusText.Text = "正在连接 GitHub…";
+
+                downloadCts = new CancellationTokenSource();
+                var progressReporter = new Progress<(double Fraction, string Status)>(p =>
+                {
+                    if (!_isClosed)
+                    {
+                        progressBar.Value = Math.Clamp(p.Fraction * 100.0, 0.0, 100.0);
+                        progressStatusText.Text = p.Status;
+                    }
+                });
+
+                _ = Task.Run(async () =>
+                {
+                    UpdateApplyResult applyRes = await AppUpdater.DownloadAndApplyUpdateAsync(
+                        release,
+                        progressReporter,
+                        downloadCts.Token).ConfigureAwait(false);
+
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        isDownloading = false;
+                        if (applyRes.Success && applyRes.ShouldExitApp)
+                        {
+                            exitForUpdate = true;
+                            try { dialog.Hide(); } catch { }
+                            return;
+                        }
+
+                        if (!_isClosed)
+                        {
+                            progressStatusText.Text = applyRes.ErrorMessage ?? "更新失败";
+                            dialog.PrimaryButtonText = "重试更新";
+                            dialog.IsPrimaryButtonEnabled = true;
+                            dialog.IsSecondaryButtonEnabled = true;
+                            dialog.CloseButtonText = "关闭";
+                            ignoreCheck.IsEnabled = true;
+                        }
+                    });
+                });
+            };
+
+            dialog.Closing += (_, _) =>
+            {
+                if (isDownloading)
+                {
+                    try { downloadCts?.Cancel(); } catch { }
+                }
+            };
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (exitForUpdate)
+            {
+                SaveAppSettings(includeWindowPosition: true);
+                SaveWeightStateWithFallback();
+                Application.Current.Exit();
+                return;
+            }
+
+            if (result == ContentDialogResult.Secondary)
+            {
+                OpenExternalUrl(release.HtmlUrl);
+            }
+            else if (ignoreCheck.IsChecked == true && Application.Current is App app)
+            {
+                app.Settings.IgnoredUpdateVersion = release.TagName;
+                SaveAppSettings();
+                _availableUpdate = null;
+                UpdateBadgeDot.Visibility = Visibility.Collapsed;
+                ToolTipService.SetToolTip(MoreButton, "更多选项");
+            }
+        }
+        finally
+        {
+            downloadCts?.Dispose();
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+        }
+    }
+
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        try { _updateCheckCts?.Cancel(); } catch { }
+        try { _updateCheckCts?.Dispose(); } catch { }
+        _updateCheckCts = null;
         SaveAppSettings(includeWindowPosition: true);
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
@@ -1922,7 +2451,9 @@ public sealed partial class MainWindow : Window
         _activeChildWindow = null;
         _edgeAutoHide.Dispose();
         _rollService.NameChanged -= OnNameChangedFromCore;
-        ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
+        var app = (App)Application.Current;
+        app.ThemeChanged -= OnAppThemeChanged;
+        app.BackdropMaterialChanged -= OnAppBackdropMaterialChanged;
         _rollService.CancelRolling();
     }
 

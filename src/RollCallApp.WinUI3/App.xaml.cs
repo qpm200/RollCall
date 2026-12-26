@@ -18,12 +18,15 @@ public partial class App : Application
 
     public ElementTheme CurrentTheme { get; private set; } = ElementTheme.Default;
 
+    public AppBackdropMaterial CurrentBackdropMaterial { get; private set; } = AppBackdropMaterial.Mica;
+
     public bool AnimationsUserPreference { get; private set; } = true;
 
     public bool IsAnimationsEnabled =>
         AnimationsUserPreference && Controls.SlotReelPresenter.IsSystemAnimationsEnabled();
 
     public event Action<ElementTheme>? ThemeChanged;
+    public event Action<AppBackdropMaterial>? BackdropMaterialChanged;
 
     public App()
     {
@@ -35,6 +38,13 @@ public partial class App : Application
         CurrentTheme = theme;
         Settings.SetElementTheme(theme);
         ThemeChanged?.Invoke(theme);
+    }
+
+    public void SetBackdropMaterial(AppBackdropMaterial material)
+    {
+        CurrentBackdropMaterial = material;
+        Settings.SetBackdropMaterial(material);
+        BackdropMaterialChanged?.Invoke(material);
     }
 
     public void SetAnimationsUserPreference(bool enabled)
@@ -59,6 +69,7 @@ public partial class App : Application
         string? captureDir = null;
         string? rosterPath = null;
         string? payloadDir = null;
+        string? updateTargetDir = null;
         string? smokeDir = null;
         bool captureMode = false;
         bool setupMode = false;
@@ -87,6 +98,11 @@ public partial class App : Application
             else if (string.Equals(cliArgs[i], "--payload", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
             {
                 payloadDir = cliArgs[++i];
+            }
+            else if (string.Equals(cliArgs[i], "--update", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+            {
+                setupMode = true;
+                updateTargetDir = cliArgs[++i];
             }
             else if (string.Equals(cliArgs[i], "--uninstall", StringComparison.OrdinalIgnoreCase))
             {
@@ -131,7 +147,19 @@ public partial class App : Application
                 sanitizedPayload = null;
             }
 
-            if (!InstallerEngine.IsRunningAsAdministrator() && !elevatedRetry)
+            string? sanitizedUpdateTarget = string.IsNullOrWhiteSpace(updateTargetDir)
+                ? null
+                : updateTargetDir.TrimEnd('\\', '/');
+            if (sanitizedUpdateTarget is not null && sanitizedUpdateTarget.Contains('"'))
+            {
+                sanitizedUpdateTarget = null;
+            }
+
+            bool needsElevation = uninstallMode ||
+                string.IsNullOrWhiteSpace(sanitizedUpdateTarget) ||
+                !InstallerEngine.CanWriteToDirectory(sanitizedUpdateTarget);
+
+            if (needsElevation && !InstallerEngine.IsRunningAsAdministrator() && !elevatedRetry)
             {
                 string relaunchArgs;
                 if (uninstallMode)
@@ -140,9 +168,19 @@ public partial class App : Application
                 }
                 else
                 {
-                    relaunchArgs = string.IsNullOrWhiteSpace(sanitizedPayload)
-                        ? "--setup --elevated"
-                        : $"--setup --payload \"{sanitizedPayload}\" --elevated";
+                    var parts = new List<string> { "--setup" };
+                    if (!string.IsNullOrWhiteSpace(sanitizedPayload))
+                    {
+                        parts.Add($"--payload \"{sanitizedPayload}\"");
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(sanitizedUpdateTarget))
+                    {
+                        parts.Add($"--update \"{sanitizedUpdateTarget}\"");
+                    }
+
+                    parts.Add("--elevated");
+                    relaunchArgs = string.Join(" ", parts);
                 }
 
                 if (InstallerEngine.TryRestartElevated(relaunchArgs))
@@ -171,7 +209,7 @@ public partial class App : Application
                 return;
             }
 
-            _installerWindow = new InstallerWindow(sanitizedPayload, uninstallMode);
+            _installerWindow = new InstallerWindow(sanitizedPayload, uninstallMode, sanitizedUpdateTarget);
             _installerWindow.Activate();
             return;
         }
@@ -188,6 +226,7 @@ public partial class App : Application
         Settings = loadedSettings;
         SettingsPath = settingsPath;
         CurrentTheme = loadedSettings.ResolveElementTheme();
+        CurrentBackdropMaterial = loadedSettings.ResolveBackdropMaterial();
         AnimationsUserPreference = loadedSettings.AnimationsEnabled;
 
         _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: rosterPath, initialSettings: loadedSettings);

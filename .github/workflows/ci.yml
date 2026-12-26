@@ -325,6 +325,11 @@ jobs:
             Compress-Archive -Path $src -DestinationPath $dst -Force
           }
           Copy-Item 'artifacts/RollCall-winui3-win-x64-installer/RollCall-WinUI3-Setup-x64.exe' 'release-zips/RollCall-WinUI3-Setup-x64.exe' -Force
+          $sumLines = Get-ChildItem -Path 'release-zips' -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          [System.IO.File]::WriteAllLines('release-zips/SHA256SUMS.txt', $sumLines, [System.Text.UTF8Encoding]::new($false))
           Get-ChildItem -Path 'release-zips' | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
 
       - name: Publish GitHub Release

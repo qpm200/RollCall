@@ -10,12 +10,20 @@ internal sealed class AppSettings
 
     public int Version { get; set; } = 1;
     public string Theme { get; set; } = "Default";
+    public string BackdropMaterial { get; set; } = "Mica";
     public bool AlwaysOnTop { get; set; } = true;
     public bool EdgeAutoHideEnabled { get; set; } = true;
     public bool AnimationsEnabled { get; set; } = true;
     public string CustomTitle { get; set; } = DefaultWindowTitle;
     public int? WindowLeftPx { get; set; }
     public int? WindowTopPx { get; set; }
+    public string IgnoredUpdateVersion { get; set; } = string.Empty;
+    public DateTime? LastUpdateCheckUtc { get; set; }
+
+    public AppBackdropMaterial ResolveBackdropMaterial() => BackdropManager.Parse(BackdropMaterial);
+
+    public void SetBackdropMaterial(AppBackdropMaterial material) =>
+        BackdropMaterial = BackdropManager.ToSettingValue(material);
 
     public ElementTheme ResolveElementTheme()
     {

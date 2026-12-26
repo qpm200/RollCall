@@ -21,6 +21,7 @@ public sealed partial class InstallerWindow : Window
 
     private readonly string _payloadDirectory;
     private readonly bool _uninstallMode;
+    private readonly bool _directUpdateMode;
     private readonly Border[] _dots;
     private readonly FrameworkElement[] _stepPanels;
     private readonly CompositeTransform[] _stepTransforms;
@@ -58,12 +59,13 @@ public sealed partial class InstallerWindow : Window
     private CancellationTokenSource? _activeCts;
     private bool _isClosed;
 
-    public InstallerWindow(string? payloadDirectory, bool uninstallMode = false)
+    public InstallerWindow(string? payloadDirectory, bool uninstallMode = false, string? directUpdateTargetDir = null)
     {
         _payloadDirectory = string.IsNullOrWhiteSpace(payloadDirectory)
             ? AppContext.BaseDirectory
             : payloadDirectory;
         _uninstallMode = uninstallMode;
+        _directUpdateMode = !uninstallMode && !string.IsNullOrWhiteSpace(directUpdateTargetDir);
 
         InitializeComponent();
 
@@ -75,7 +77,9 @@ public sealed partial class InstallerWindow : Window
         TransparentWindowHelper.AttachEmptySpaceDrag(this, RootCanvas);
 
         LoadBrandIcons();
-        InstallPathBox.Text = InstallerEngine.PreferredDefaultInstallDirectory;
+        InstallPathBox.Text = _directUpdateMode
+            ? directUpdateTargetDir!.Trim()
+            : InstallerEngine.PreferredDefaultInstallDirectory;
 
         _isDarkDesktop = RootCanvas.ActualTheme == ElementTheme.Dark;
         InstallReelPresenter.ConfigureInstallProgressMode(_isDarkDesktop);
@@ -117,6 +121,26 @@ public sealed partial class InstallerWindow : Window
             DotStepperPanel.Visibility = Visibility.Collapsed;
             Step0Panel.Visibility = Visibility.Collapsed;
             UninstallPanel.Visibility = Visibility.Visible;
+        }
+        else if (_directUpdateMode)
+        {
+            Title = "正在更新 随机点名助手";
+            _createDesktopShortcut = false;
+            _createStartMenuShortcut = false;
+            _launchAfterInstall = true;
+            _currentStep = 3;
+            DotStepperPanel.Visibility = Visibility.Collapsed;
+            Step0Panel.Visibility = Visibility.Collapsed;
+            Step3Panel.Visibility = Visibility.Visible;
+            bool started = false;
+            RootCanvas.Loaded += (_, _) =>
+            {
+                if (!started && !_isClosed)
+                {
+                    started = true;
+                    _ = BeginInstallationAsync();
+                }
+            };
         }
         else
         {
@@ -383,8 +407,8 @@ public sealed partial class InstallerWindow : Window
             _isInstalling = false;
             CloseOrbButton.IsEnabled = true;
             InstallReelPresenter.StopProgressLoop();
-            SetStageWord($"安装失败：{result.ErrorMessage}");
-            BackButton.Visibility = Visibility.Visible;
+            SetStageWord(_directUpdateMode ? $"更新失败：{result.ErrorMessage}" : $"安装失败：{result.ErrorMessage}");
+            BackButton.Visibility = _directUpdateMode ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -412,6 +436,35 @@ public sealed partial class InstallerWindow : Window
             _installFinished = true;
             CloseOrbButton.IsEnabled = true;
             ProgressThreadScale.ScaleX = 1.0;
+
+            if (_directUpdateMode)
+            {
+                SetStageWord("更新完成，正在启动新版…");
+                UpdateFooterButtons();
+                await Task.Delay(760);
+                if (!_isClosed)
+                {
+                    if (!string.IsNullOrWhiteSpace(_installedExePath) && File.Exists(_installedExePath))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo(_installedExePath)
+                            {
+                                WorkingDirectory = Path.GetDirectoryName(_installedExePath) ?? string.Empty,
+                                UseShellExecute = true
+                            });
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    Close();
+                }
+
+                return;
+            }
+
             SetStageWord("安装完成");
             UpdateFooterButtons();
 
@@ -428,15 +481,24 @@ public sealed partial class InstallerWindow : Window
 
     private void UpdateStageWord(double pct)
     {
-        string word = pct switch
-        {
-            < 10.0 => "准备安装",
-            < 48.0 => "释放组件",
-            < 76.0 => "写入程序",
-            < 92.0 => "导入名单",
-            < 100.0 => "注册应用",
-            _ => "安装完成"
-        };
+        string word = _directUpdateMode
+            ? pct switch
+            {
+                < 10.0 => "准备更新",
+                < 48.0 => "释放组件",
+                < 78.0 => "更新程序",
+                < 100.0 => "更新注册",
+                _ => "更新完成"
+            }
+            : pct switch
+            {
+                < 10.0 => "准备安装",
+                < 48.0 => "释放组件",
+                < 76.0 => "写入程序",
+                < 92.0 => "导入名单",
+                < 100.0 => "注册应用",
+                _ => "安装完成"
+            };
         SetStageWord(word);
     }
 

@@ -41,7 +41,7 @@ internal static class InstallerEngine
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
     public const string AppShortName = "随机点名助手";
     public const string AppPublisher = "陈消元";
-    public const string AppVersion = "3.5.0";
+    public const string AppVersion = "3.6.0";
     public const string AppExeName = "随机点名助手.exe";
     public const string RosterFileName = "随机点名助手.txt";
     public const string RosterBackupFileName = "随机点名助手.txt.bak";
@@ -110,6 +110,16 @@ internal static class InstallerEngine
         {
             return false;
         }
+    }
+
+    public static bool CanWriteToDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return false;
+        }
+
+        return HasWriteAccessToDirectory(directory);
     }
 
     public static bool ValidateInstallDirectory(string? rawPath, out string normalizedPath, out string? error)

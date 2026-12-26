@@ -339,5 +339,34 @@ namespace RollCallCore.Tests
             var inside = SlotReelPhysics.ClampWindowPositionToWorkArea(300, 200, 524, 184, 0, 0, 1920, 1040);
             Assert.Equal((300, 200), inside);
         }
+
+        [Fact]
+        public void UpdateVersionHelper_ComparesVersionsParsesSha256SumsAndValidatesTrustedHosts()
+        {
+            Assert.True(UpdateVersionHelper.IsNewerVersion("3.5.0", "v3.6.0"));
+            Assert.True(UpdateVersionHelper.IsNewerVersion("3.5.0", "v3.5.1"));
+            Assert.True(UpdateVersionHelper.IsNewerVersion("3.5.0", "4.0"));
+            Assert.False(UpdateVersionHelper.IsNewerVersion("3.6.0", "v3.6.0"));
+            Assert.False(UpdateVersionHelper.IsNewerVersion("3.6.0", "v3.5.9"));
+            Assert.False(UpdateVersionHelper.IsNewerVersion("3.5.0", "v3.6.0-beta.1"));
+            Assert.True(UpdateVersionHelper.IsNewerVersion("3.5.0", "v3.6.0-beta.1", allowPrerelease: true));
+            Assert.Equal("v3.6.0", UpdateVersionHelper.NormalizeTag("3.6.0"));
+            Assert.Equal("v3.6.0", UpdateVersionHelper.NormalizeTag("V3.6.0"));
+
+            string hashA = new string('a', 64);
+            string hashB = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
+            string sumsText = $"{hashA}  RollCall-WinUI3-Setup-x64.exe\n{hashB} *RollCall-winui3-win-x64-self-contained.zip\ninvalid line\n";
+            Dictionary<string, string> parsed = UpdateVersionHelper.ParseSha256Sums(sumsText);
+            Assert.Equal(2, parsed.Count);
+            Assert.Equal(hashA, parsed["RollCall-WinUI3-Setup-x64.exe"]);
+            Assert.Equal(hashB.ToLowerInvariant(), parsed["RollCall-winui3-win-x64-self-contained.zip"]);
+
+            Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://github.com/qpm200/RollCall/releases/download/v3.6.0/RollCall-WinUI3-Setup-x64.exe"));
+            Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/foo"));
+            Assert.True(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://release-assets.githubusercontent.com/bar"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("http://github.com/qpm200/RollCall/releases/latest"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("https://evil-github.com.attacker.example/setup.exe"));
+            Assert.False(UpdateVersionHelper.IsTrustedUpdateDownloadUrl("file:///C:/temp/setup.exe"));
+        }
     }
 }
