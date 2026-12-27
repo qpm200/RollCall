@@ -33,7 +33,6 @@ internal sealed record InstallResult(
 /// Hardened deployment, roster import, shortcut creation, Add/Remove Programs registration,
 /// and manifest-scoped uninstall engine for the custom WinUI 3 installer.
 /// </summary>
-internal static class InstallerEngine
 internal static partial class InstallerEngine
 {
     public const string AppDisplayName = "随机点名助手 (WinUI 3)";
