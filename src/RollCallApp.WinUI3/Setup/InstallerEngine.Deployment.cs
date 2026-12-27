@@ -3,6 +3,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using RollCallApp.WinUI3.Helpers;
+using RollCallCore;
 
 namespace RollCallApp.WinUI3.Setup;
 
