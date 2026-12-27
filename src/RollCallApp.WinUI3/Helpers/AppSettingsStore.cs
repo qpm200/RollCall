@@ -6,7 +6,7 @@ namespace RollCallApp.WinUI3.Helpers;
 
 internal sealed class AppSettings
 {
-    public const string DefaultWindowTitle = "随机点名";
+    public const string DefaultWindowTitle = "随机点名助手";
 
     public int Version { get; set; } = 1;
     public string Theme { get; set; } = "Default";
@@ -93,8 +93,9 @@ internal static class AppSettingsStore
 
             return (parsed, path);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppSettingsStore.Load", $"Failed to load settings from '{path}'.", ex);
             return (new AppSettings(), path);
         }
     }
@@ -142,8 +143,9 @@ internal static class AppSettingsStore
             tmpPath = null;
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppSettingsStore.Save", $"Failed to write settings to '{targetPath}'.", ex);
             return false;
         }
         finally

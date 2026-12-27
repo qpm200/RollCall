@@ -16,7 +16,7 @@ public sealed partial class ChangeTitleWindow : Window
     private readonly TaskCompletionSource<string?> _tcs = new();
     private bool _resultSet;
 
-    public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = "随机点名助手")
+    public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
     {
         _owner = owner;
         _defaultTitle = defaultTitle;

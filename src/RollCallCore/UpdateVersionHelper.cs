@@ -209,6 +209,62 @@ namespace RollCallCore
             return false;
         }
 
+        public static string ResolveDisplayVersion(string informationalVersion, Version assemblyVersion, string fallback = "0.0.0")
+        {
+            if (!string.IsNullOrWhiteSpace(informationalVersion))
+            {
+                string trimmed = informationalVersion.Trim();
+                int plusIdx = trimmed.IndexOf('+');
+                if (plusIdx >= 0)
+                {
+                    trimmed = trimmed.Substring(0, plusIdx).Trim();
+                }
+
+                if (trimmed.Length > 0 && (trimmed[0] == 'v' || trimmed[0] == 'V'))
+                {
+                    trimmed = trimmed.Substring(1).Trim();
+                }
+
+                if (trimmed.Length > 0)
+                {
+                    return trimmed;
+                }
+            }
+
+            if (assemblyVersion != null)
+            {
+                return assemblyVersion.Build >= 0
+                    ? assemblyVersion.Major + "." + assemblyVersion.Minor + "." + assemblyVersion.Build
+                    : assemblyVersion.Major + "." + assemblyVersion.Minor;
+            }
+
+            return string.IsNullOrWhiteSpace(fallback) ? "0.0.0" : fallback.Trim();
+        }
+
+        public static bool TryGetExpectedSha256(IDictionary<string, string> expectedHashes, string assetName, out string expectedSha256)
+        {
+            expectedSha256 = string.Empty;
+            if (expectedHashes == null || string.IsNullOrWhiteSpace(assetName))
+            {
+                return false;
+            }
+
+            string rawHash;
+            if (!expectedHashes.TryGetValue(assetName.Trim(), out rawHash) || string.IsNullOrWhiteSpace(rawHash))
+            {
+                return false;
+            }
+
+            string trimmed = rawHash.Trim();
+            if (!IsHex64(trimmed))
+            {
+                return false;
+            }
+
+            expectedSha256 = trimmed.ToLowerInvariant();
+            return true;
+        }
+
         private static bool IsHex64(string value)
         {
             if (value == null || value.Length != 64)

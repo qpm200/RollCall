@@ -158,8 +158,9 @@ internal static class WindowHelper
 
             window.Activate();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("WindowHelper", "Failed to bring window to foreground.", ex);
         }
     }
 

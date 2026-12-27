@@ -47,6 +47,16 @@ namespace RollCallCore.Tests
         }
 
         [Fact]
+        public void IsBuiltInExcludedName_MatchesExactOrTrimmedOnly()
+        {
+            Assert.True(MemoryRollCallService.IsBuiltInExcludedName("孙笑川"));
+            Assert.True(MemoryRollCallService.IsBuiltInExcludedName("  孙笑川\t "));
+            Assert.False(MemoryRollCallService.IsBuiltInExcludedName("张三"));
+            Assert.False(MemoryRollCallService.IsBuiltInExcludedName(""));
+            Assert.False(MemoryRollCallService.IsBuiltInExcludedName(null));
+        }
+
+        [Fact]
         public void LoadNames_AddsLuoYuhaoWhenZengPeiyangPresent_WithoutDuplicate()
         {
             using (var service = new MemoryRollCallService(new Random(11)))

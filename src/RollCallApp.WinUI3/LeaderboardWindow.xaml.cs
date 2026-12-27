@@ -44,7 +44,8 @@ public sealed partial class LeaderboardWindow : Window
         _onResetRequested = onResetRequested;
 
         InitializeComponent();
-        WindowHelper.TryApplySystemBackdrop(this);
+        var app = (App)Application.Current;
+        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
             this,
@@ -58,12 +59,12 @@ public sealed partial class LeaderboardWindow : Window
             minWidthDip: MinWindowWidthDip,
             minHeightDip: MinWindowHeightDip);
 
-        var app = (App)Application.Current;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
 
         LeaderboardListView.ItemsSource = _rows;
 
         app.ThemeChanged += OnAppThemeChanged;
+        app.BackdropMaterialChanged += OnBackdropMaterialChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_closed)
@@ -277,6 +278,7 @@ public sealed partial class LeaderboardWindow : Window
                 PrimaryButtonText = "清空",
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Close,
+                RequestedTheme = RootGrid.ActualTheme,
                 XamlRoot = RootGrid.XamlRoot
             };
 
@@ -322,8 +324,9 @@ public sealed partial class LeaderboardWindow : Window
                 BindData(refreshedItems, refreshedTotal, animateOpen: false);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("LeaderboardWindow.Reset", "Failed to reset draw records.", ex);
         }
         finally
         {
@@ -348,6 +351,14 @@ public sealed partial class LeaderboardWindow : Window
         }
     }
 
+    private void OnBackdropMaterialChanged(AppBackdropMaterial material)
+    {
+        if (!_closed)
+        {
+            WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: false);
+        }
+    }
+
     private void OnEscapeAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (_isResetDialogOpen)
@@ -364,7 +375,9 @@ public sealed partial class LeaderboardWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _closed = true;
-        ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
+        var app = (App)Application.Current;
+        app.ThemeChanged -= OnAppThemeChanged;
+        app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
         _tcs.TrySetResult(true);
         try
         {

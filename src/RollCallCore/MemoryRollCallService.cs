@@ -288,7 +288,7 @@ namespace RollCallCore
                         }
 
                         string trimmed = entry.Name.Trim();
-                        if (trimmed == "孙笑川" || !seen.Add(trimmed))
+                        if (IsBuiltInExcludedName(trimmed) || !seen.Add(trimmed))
                         {
                             continue;
                         }
@@ -376,6 +376,11 @@ namespace RollCallCore
             return resetCounts;
         }
 
+        public static bool IsBuiltInExcludedName(string name)
+        {
+            return string.Equals((name ?? string.Empty).Trim(), "孙笑川", StringComparison.Ordinal);
+        }
+
         private static List<RosterEntry> NormalizeRawEntries(IEnumerable<RosterEntry> entries)
         {
             var normalized = new List<RosterEntry>();
@@ -390,7 +395,7 @@ namespace RollCallCore
                     }
 
                     string trimmed = raw.Name.Trim();
-                    if (trimmed == "孙笑川" || !seenNames.Add(trimmed))
+                    if (IsBuiltInExcludedName(trimmed) || !seenNames.Add(trimmed))
                     {
                         continue;
                     }

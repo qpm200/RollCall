@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using Xunit;
 
@@ -374,6 +376,142 @@ namespace RollCallCore.Tests
             Assert.Equal(
                 "https://rollcall-updater.qqmammampp.workers.dev/download/v3.6.1/SHA256SUMS.txt",
                 UpdateVersionHelper.BuildWorkerDownloadUrl("https://rollcall-updater.qqmammampp.workers.dev/", "v3.6.1", "SHA256SUMS.txt"));
+        }
+
+        [Fact]
+        public void UpdateVersionHelper_ResolveDisplayVersion_And_FailClosedSha256()
+        {
+            Assert.Equal("3.6.1", UpdateVersionHelper.ResolveDisplayVersion("3.6.1+abcdef123456", new Version(1, 0, 0, 0)));
+            Assert.Equal("3.6.2-beta.1", UpdateVersionHelper.ResolveDisplayVersion("v3.6.2-beta.1+sha99", new Version(3, 6, 0, 0)));
+            Assert.Equal("3.6.1", UpdateVersionHelper.ResolveDisplayVersion("", new Version(3, 6, 1, 0)));
+            Assert.Equal("3.6", UpdateVersionHelper.ResolveDisplayVersion(null, new Version(3, 6)));
+            Assert.Equal("9.9.9", UpdateVersionHelper.ResolveDisplayVersion("   ", null, fallback: "9.9.9"));
+
+            string validUpper = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "RollCall-WinUI3-Setup-x64.exe", validUpper },
+                { "short.zip", "deadbeef" },
+                { "nonhex.zip", new string('z', 64) }
+            };
+
+            Assert.False(UpdateVersionHelper.TryGetExpectedSha256(null, "RollCall-WinUI3-Setup-x64.exe", out _));
+            Assert.False(UpdateVersionHelper.TryGetExpectedSha256(new Dictionary<string, string>(), "RollCall-WinUI3-Setup-x64.exe", out _));
+            Assert.False(UpdateVersionHelper.TryGetExpectedSha256(map, "missing.zip", out _));
+            Assert.False(UpdateVersionHelper.TryGetExpectedSha256(map, "short.zip", out _));
+            Assert.False(UpdateVersionHelper.TryGetExpectedSha256(map, "nonhex.zip", out _));
+            Assert.True(UpdateVersionHelper.TryGetExpectedSha256(map, "rollcall-winui3-setup-x64.exe", out string expected));
+            Assert.Equal(validUpper.ToLowerInvariant(), expected);
+        }
+
+        [Fact]
+        public void LaunchArguments_ParsesFlagsAndRejectsQuoteInjection()
+        {
+            LaunchArguments setup = LaunchArguments.Parse(new[]
+            {
+                "app.exe", "--setup", "--payload", @"C:\Temp\Payload\", "--update", @"C:\Apps\RollCall/", "--roster", @"D:\list.txt"
+            });
+            Assert.True(setup.SetupMode);
+            Assert.False(setup.UninstallMode);
+            Assert.Equal(@"C:\Temp\Payload", setup.SanitizedPayloadDir);
+            Assert.Equal(@"C:\Apps\RollCall", setup.SanitizedUpdateTargetDir);
+            Assert.Equal(@"D:\list.txt", setup.RosterPath);
+
+            LaunchArguments uninstall = LaunchArguments.Parse(new[]
+            {
+                "app.exe", "--uninstall", "--quiet", "--elevated", "--capture-ui", @"C:\shots", "--smoke-installer", @"C:\smoke"
+            });
+            Assert.True(uninstall.UninstallMode);
+            Assert.True(uninstall.QuietMode);
+            Assert.True(uninstall.ElevatedRetry);
+            Assert.True(uninstall.CaptureMode);
+            Assert.Equal(@"C:\shots", uninstall.CaptureDir);
+            Assert.Equal(@"C:\smoke", uninstall.SmokeDir);
+
+            LaunchArguments quoted = LaunchArguments.Parse(new[]
+            {
+                "app.exe", "--payload", "C:\\bad\"path", "--update", "C:\\evil\"dir"
+            });
+            Assert.Null(quoted.SanitizedPayloadDir);
+            Assert.Null(quoted.SanitizedUpdateTargetDir);
+        }
+
+        [Fact]
+        public void AsyncWeightStateWriter_CoalescesBurstsFallsBackAndFlushes()
+        {
+            var store = new FakeWeightStateStore();
+            string primary = "primary.weights.json";
+            string fallback = "fallback.weights.json";
+            var writer = new AsyncWeightStateWriter(store, primary, fallback);
+
+            // Pause first write so rapid enqueue burst coalesces onto latest snapshot
+            using (var gate = new ManualResetEventSlim(false))
+            {
+                store.BlockOnce = gate;
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 1 });
+                Assert.True(store.FirstWriteEntered.Wait(TimeSpan.FromSeconds(5)));
+
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 2 });
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 3 });
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 42 });
+                gate.Set();
+                writer.Flush(timeoutMs: 5000);
+            }
+
+            Assert.Equal(1, store.SavedDraws[0]);
+            Assert.Equal(42, store.SavedDraws[store.SavedDraws.Count - 1]);
+            Assert.True(store.SavedDraws.Count <= 3, $"Expected burst coalescing, got {store.SavedDraws.Count} writes.");
+
+            // Fallback path on UnauthorizedAccessException
+            store.ThrowOnPrimary = new UnauthorizedAccessException("read-only dir");
+            writer.Flush(new DynamicWeightSnapshot { TotalDraws = 99 }, timeoutMs: 5000);
+            Assert.Equal(fallback, writer.CurrentPath);
+            Assert.Equal(fallback, store.LastSavedPath);
+            Assert.Equal(99, store.SavedDraws[store.SavedDraws.Count - 1]);
+        }
+
+        private sealed class FakeWeightStateStore : IWeightStateStore
+        {
+            private readonly object _lock = new object();
+            private bool _blockedOnce;
+
+            public ManualResetEventSlim FirstWriteEntered { get; } = new ManualResetEventSlim(false);
+            public ManualResetEventSlim BlockOnce { get; set; }
+            public Exception ThrowOnPrimary { get; set; }
+            public List<int> SavedDraws { get; } = new List<int>();
+            public string LastSavedPath { get; private set; } = string.Empty;
+
+            public DynamicWeightSnapshot Load(string filePath) => new DynamicWeightSnapshot();
+
+            public void Save(string filePath, DynamicWeightSnapshot snapshot)
+            {
+                if (ThrowOnPrimary != null && filePath == "primary.weights.json")
+                {
+                    throw ThrowOnPrimary;
+                }
+
+                ManualResetEventSlim gateToWait = null;
+                lock (_lock)
+                {
+                    if (!_blockedOnce && BlockOnce != null)
+                    {
+                        _blockedOnce = true;
+                        gateToWait = BlockOnce;
+                    }
+                }
+
+                if (gateToWait != null)
+                {
+                    FirstWriteEntered.Set();
+                    gateToWait.Wait(TimeSpan.FromSeconds(5));
+                }
+
+                lock (_lock)
+                {
+                    LastSavedPath = filePath;
+                    SavedDraws.Add(snapshot.TotalDraws);
+                }
+            }
         }
     }
 }

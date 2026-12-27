@@ -51,7 +51,8 @@ public sealed partial class RosterManagerWindow : Window
         _rosterFilePath = rosterFilePath;
 
         InitializeComponent();
-        WindowHelper.TryApplySystemBackdrop(this);
+        var app = (App)Application.Current;
+        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
             this,
@@ -65,7 +66,6 @@ public sealed partial class RosterManagerWindow : Window
             minWidthDip: MinWindowWidthDip,
             minHeightDip: MinWindowHeightDip);
 
-        var app = (App)Application.Current;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
 
         _allItems = entries
@@ -90,6 +90,7 @@ public sealed partial class RosterManagerWindow : Window
         RosterListView.ItemsSource = _visibleItems;
 
         app.ThemeChanged += OnAppThemeChanged;
+        app.BackdropMaterialChanged += OnBackdropMaterialChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_resultSet)
@@ -121,6 +122,14 @@ public sealed partial class RosterManagerWindow : Window
     {
         WindowHelper.ApplyTheme(this, RootGrid, theme);
         UpdateEmptyIllustration();
+    }
+
+    private void OnBackdropMaterialChanged(AppBackdropMaterial material)
+    {
+        if (!_resultSet)
+        {
+            WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: false);
+        }
     }
 
     private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -170,7 +179,7 @@ public sealed partial class RosterManagerWindow : Window
         foreach (string part in parts)
         {
             string name = part.Trim();
-            if (name.Length == 0 || name == "孙笑川" || !existing.Add(name))
+            if (name.Length == 0 || MemoryRollCallService.IsBuiltInExcludedName(name) || !existing.Add(name))
             {
                 continue;
             }
@@ -266,8 +275,9 @@ public sealed partial class RosterManagerWindow : Window
                 ImportRosterFromPath(file.Path);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("RosterManagerWindow.Import", "Failed to pick roster file.", ex);
         }
     }
 
@@ -319,8 +329,9 @@ public sealed partial class RosterManagerWindow : Window
                 ImportRosterFromPath(txtFile.Path);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("RosterManagerWindow.Drop", "Failed to import dropped roster file.", ex);
         }
     }
 
@@ -345,7 +356,7 @@ public sealed partial class RosterManagerWindow : Window
             }
 
             string trimmed = entry.Name.Trim();
-            if (trimmed == "孙笑川" || !seen.Add(trimmed))
+            if (MemoryRollCallService.IsBuiltInExcludedName(trimmed) || !seen.Add(trimmed))
             {
                 continue;
             }
@@ -755,7 +766,9 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
-        ((App)Application.Current).ThemeChanged -= OnAppThemeChanged;
+        var app = (App)Application.Current;
+        app.ThemeChanged -= OnAppThemeChanged;
+        app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
         Complete(null);
         try
         {

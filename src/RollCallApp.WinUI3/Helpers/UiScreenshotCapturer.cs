@@ -73,7 +73,7 @@ internal static class UiScreenshotCapturer
                 Path.Combine(outputDirectory, "winui3_main_dark_rolling.png"));
 
             stage = "capture_main_light_empty";
-            mainWindow.SetPreviewState("暂无可抽", isRolling: false, 0, totalCount, showEmptyState: true);
+            mainWindow.SetPreviewState(MainWindow.EmptyPoolDisplayText, isRolling: false, 0, totalCount, showEmptyState: true);
             mainWindow.EnsureActiveChromeForCapture();
             await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
                 Path.Combine(outputDirectory, "winui3_main_light_empty.png"));
@@ -128,7 +128,7 @@ internal static class UiScreenshotCapturer
             createdWindows.Remove(leaderboardWindow);
 
             stage = "create_change_title_window";
-            var titleWindow = new ChangeTitleWindow(mainWindow, "随机点名助手");
+            var titleWindow = new ChangeTitleWindow(mainWindow, AppSettings.DefaultWindowTitle);
             createdWindows.Add(titleWindow);
             titleWindow.Activate();
             titleWindow.EnsureActiveChromeForCapture();

@@ -135,8 +135,9 @@ internal static class AppUpdater
         {
             return new UpdateCheckResult(false, null, "连接更新服务器超时，请稍后重试或前往浏览器查看");
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppUpdater.Check", "Failed to contact GitHub Releases API.", ex);
             return new UpdateCheckResult(false, null, "无法连接更新服务器，请检查网络或前往浏览器查看");
         }
     }
@@ -159,8 +160,13 @@ internal static class AppUpdater
             string json = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
             return ParseReleaseApiJson(json, preferMirror);
         }
-        catch
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AppUpdater.Check", $"Mirror/API endpoint '{url}' failed.", ex);
             return null;
         }
     }
@@ -294,8 +300,9 @@ internal static class AppUpdater
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppUpdater.Redirect", "Web redirect update check failed.", ex);
         }
 
         return null;
@@ -337,10 +344,20 @@ internal static class AppUpdater
 
         try
         {
-            // Fetch SHA256SUMS.txt (prefer official GitHub when reachable for cross-verification, else Worker mirror)
+            // Fetch SHA256SUMS.txt BEFORE downloading (fail-closed: refuse unverified binaries)
             progress?.Report((0.02, "正在获取校验信息…"));
             Dictionary<string, string>? expectedHashes = await TryFetchSha256SumsWithFallbackAsync(release, ct)
                 .ConfigureAwait(false);
+            if (expectedHashes is null ||
+                !UpdateVersionHelper.TryGetExpectedSha256(expectedHashes, assetName, out string expectedSha256))
+            {
+                AppLogger.Warn("AppUpdater", $"Aborting update for {release.TagName}: missing or invalid SHA-256 entry for {assetName}.");
+                TryDeleteDirectory(workDir);
+                return new UpdateApplyResult(
+                    false,
+                    false,
+                    "无法获取该版本的 SHA-256 校验信息，为确保安全已中止自动更新，请稍后重试或前往浏览器下载。");
+            }
 
             bool dlOk = false;
             string? lastErr = null;
@@ -368,6 +385,7 @@ internal static class AppUpdater
                     }
 
                     lastErr = err;
+                    AppLogger.Warn("AppUpdater", $"Download attempt via {routeLabel} failed for {release.TagName}: {err}");
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -376,6 +394,7 @@ internal static class AppUpdater
                 catch (Exception ex)
                 {
                     lastErr = ex.Message;
+                    AppLogger.Warn("AppUpdater", $"Download attempt via {routeLabel} threw for {release.TagName}.", ex);
                 }
 
                 try { if (File.Exists(localAssetPath)) File.Delete(localAssetPath); } catch { }
@@ -387,15 +406,13 @@ internal static class AppUpdater
                 return new UpdateApplyResult(false, false, lastErr ?? "下载失败，请稍后重试或前往浏览器下载。");
             }
 
-            if (expectedHashes is not null && expectedHashes.TryGetValue(assetName, out string? expectedSha256))
+            progress?.Report((0.92, "正在校验文件完整性 (SHA-256)…"));
+            string actualSha256 = await ComputeFileSha256HexAsync(localAssetPath, ct).ConfigureAwait(false);
+            if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                progress?.Report((0.92, "正在校验文件完整性 (SHA-256)…"));
-                string actualSha256 = await ComputeFileSha256HexAsync(localAssetPath, ct).ConfigureAwait(false);
-                if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    TryDeleteDirectory(workDir);
-                    return new UpdateApplyResult(false, false, "更新包 SHA-256 校验未通过，文件可能已损坏，已中止更新。");
-                }
+                AppLogger.Error("AppUpdater", $"SHA-256 mismatch for {assetName} ({release.TagName}): expected {expectedSha256}, actual {actualSha256}.");
+                TryDeleteDirectory(workDir);
+                return new UpdateApplyResult(false, false, "更新包 SHA-256 校验未通过，文件可能已损坏，已中止更新。");
             }
 
             if (useInstaller)
@@ -456,6 +473,7 @@ internal static class AppUpdater
         }
         catch (Exception ex)
         {
+            AppLogger.Error("AppUpdater.Apply", $"Update failed for {release.TagName}.", ex);
             TryDeleteDirectory(workDir);
             return new UpdateApplyResult(false, false, $"更新失败：{ex.Message}");
         }
@@ -502,8 +520,13 @@ internal static class AppUpdater
             Dictionary<string, string> parsed = UpdateVersionHelper.ParseSha256Sums(text);
             return parsed.Count > 0 ? parsed : null;
         }
-        catch
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AppUpdater.Sha256", $"Failed to fetch SHA256SUMS from '{url}'.", ex);
             return null;
         }
     }
@@ -729,8 +752,9 @@ internal static class AppUpdater
             using Process? proc = Process.Start(psi);
             return proc is not null;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("AppUpdater.PortableSwap", "Failed to schedule post-exit portable update script.", ex);
             return false;
         }
     }

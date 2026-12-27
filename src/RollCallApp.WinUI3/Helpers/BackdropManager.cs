@@ -89,8 +89,9 @@ internal static class BackdropManager
                 window.SystemBackdrop = new DesktopAcrylicBackdrop();
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("BackdropManager", $"Failed to apply backdrop '{material}'.", ex);
             try
             {
                 if (MicaController.IsSupported())
@@ -102,8 +103,9 @@ internal static class BackdropManager
                     window.SystemBackdrop = new DesktopAcrylicBackdrop();
                 }
             }
-            catch
+            catch (Exception fallbackEx)
             {
+                AppLogger.Warn("BackdropManager", "Failed to apply fallback system backdrop.", fallbackEx);
             }
         }
     }
