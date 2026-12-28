@@ -161,6 +161,7 @@ internal sealed class RollCallSessionController
     public bool IsRevealing => _isRevealing;
     public bool IsDeveloperAnimating => _isDeveloperAnimating;
     public bool IsDeveloperShowing => _isDeveloperShowing;
+    public bool IsBusy => _rollService.IsRolling || _isRevealing || _isDeveloperAnimating;
     public bool ShowingRemainingOnExcludeButton => _showingRemainingOnExcludeButton;
     public int ActiveNameCount => _rollService.NameCount;
     public int TotalRosterCount => _rollService.TotalRosterCount;

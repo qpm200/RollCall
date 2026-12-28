@@ -127,16 +127,19 @@ namespace RollCallCore.Tests
                 RollToggleOutcome start1 = controller.ToggleRolling(_ => true);
                 Assert.Equal(RollToggleOutcomeKind.StartRolling, start1.Kind);
                 Assert.Equal(SessionActionButtonState.Rolling, start1.UiState.ActionButtonState);
+                Assert.True(controller.IsBusy);
 
                 RollToggleOutcome stop1 = controller.ToggleRolling(_ => true);
                 Assert.Equal(RollToggleOutcomeKind.StopWithReveal, stop1.Kind);
                 Assert.True(controller.IsRevealing);
+                Assert.True(controller.IsBusy);
 
                 // Toggling while revealing is ignored safely
                 RollToggleOutcome ignored = controller.ToggleRolling(_ => true);
                 Assert.Equal(RollToggleOutcomeKind.IgnoredBusy, ignored.Kind);
 
                 RollCallUiState revealedUi = controller.CompleteReveal();
+                Assert.False(controller.IsBusy);
                 Assert.Equal(SessionActionButtonState.Ready, revealedUi.ActionButtonState);
                 Assert.Equal("剩余1人", revealedUi.TempExcludeButtonText);
                 Assert.True(revealedUi.CanTempReset);
