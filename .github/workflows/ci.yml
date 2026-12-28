@@ -121,10 +121,14 @@ jobs:
           try {
             $p1 = Start-Process -FilePath $installer -ArgumentList @('--extract-only', "`"$extractDir`"") -Wait -PassThru
             if ($p1.ExitCode -ne 0) { throw "SFX --extract-only failed with exit code $($p1.ExitCode)" }
-            foreach ($required in @('随机点名助手.exe', 'RollCallCore.dll', 'Assets/app.ico', 'Assets/app_icon.png', 'resources.pri')) {
+            foreach ($required in @('随机点名助手.exe', 'RollCallCore.dll', 'Assets/app.ico', 'Assets/app_icon.png')) {
               $candidate = Join-Path $extractDir $required
               if (-not (Test-Path $candidate)) { throw "Missing extracted SFX file: $candidate" }
             }
+            $priFiles = @(Get-ChildItem -Path $extractDir -Filter '*.pri' -Recurse)
+            if ($priFiles.Count -eq 0) { throw "Missing extracted .pri resource index in SFX payload." }
+            $xbfFiles = @(Get-ChildItem -Path $extractDir -Filter '*.xbf' -Recurse)
+            if ($xbfFiles.Count -eq 0) { throw "Missing extracted compiled XAML (.xbf) files in SFX payload." }
             $pdbFiles = @(Get-ChildItem -Path $extractDir -Filter '*.pdb' -Recurse)
             if ($pdbFiles.Count -gt 0) { throw "Unexpected PDB files found inside extracted Release SFX payload." }
             Write-Host "SFX --extract-only verification PASSED."
