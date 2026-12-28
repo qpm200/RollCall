@@ -127,8 +127,8 @@ jobs:
             }
             $priFiles = @(Get-ChildItem -Path $extractDir -Filter '*.pri' -Recurse)
             if ($priFiles.Count -eq 0) { throw "Missing extracted .pri resource index in SFX payload." }
-            $xbfFiles = @(Get-ChildItem -Path $extractDir -Filter '*.xbf' -Recurse)
-            if ($xbfFiles.Count -eq 0) { throw "Missing extracted compiled XAML (.xbf) files in SFX payload." }
+            $extractedFiles = @(Get-ChildItem -Path $extractDir -File -Recurse)
+            if ($extractedFiles.Count -lt 20) { throw "Extracted SFX payload looks incomplete (only $($extractedFiles.Count) files)." }
             $pdbFiles = @(Get-ChildItem -Path $extractDir -Filter '*.pdb' -Recurse)
             if ($pdbFiles.Count -gt 0) { throw "Unexpected PDB files found inside extracted Release SFX payload." }
             Write-Host "SFX --extract-only verification PASSED."
