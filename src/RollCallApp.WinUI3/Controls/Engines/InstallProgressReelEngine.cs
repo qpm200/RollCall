@@ -372,7 +372,7 @@ internal sealed class InstallProgressReelEngine
 
         pctReel.BeginMorph(xs5[4], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.Normal);
 
-        _stage.ReplaceReelList([parent, ones, dot, tenths, pctReel]);
+        _stage.ReplaceReelList(new[] { parent, ones, dot, tenths, pctReel });
     }
 
     private void Execute5To4ProgressFusion()

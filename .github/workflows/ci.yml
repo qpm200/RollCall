@@ -121,7 +121,7 @@ jobs:
           try {
             $p1 = Start-Process -FilePath $installer -ArgumentList @('--extract-only', "`"$extractDir`"") -Wait -PassThru
             if ($p1.ExitCode -ne 0) { throw "SFX --extract-only failed with exit code $($p1.ExitCode)" }
-            foreach ($required in @('随机点名助手.exe', 'RollCallCore.dll', 'Assets/app_icon.ico')) {
+            foreach ($required in @('随机点名助手.exe', 'RollCallCore.dll', 'Assets/app.ico', 'Assets/app_icon.png', 'resources.pri')) {
               $candidate = Join-Path $extractDir $required
               if (-not (Test-Path $candidate)) { throw "Missing extracted SFX file: $candidate" }
             }
