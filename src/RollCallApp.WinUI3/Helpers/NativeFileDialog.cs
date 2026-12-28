@@ -23,8 +23,9 @@ internal static class NativeFileDialog
             StorageFolder? folder = await picker.PickSingleFolderAsync();
             return folder?.Path;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("NativeFileDialog.Folder", "Failed to open folder picker.", ex);
             return null;
         }
     }
@@ -42,8 +43,9 @@ internal static class NativeFileDialog
             StorageFile? file = await picker.PickSingleFileAsync();
             return file?.Path;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("NativeFileDialog.TextFile", "Failed to open TXT file picker.", ex);
             return null;
         }
     }

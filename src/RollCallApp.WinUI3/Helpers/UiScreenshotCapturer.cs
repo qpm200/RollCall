@@ -1,3 +1,4 @@
+#if INCLUDE_CI_TOOLS
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using Microsoft.UI.Xaml;
@@ -222,8 +223,9 @@ internal static class UiScreenshotCapturer
                     sb.ToString(),
                     new UTF8Encoding(false));
             }
-            catch
+            catch (Exception writeEx)
             {
+                AppLogger.Warn("UiScreenshotCapturer", "Failed writing capture-error.txt.", writeEx);
             }
         }
         finally
@@ -234,8 +236,9 @@ internal static class UiScreenshotCapturer
                 {
                     w.Close();
                 }
-                catch
+                catch (Exception closeEx)
                 {
+                    AppLogger.Warn("UiScreenshotCapturer", "Failed closing screenshot window during cleanup.", closeEx);
                 }
             }
 
@@ -376,3 +379,4 @@ internal static class UiScreenshotCapturer
         }
     }
 }
+#endif

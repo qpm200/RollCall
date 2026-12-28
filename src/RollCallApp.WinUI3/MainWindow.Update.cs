@@ -14,7 +14,18 @@ public sealed partial class MainWindow : Window
         CancellationTokenSource? previous = Interlocked.Exchange(ref _updateCheckCts, cts);
         if (previous is not null)
         {
-            try { previous.Cancel(); } catch { }
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Previous startup update CTS was already disposed on completion.
+            }
+            catch (AggregateException ex)
+            {
+                AppLogger.Warn("MainWindow.Update", "Cancellation callback faulted on previous startup update CTS.", ex);
+            }
         }
 
         try
@@ -140,7 +151,18 @@ public sealed partial class MainWindow : Window
             };
             checkingDialog.Closing += (_, _) =>
             {
-                try { checkCts.Cancel(); } catch { }
+                try
+                {
+                    checkCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Update check task already completed and disposed CTS.
+                }
+                catch (AggregateException ex)
+                {
+                    AppLogger.Warn("MainWindow.Update", "Cancellation callback faulted on update check CTS.", ex);
+                }
             };
 
             Task<UpdateCheckResult> checkTask = AppUpdater.CheckForUpdatesAsync(checkCts.Token);
@@ -153,8 +175,27 @@ public sealed partial class MainWindow : Window
             if (completed == checkTask)
             {
                 checkResult = await checkTask;
-                try { checkingDialog.Hide(); } catch { }
-                try { await showTask; } catch { }
+                try
+                {
+                    checkingDialog.Hide();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("MainWindow.Update", "Failed hiding update check ContentDialog.", ex);
+                }
+
+                try
+                {
+                    await showTask;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Dialog close/cancel is expected when completing early.
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("MainWindow.Update", "Update check ContentDialog show task faulted.", ex);
+                }
             }
             else
             {
@@ -337,7 +378,18 @@ public sealed partial class MainWindow : Window
                 CancellationTokenSource? previous = Interlocked.Exchange(ref activeAttemptCts, attemptCts);
                 if (previous is not null)
                 {
-                    try { previous.Cancel(); } catch { }
+                    try
+                    {
+                        previous.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Prior update attempt CTS already disposed when its background task finished.
+                    }
+                    catch (AggregateException ex)
+                    {
+                        AppLogger.Warn("MainWindow.Update", "Cancellation callback faulted on previous update download CTS.", ex);
+                    }
                 }
 
                 var progressReporter = new Progress<(double Fraction, string Status)>(p =>
@@ -391,7 +443,15 @@ public sealed partial class MainWindow : Window
                         if (applyRes.Success && applyRes.ShouldExitApp)
                         {
                             exitForUpdate = true;
-                            try { dialog.Hide(); } catch { }
+                            try
+                            {
+                                dialog.Hide();
+                            }
+                            catch (Exception ex)
+                            {
+                                AppLogger.Warn("MainWindow.Update", "Failed hiding release dialog before update exit.", ex);
+                            }
+
                             return;
                         }
 
@@ -411,7 +471,18 @@ public sealed partial class MainWindow : Window
                 CancellationTokenSource? current = Interlocked.Exchange(ref activeAttemptCts, null);
                 if (current is not null)
                 {
-                    try { current.Cancel(); } catch { }
+                    try
+                    {
+                        current.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Active attempt CTS already disposed on completion.
+                    }
+                    catch (AggregateException ex)
+                    {
+                        AppLogger.Warn("MainWindow.Update", "Cancellation callback faulted while cancelling update download.", ex);
+                    }
                 }
             };
 
@@ -419,7 +490,7 @@ public sealed partial class MainWindow : Window
             if (exitForUpdate)
             {
                 SaveAppSettings(includeWindowPosition: true);
-                FlushWeightStateSave();
+                _session.FlushWeightStateSave();
                 Application.Current.Exit();
                 return;
             }

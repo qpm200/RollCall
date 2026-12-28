@@ -189,8 +189,9 @@ internal static class BackdropManager
                 {
                     _controller.RemoveSystemBackdropTarget(disconnectedTarget);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLogger.Warn("BackdropManager", "Failed removing backdrop target during cleanup.", ex);
                 }
 
                 _controller.Dispose();

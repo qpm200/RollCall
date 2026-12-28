@@ -66,8 +66,9 @@ internal static class RosterPathResolver
                 DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
                 return exeWriteUtc >= localWriteUtc ? exePath : localFallback;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("RosterPathResolver.Roster", "Failed to compare roster timestamps; defaulting to app directory.", ex);
                 return exePath;
             }
         }
@@ -101,8 +102,9 @@ internal static class RosterPathResolver
                 DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
                 return siblingWriteUtc >= localWriteUtc ? siblingPath : localFallback;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("RosterPathResolver.Weights", "Failed to compare weight timestamps; defaulting to sibling path.", ex);
                 return siblingPath;
             }
         }
@@ -142,8 +144,9 @@ internal static class RosterPathResolver
                 DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
                 return exeWriteUtc >= localWriteUtc ? exePath : localFallback;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("RosterPathResolver.Settings", "Failed to compare settings timestamps; defaulting to app directory.", ex);
                 return exePath;
             }
         }
@@ -183,8 +186,9 @@ internal static class RosterPathResolver
                 DateTime localWriteUtc = File.GetLastWriteTimeUtc(localFallback);
                 return exeWriteUtc >= localWriteUtc ? exePath : localFallback;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("RosterPathResolver.Filter", "Failed to compare filter timestamps; defaulting to app directory.", ex);
                 return exePath;
             }
         }
@@ -226,8 +230,9 @@ internal static class RosterPathResolver
             File.Copy(rosterFilePath, bakPath, overwrite: true);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("RosterPathResolver.Backup", $"Failed to back up '{rosterFilePath}' to .bak.", ex);
             return false;
         }
     }

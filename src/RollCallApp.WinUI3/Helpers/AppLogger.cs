@@ -30,8 +30,9 @@ internal static class AppLogger
                 return Path.Combine(localAppData, "RollCall", "logs", "rollcall.log");
             }
         }
-        catch
+        catch (Exception)
         {
+            // AppLogger path resolution must never throw.
         }
 
         return Path.Combine(Path.GetTempPath(), "RollCall", "rollcall.log");
@@ -84,7 +85,7 @@ internal static class AppLogger
                 File.AppendAllText(logPath, line, Utf8NoBom);
             }
         }
-        catch
+        catch (Exception)
         {
             // Logging must never crash the application.
         }

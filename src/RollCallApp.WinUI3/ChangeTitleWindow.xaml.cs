@@ -136,8 +136,9 @@ public sealed partial class ChangeTitleWindow : Window
         {
             _owner.Activate();
         }
-        catch
+        catch (Exception ex)
         {
+            Helpers.AppLogger.Warn("ChangeTitleWindow", "Failed to reactivate owner window on close.", ex);
         }
     }
 
@@ -152,7 +153,9 @@ public sealed partial class ChangeTitleWindow : Window
         _tcs.TrySetResult(result);
     }
 
+#if INCLUDE_CI_TOOLS
     internal Microsoft.UI.Xaml.Controls.Grid RootElement => RootGrid;
 
     internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+#endif
 }

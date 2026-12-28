@@ -15,7 +15,8 @@ internal sealed class SingleInstanceGuard : IDisposable
     private readonly Mutex _mutex;
     private readonly string _pipeName;
     private readonly CancellationTokenSource _cts = new();
-    private bool _disposed;
+    private readonly Task _listenerTask;
+    private int _disposed;
 
     public event Action? WakeRequested;
 
@@ -23,7 +24,7 @@ internal sealed class SingleInstanceGuard : IDisposable
     {
         _mutex = mutex;
         _pipeName = pipeName;
-        _ = Task.Run(() => RunWakeListenerAsync(_cts.Token));
+        _listenerTask = Task.Run(() => RunWakeListenerAsync(_cts.Token));
     }
 
     public static bool TryAcquire(out SingleInstanceGuard? guard)
@@ -46,9 +47,10 @@ internal sealed class SingleInstanceGuard : IDisposable
             TrySignalExistingInstance(pipeName);
             return false;
         }
-        catch
+        catch (Exception ex)
         {
-            // Never block startup if mutex creation fails in a restricted sandbox
+            // Never block startup if mutex creation fails in a restricted sandbox.
+            AppLogger.Warn("SingleInstanceGuard", "Failed to acquire single-instance mutex; continuing without guard.", ex);
             return true;
         }
     }
@@ -63,57 +65,72 @@ internal sealed class SingleInstanceGuard : IDisposable
             client.Write(bytes, 0, bytes.Length);
             client.Flush();
         }
-        catch
+        catch (TimeoutException)
         {
+            // Primary instance may be exiting or unresponsive; safe to exit secondary launch.
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("SingleInstanceGuard.Signal", $"Failed to wake existing instance via pipe '{pipeName}'.", ex);
         }
     }
 
     private async Task RunWakeListenerAsync(CancellationToken ct)
     {
         byte[] buffer = new byte[32];
-        while (!ct.IsCancellationRequested)
+        try
         {
-            try
-            {
-                using var server = new NamedPipeServerStream(
-                    _pipeName,
-                    PipeDirection.In,
-                    maxNumberOfServerInstances: 1,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
-
-                await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                int read = await server.ReadAsync(buffer, ct).ConfigureAwait(false);
-                if (read > 0)
-                {
-                    string msg = Encoding.UTF8.GetString(buffer, 0, read);
-                    if (msg.Contains(WakePayload, StringComparison.Ordinal))
-                    {
-                        try
-                        {
-                            WakeRequested?.Invoke();
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch
+            while (!ct.IsCancellationRequested)
             {
                 try
                 {
-                    await Task.Delay(150, ct).ConfigureAwait(false);
+                    using var server = new NamedPipeServerStream(
+                        _pipeName,
+                        PipeDirection.In,
+                        maxNumberOfServerInstances: 1,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous);
+
+                    await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                    int read = await server.ReadAsync(buffer, ct).ConfigureAwait(false);
+                    if (read > 0)
+                    {
+                        string msg = Encoding.UTF8.GetString(buffer, 0, read);
+                        if (msg.Contains(WakePayload, StringComparison.Ordinal))
+                        {
+                            try
+                            {
+                                WakeRequested?.Invoke();
+                            }
+                            catch (Exception ex)
+                            {
+                                AppLogger.Warn("SingleInstanceGuard.Wake", "WakeRequested handler threw an exception.", ex);
+                            }
+                        }
+                    }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     break;
                 }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("SingleInstanceGuard.Listen", "Named pipe wake listener error; retrying briefly.", ex);
+                    try
+                    {
+                        await Task.Delay(150, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
             }
+        }
+        finally
+        {
+            // Owner of _cts.Token disposes _cts once listener exits.
+            _cts.Dispose();
         }
     }
 
@@ -126,15 +143,14 @@ internal sealed class SingleInstanceGuard : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        try { _cts.Cancel(); } catch { }
-        try { _cts.Dispose(); } catch { }
-        try { _mutex.ReleaseMutex(); } catch { }
-        try { _mutex.Dispose(); } catch { }
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+        try { _mutex.ReleaseMutex(); } catch (ApplicationException) { }
+        try { _mutex.Dispose(); } catch (ObjectDisposedException) { }
+        _ = _listenerTask;
     }
 }

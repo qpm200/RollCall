@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using Xunit;
@@ -419,14 +420,13 @@ namespace RollCallCore.Tests
 
             LaunchArguments uninstall = LaunchArguments.Parse(new[]
             {
-                "app.exe", "--uninstall", "--quiet", "--elevated", "--capture-ui", @"C:\shots", "--smoke-installer", @"C:\smoke"
+                "app.exe", "--uninstall", "--quiet", "--elevated", "--capture-ui", @"C:\shots"
             });
             Assert.True(uninstall.UninstallMode);
             Assert.True(uninstall.QuietMode);
             Assert.True(uninstall.ElevatedRetry);
             Assert.True(uninstall.CaptureMode);
             Assert.Equal(@"C:\shots", uninstall.CaptureDir);
-            Assert.Equal(@"C:\smoke", uninstall.SmokeDir);
 
             LaunchArguments quoted = LaunchArguments.Parse(new[]
             {
@@ -461,6 +461,7 @@ namespace RollCallCore.Tests
             Assert.Equal(1, store.SavedDraws[0]);
             Assert.Equal(42, store.SavedDraws[store.SavedDraws.Count - 1]);
             Assert.True(store.SavedDraws.Count <= 3, $"Expected burst coalescing, got {store.SavedDraws.Count} writes.");
+            Assert.Equal(1, store.MaxConcurrentSaves);
 
             // Fallback path on UnauthorizedAccessException
             store.ThrowOnPrimary = new UnauthorizedAccessException("read-only dir");
@@ -470,46 +471,96 @@ namespace RollCallCore.Tests
             Assert.Equal(99, store.SavedDraws[store.SavedDraws.Count - 1]);
         }
 
+        [Fact]
+        public async Task AsyncWeightStateWriter_FlushTimeout_SerializesWritesAndPreservesNewestSnapshot()
+        {
+            var store = new FakeWeightStateStore();
+            var writer = new AsyncWeightStateWriter(store, "primary.weights.json", "fallback.weights.json");
+
+            using (var slowGate = new ManualResetEventSlim(false))
+            {
+                store.BlockOnce = slowGate;
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 10 });
+                Assert.True(store.FirstWriteEntered.Wait(TimeSpan.FromSeconds(5)));
+
+                // Queue an intermediate snapshot while write #1 is blocked
+                writer.EnqueueSave(new DynamicWeightSnapshot { TotalDraws = 25 });
+
+                // Run Flush with short timeout on a background task while slowGate blocks worker;
+                // once slowGate opens after 80ms, Flush waits cleanly on _writeSync (zero overlap)
+                // and commits snapshot 500 without letting stale 25 overwrite it.
+                Task flushTask = Task.Run(() =>
+                    writer.Flush(new DynamicWeightSnapshot { TotalDraws = 500 }, timeoutMs: 15));
+
+                Thread.Sleep(80);
+                slowGate.Set();
+                await flushTask;
+                writer.Flush(timeoutMs: 5000);
+            }
+
+            Assert.Equal(1, store.MaxConcurrentSaves);
+            Assert.Equal(500, store.SavedDraws[store.SavedDraws.Count - 1]);
+        }
+
         private sealed class FakeWeightStateStore : IWeightStateStore
         {
             private readonly object _lock = new object();
             private bool _blockedOnce;
+            private int _activeSaves;
+            private int _maxConcurrentSaves;
 
             public ManualResetEventSlim FirstWriteEntered { get; } = new ManualResetEventSlim(false);
             public ManualResetEventSlim BlockOnce { get; set; }
             public Exception ThrowOnPrimary { get; set; }
             public List<int> SavedDraws { get; } = new List<int>();
             public string LastSavedPath { get; private set; } = string.Empty;
+            public int MaxConcurrentSaves => _maxConcurrentSaves;
 
             public DynamicWeightSnapshot Load(string filePath) => new DynamicWeightSnapshot();
 
             public void Save(string filePath, DynamicWeightSnapshot snapshot)
             {
-                if (ThrowOnPrimary != null && filePath == "primary.weights.json")
-                {
-                    throw ThrowOnPrimary;
-                }
-
-                ManualResetEventSlim gateToWait = null;
+                int active = Interlocked.Increment(ref _activeSaves);
                 lock (_lock)
                 {
-                    if (!_blockedOnce && BlockOnce != null)
+                    if (active > _maxConcurrentSaves)
                     {
-                        _blockedOnce = true;
-                        gateToWait = BlockOnce;
+                        _maxConcurrentSaves = active;
                     }
                 }
 
-                if (gateToWait != null)
+                try
                 {
-                    FirstWriteEntered.Set();
-                    gateToWait.Wait(TimeSpan.FromSeconds(5));
-                }
+                    if (ThrowOnPrimary != null && filePath == "primary.weights.json")
+                    {
+                        throw ThrowOnPrimary;
+                    }
 
-                lock (_lock)
+                    ManualResetEventSlim gateToWait = null;
+                    lock (_lock)
+                    {
+                        if (!_blockedOnce && BlockOnce != null)
+                        {
+                            _blockedOnce = true;
+                            gateToWait = BlockOnce;
+                        }
+                    }
+
+                    if (gateToWait != null)
+                    {
+                        FirstWriteEntered.Set();
+                        gateToWait.Wait(TimeSpan.FromSeconds(5));
+                    }
+
+                    lock (_lock)
+                    {
+                        LastSavedPath = filePath;
+                        SavedDraws.Add(snapshot.TotalDraws);
+                    }
+                }
+                finally
                 {
-                    LastSavedPath = filePath;
-                    SavedDraws.Add(snapshot.TotalDraws);
+                    Interlocked.Decrement(ref _activeSaves);
                 }
             }
         }

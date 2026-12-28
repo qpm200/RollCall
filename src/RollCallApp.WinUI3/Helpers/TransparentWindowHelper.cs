@@ -267,8 +267,9 @@ internal static class TransparentWindowHelper
             ReleaseCapture();
             SendMessage(hwnd, WmNcLButtonDown, HtCaption, 0);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("TransparentWindowHelper", "BeginDragWindow failed.", ex);
         }
     }
 
@@ -324,8 +325,9 @@ internal static class TransparentWindowHelper
                 0,
                 SwpFrameChanged | SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoOwnerZOrder);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("TransparentWindowHelper", "Failed to strip non-client border style.", ex);
         }
     }
 
@@ -366,8 +368,9 @@ internal static class TransparentWindowHelper
             uint borderNone = DwmwaColorNone;
             DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderNone, sizeof(uint));
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("TransparentWindowHelper", "Failed configuring DWM transparency attributes.", ex);
         }
 
         return (extendHr, blurHr);
@@ -547,7 +550,7 @@ internal static class TransparentWindowHelper
                     return res;
                 }
             }
-            catch
+            catch (Exception)
             {
                 // Never propagate managed exceptions across native comctl32 SubclassProc boundary.
             }
@@ -556,8 +559,9 @@ internal static class TransparentWindowHelper
             {
                 return DefSubclassProc(hWnd, uMsg, wParam, lParam);
             }
-            catch
+            catch (Exception)
             {
+                // Never propagate managed exceptions across native comctl32 SubclassProc boundary.
                 return 0;
             }
         }
@@ -609,8 +613,9 @@ internal static class TransparentWindowHelper
                 {
                     RemoveWindowSubclass(_subclassedHwnd, _subclassProc, _subclassId);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLogger.Warn("TransparentWindowHelper", "Failed to remove window subclass during cleanup.", ex);
                 }
 
                 _subclassedHwnd = 0;

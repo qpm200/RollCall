@@ -1,14 +1,23 @@
-using System.Net;
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
-using RollCallApp.WinUI3.Helpers;
+using System.Threading;
+using System.Threading.Tasks;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3.Setup;
 
-internal static partial class InstallerEngine
+/// <summary>
+/// Hardened initial-roster loader for HTTPS URLs and local TXT files with redirect validation,
+/// content-type checks, markup detection, and 2 MB cap.
+/// Kept compatible with net6.0 linked compilation in RollCallCore.Tests.
+/// </summary>
+internal static class RosterSourceLoader
 {
-    private const int MaxRosterBytes = 2 * 1024 * 1024;
+    public const int MaxRosterBytes = 2 * 1024 * 1024;
     private const int MaxRedirects = 5;
 
     private static readonly HttpClient SharedHttp = new(new HttpClientHandler
@@ -19,7 +28,7 @@ internal static partial class InstallerEngine
         Timeout = TimeSpan.FromSeconds(10)
     };
 
-    private static bool IsAllowedRosterUri(Uri uri)
+    public static bool IsAllowedRosterUri(Uri uri)
     {
         if (uri.Scheme == Uri.UriSchemeHttps)
         {
@@ -29,7 +38,7 @@ internal static partial class InstallerEngine
         return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
     }
 
-    private static bool IsSupportedRosterContentType(string? mediaType)
+    public static bool IsSupportedRosterContentType(string? mediaType)
     {
         if (string.IsNullOrWhiteSpace(mediaType))
         {
@@ -42,7 +51,7 @@ internal static partial class InstallerEngine
                string.Equals(mediaType, "application/txt", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool LooksLikeMarkupDocument(byte[] rawBytes)
+    public static bool LooksLikeMarkupDocument(byte[] rawBytes)
     {
         int len = Math.Min(rawBytes.Length, 512);
         string head = Encoding.UTF8.GetString(rawBytes, 0, len).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
@@ -55,17 +64,30 @@ internal static partial class InstallerEngine
                head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static async Task<RosterPreviewResult> FetchRosterFromUrlAsync(string url, CancellationToken ct)
+    public static Task<RosterPreviewResult> FetchFromUrlAsync(
+        string url,
+        CancellationToken ct,
+        Action<string, string, Exception?>? log = null)
     {
-        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ||
+        return FetchFromUrlAsync(url, SharedHttp, ct, log);
+    }
+
+    public static async Task<RosterPreviewResult> FetchFromUrlAsync(
+        string url,
+        HttpClient httpClient,
+        CancellationToken ct,
+        Action<string, string, Exception?>? log = null)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            return new RosterPreviewResult(false, "链接格式无效", null, [], "url");
+            return new RosterPreviewResult(false, "链接格式无效", null, Array.Empty<RosterEntry>(), "url");
         }
 
         if (!IsAllowedRosterUri(uri))
         {
-            return new RosterPreviewResult(false, "请使用 HTTPS 链接", null, [], "url");
+            return new RosterPreviewResult(false, "请使用 HTTPS 链接", null, Array.Empty<RosterEntry>(), "url");
         }
 
         try
@@ -78,9 +100,9 @@ internal static partial class InstallerEngine
                 for (int hop = 0; hop <= MaxRedirects; hop++)
                 {
                     response?.Dispose();
-                    response = await SharedHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
+                    response = await httpClient.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-                    if ((int)response.StatusCode is >= 300 and <= 399 && response.Headers.Location is Uri location)
+                    if ((int)response.StatusCode >= 300 && (int)response.StatusCode <= 399 && response.Headers.Location is Uri location)
                     {
                         if (hop == MaxRedirects)
                         {
@@ -91,7 +113,7 @@ internal static partial class InstallerEngine
                         Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
                         if (!IsAllowedRosterUri(nextUri))
                         {
-                            return new RosterPreviewResult(false, "拒绝重定向到非 HTTPS 地址", null, [], "url");
+                            return new RosterPreviewResult(false, "拒绝重定向到非 HTTPS 地址", null, Array.Empty<RosterEntry>(), "url");
                         }
 
                         currentUri = nextUri;
@@ -103,37 +125,37 @@ internal static partial class InstallerEngine
 
                 if (exceededRedirects)
                 {
-                    return new RosterPreviewResult(false, "重定向次数过多", null, [], "url");
+                    return new RosterPreviewResult(false, "重定向次数过多", null, Array.Empty<RosterEntry>(), "url");
                 }
 
                 if (response is null || !response.IsSuccessStatusCode)
                 {
                     int code = response is null ? 0 : (int)response.StatusCode;
-                    return new RosterPreviewResult(false, code > 0 ? $"连接失败 ({code})" : "连接失败", null, [], "url");
+                    return new RosterPreviewResult(false, code > 0 ? $"连接失败 ({code})" : "连接失败", null, Array.Empty<RosterEntry>(), "url");
                 }
 
                 string? mediaType = response.Content.Headers.ContentType?.MediaType;
                 if (!IsSupportedRosterContentType(mediaType))
                 {
-                    return new RosterPreviewResult(false, $"不支持的内容类型 ({mediaType})", null, [], "url");
+                    return new RosterPreviewResult(false, $"不支持的内容类型 ({mediaType})", null, Array.Empty<RosterEntry>(), "url");
                 }
 
                 if (response.Content.Headers.ContentLength is long len && len > MaxRosterBytes)
                 {
-                    return new RosterPreviewResult(false, "文件超过 2 MB", null, [], "url");
+                    return new RosterPreviewResult(false, "文件超过 2 MB", null, Array.Empty<RosterEntry>(), "url");
                 }
 
-                await using Stream stream = await response.Content.ReadAsStreamAsync(ct);
+                await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var ms = new MemoryStream();
                 byte[] buffer = new byte[16384];
                 int total = 0;
                 int read;
-                while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
                 {
                     total += read;
                     if (total > MaxRosterBytes)
                     {
-                        return new RosterPreviewResult(false, "文件超过 2 MB", null, [], "url");
+                        return new RosterPreviewResult(false, "文件超过 2 MB", null, Array.Empty<RosterEntry>(), "url");
                     }
 
                     ms.Write(buffer, 0, read);
@@ -142,10 +164,10 @@ internal static partial class InstallerEngine
                 byte[] downloaded = ms.ToArray();
                 if (LooksLikeMarkupDocument(downloaded))
                 {
-                    return new RosterPreviewResult(false, "链接返回的是网页而非纯文本名单", null, [], "url");
+                    return new RosterPreviewResult(false, "链接返回的是网页而非纯文本名单", null, Array.Empty<RosterEntry>(), "url");
                 }
 
-                return ParseRosterBytes(downloaded, "url");
+                return ParseRosterBytes(downloaded, "url", log);
             }
             finally
             {
@@ -154,50 +176,57 @@ internal static partial class InstallerEngine
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return new RosterPreviewResult(false, "已取消", null, [], "url");
+            return new RosterPreviewResult(false, "已取消", null, Array.Empty<RosterEntry>(), "url");
         }
         catch (TaskCanceledException)
         {
-            return new RosterPreviewResult(false, "连接超时", null, [], "url");
+            return new RosterPreviewResult(false, "连接超时", null, Array.Empty<RosterEntry>(), "url");
         }
-        catch
+        catch (Exception ex)
         {
-            return new RosterPreviewResult(false, "连接失败", null, [], "url");
+            log?.Invoke("RosterSourceLoader.Fetch", $"Failed to fetch roster from '{url}'.", ex);
+            return new RosterPreviewResult(false, "连接失败", null, Array.Empty<RosterEntry>(), "url");
         }
     }
 
-    public static RosterPreviewResult LoadRosterFromLocalFile(string filePath)
+    public static RosterPreviewResult LoadFromLocalFile(
+        string filePath,
+        Action<string, string, Exception?>? log = null)
     {
         try
         {
             var info = new FileInfo(filePath);
             if (!info.Exists)
             {
-                return new RosterPreviewResult(false, "文件不存在", null, [], "local");
+                return new RosterPreviewResult(false, "文件不存在", null, Array.Empty<RosterEntry>(), "local");
             }
 
             if (info.Length > MaxRosterBytes)
             {
-                return new RosterPreviewResult(false, "文件超过 2 MB", null, [], "local");
+                return new RosterPreviewResult(false, "文件超过 2 MB", null, Array.Empty<RosterEntry>(), "local");
             }
 
             byte[] raw = File.ReadAllBytes(filePath);
-            return ParseRosterBytes(raw, "local");
+            return ParseRosterBytes(raw, "local", log);
         }
-        catch
+        catch (Exception ex)
         {
-            return new RosterPreviewResult(false, "读取失败", null, [], "local");
+            log?.Invoke("RosterSourceLoader.Local", $"Failed to read local roster '{filePath}'.", ex);
+            return new RosterPreviewResult(false, "读取失败", null, Array.Empty<RosterEntry>(), "local");
         }
     }
 
-    internal static RosterPreviewResult ParseRosterBytes(byte[] rawBytes, string sourceKind)
+    public static RosterPreviewResult ParseRosterBytes(
+        byte[] rawBytes,
+        string sourceKind,
+        Action<string, string, Exception?>? log = null)
     {
         try
         {
             RosterFileData data = new TextFileNameLoader().ParseRosterBytes(rawBytes, fileExists: true);
             if (data.Entries.Length == 0)
             {
-                return new RosterPreviewResult(false, "未识别到姓名", null, [], sourceKind);
+                return new RosterPreviewResult(false, "未识别到姓名", null, Array.Empty<RosterEntry>(), sourceKind);
             }
 
             int active = data.Entries.Count(e => !e.IsExcluded);
@@ -211,9 +240,10 @@ internal static partial class InstallerEngine
 
             return new RosterPreviewResult(true, label, rawBytes, data.Entries, sourceKind);
         }
-        catch
+        catch (Exception ex)
         {
-            return new RosterPreviewResult(false, "解析失败", null, [], sourceKind);
+            log?.Invoke("RosterSourceLoader.Parse", $"Failed to parse roster bytes ({sourceKind}).", ex);
+            return new RosterPreviewResult(false, "解析失败", null, Array.Empty<RosterEntry>(), sourceKind);
         }
     }
 }

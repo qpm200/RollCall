@@ -3,6 +3,8 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using RollCallApp.WinUI3.Controls.Engines;
+using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using Windows.Foundation;
 using Windows.UI;
@@ -12,11 +14,11 @@ using Windows.UI.ViewManagement;
 namespace RollCallApp.WinUI3.Controls;
 
 /// <summary>
-/// Borderless 777 slot-reel presenter orchestrating reusable <see cref="SlotUnit"/> components.
-/// Shared by MainWindow (arbitrary 1..20 char name draws + developer easter egg) and
-/// InstallerWindow (0% -&gt; 10.0% -&gt; 100% progress animation).
+/// Borderless 777 slot-reel presenter hosting reusable <see cref="SlotUnit"/> columns
+/// and delegating name draw, developer easter egg, and installer progress choreography
+/// to decoupled engine classes.
 /// </summary>
-public sealed partial class SlotReelPresenter : Grid
+public sealed class SlotReelPresenter : Grid, ISlotReelStage
 {
     private static readonly string[] FallbackCjkChars =
     [
@@ -32,14 +34,12 @@ public sealed partial class SlotReelPresenter : Grid
     ];
 
     private static readonly string[] MiddotChars = ["·", "•", "-", " "];
-    private static readonly string[] ColonStripChars = ["·", "—", "｜", "：", "～", "•"];
 
     private enum PresenterMode
     {
         NameDraw,
         InstallProgress
     }
-
 
     private readonly Canvas _stageCanvas;
     private readonly CompositeTransform _stageTransform;
@@ -51,10 +51,14 @@ public sealed partial class SlotReelPresenter : Grid
     private readonly List<string> _cjkPool = [];
     private readonly List<string> _asciiPool = [];
 
+    private readonly NameDrawReelEngine _nameDrawEngine;
+    private readonly DeveloperEggReelEngine _developerEggEngine;
+    private readonly InstallProgressReelEngine _installProgressEngine;
+
     private PresenterMode _mode = PresenterMode.NameDraw;
     private bool _isRenderingSubscribed;
     private double _lastTimestampSeconds;
-
+    private double _celebrationT = -1.0;
 
     // Whole-group fit scaling for arbitrary-length names (1..20 chars)
     private double _groupFitScale = 1.0;
@@ -64,11 +68,14 @@ public sealed partial class SlotReelPresenter : Grid
     private double _fitScaleDuration = 0.36;
     private double _currentLogicalNaturalWidth = SlotReelPhysics.NameSlotWidth * 4.0;
 
-
     private FontFamily _displayFont = new("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
     private double _glyphFontSize = 35.0;
     private FontWeight _glyphFontWeight = FontWeights.SemiBold;
     private double _cellHeight = SlotReelPhysics.NameCellHeight;
+    private bool _darkSurfaceOverride;
+    private bool _useSurfaceOverride;
+    private bool _enableNakedEdgeFade = true;
+    private bool _enableGlyphDropShadow;
 
     public event EventHandler? RevealCompleted;
     public event EventHandler? DeveloperChoreographyCompleted;
@@ -76,14 +83,15 @@ public sealed partial class SlotReelPresenter : Grid
     public event EventHandler<double>? ProgressChanged;
     public event EventHandler? InstallProgressCompleted;
 
-    public bool IsRolling => _isRolling;
-    public bool IsRevealing => _isRevealing;
-    public bool IsBusy => _isRolling || _isRevealing
-        || (_developerPhase != DeveloperPhase.None && _developerPhase != DeveloperPhase.Showing)
-        || (_mode == PresenterMode.InstallProgress && _progressPhase != ProgressPhase.Idle && _progressPhase != ProgressPhase.Done);
+    public bool IsRolling => _nameDrawEngine.IsRolling;
+    public bool IsRevealing => _nameDrawEngine.IsRevealing;
+    public bool IsBusy => _nameDrawEngine.IsRolling
+        || _nameDrawEngine.IsRevealing
+        || _developerEggEngine.IsBusy
+        || (_mode == PresenterMode.InstallProgress && _installProgressEngine.IsBusy);
 
-    public bool IsDeveloperChoreographyActive => _developerPhase != DeveloperPhase.None;
-    public bool IsDeveloperShowing => _developerPhase == DeveloperPhase.Showing;
+    public bool IsDeveloperChoreographyActive => _developerEggEngine.IsActive;
+    public bool IsDeveloperShowing => _developerEggEngine.IsShowing;
 
     public SlotReelPresenter()
     {
@@ -104,6 +112,10 @@ public sealed partial class SlotReelPresenter : Grid
             RenderTransform = _stageTransform
         };
         Children.Add(_stageCanvas);
+
+        _nameDrawEngine = new NameDrawReelEngine(this);
+        _developerEggEngine = new DeveloperEggReelEngine(this);
+        _installProgressEngine = new InstallProgressReelEngine(this);
 
         UpdatePools(Array.Empty<string>());
 
@@ -126,11 +138,19 @@ public sealed partial class SlotReelPresenter : Grid
                 s_animationsEnabled = s_uiSettings.AnimationsEnabled;
                 s_uiSettings.AnimationsEnabledChanged += (sender, _) =>
                 {
-                    try { s_animationsEnabled = sender.AnimationsEnabled; } catch { }
+                    try
+                    {
+                        s_animationsEnabled = sender.AnimationsEnabled;
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn("SlotReelPresenter", "Failed to read UISettings.AnimationsEnabled on change.", ex);
+                    }
                 };
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("SlotReelPresenter", "Failed to initialize UISettings; defaulting animations to enabled.", ex);
                 s_animationsEnabled = true;
             }
         }
@@ -229,6 +249,36 @@ public sealed partial class SlotReelPresenter : Grid
     }
 
     // =========================================================================
+    // Public Mode & Choreography Entry Points
+    // =========================================================================
+
+    public void ConfigureNameDrawMode() => _nameDrawEngine.ConfigureMode();
+    public bool CanDisplayAsReels(string? text) => _nameDrawEngine.CanDisplayAsReels(text);
+    public double GetCurrentVisualSpanWidth() => _nameDrawEngine.GetCurrentVisualSpanWidth();
+    public void SetStaticText(string text) => _nameDrawEngine.SetStaticText(text, _developerEggEngine);
+    public void StartRolling() => _nameDrawEngine.StartRolling(_developerEggEngine);
+    public void StopWithTarget(string targetName) => _nameDrawEngine.StopWithTarget(targetName, _developerEggEngine);
+    public void ForceCompleteTo(string text) => _nameDrawEngine.ForceCompleteTo(text, _developerEggEngine);
+#if INCLUDE_CI_TOOLS
+    public void SetPreviewRollingFrame(string centerName) => _nameDrawEngine.SetPreviewRollingFrame(centerName, _developerEggEngine);
+#endif
+
+    public void CancelDeveloperEasterEgg() => _developerEggEngine.Cancel();
+    public void StartDeveloperEasterEgg() => _developerEggEngine.Start(_nameDrawEngine);
+    public void StartDeveloperRollBack(string targetText, bool returnToEmptyState) =>
+        _developerEggEngine.StartRollBack(_nameDrawEngine, targetText, returnToEmptyState);
+
+    public void ConfigureInstallProgressMode(bool darkDesktopSurface) => _installProgressEngine.ConfigureMode(darkDesktopSurface);
+    public void SetDesktopSurfaceTheme(bool darkDesktopSurface) => _installProgressEngine.SetDesktopSurfaceTheme(darkDesktopSurface);
+    public void StartInstallProgress() => _installProgressEngine.Start();
+    public void SetRealInstallProgress(double fraction01) => _installProgressEngine.SetRealProgress(fraction01);
+    public void NotifyRealInstallCompleted() => _installProgressEngine.NotifyRealCompleted();
+    public void StopProgressLoop() => _installProgressEngine.StopLoop();
+#if INCLUDE_CI_TOOLS
+    public void SetPreviewProgressFrame(double percentage, bool spinning) => _installProgressEngine.SetPreviewFrame(percentage, spinning);
+#endif
+
+    // =========================================================================
     // Frame Loop
     // =========================================================================
 
@@ -265,11 +315,11 @@ public sealed partial class SlotReelPresenter : Grid
 
         if (_mode == PresenterMode.NameDraw)
         {
-            StepNameDraw(dt);
+            _nameDrawEngine.Step(dt, _developerEggEngine);
         }
         else
         {
-            StepInstallProgress(dt);
+            _installProgressEngine.Step(dt);
         }
     }
 
@@ -511,7 +561,7 @@ public sealed partial class SlotReelPresenter : Grid
     private void OnPresenterSizeChanged(object sender, SizeChangedEventArgs e)
     {
         _clipGeometry.Rect = new Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height));
-        if (_mode == PresenterMode.NameDraw && _developerPhase == DeveloperPhase.None)
+        if (_mode == PresenterMode.NameDraw && !_developerEggEngine.IsActive)
         {
             double recomputed = ComputeFitScaleForNaturalWidth(_currentLogicalNaturalWidth);
             if (_fitScaleT >= 1.0)
@@ -538,4 +588,128 @@ public sealed partial class SlotReelPresenter : Grid
 
         return result.ToArray();
     }
+
+    // =========================================================================
+    // Explicit ISlotReelStage Implementation
+    // =========================================================================
+
+    bool ISlotReelStage.IsInstallProgressMode => _mode == PresenterMode.InstallProgress;
+    double ISlotReelStage.CellHeight => _cellHeight;
+    double ISlotReelStage.CurrentLogicalNaturalWidth
+    {
+        get => _currentLogicalNaturalWidth;
+        set => _currentLogicalNaturalWidth = value;
+    }
+
+    double ISlotReelStage.TargetFitScale
+    {
+        get => _targetFitScale;
+        set => _targetFitScale = value;
+    }
+
+    bool ISlotReelStage.IsFitScaleAnimating => _fitScaleT < 1.0;
+    bool ISlotReelStage.IsCelebrating => _celebrationT >= 0.0;
+    IReadOnlyList<SlotUnit> ISlotReelStage.Reels => _reels;
+    List<SlotUnit> ISlotReelStage.GetActiveReels() => GetActiveReels();
+    void ISlotReelStage.AddReel(SlotUnit reel) => _reels.Add(reel);
+
+    void ISlotReelStage.InsertReelAfter(SlotUnit existing, SlotUnit reel)
+    {
+        int idx = _reels.IndexOf(existing);
+        _reels.Insert(idx >= 0 ? idx + 1 : _reels.Count, reel);
+    }
+
+    void ISlotReelStage.ReplaceReelList(IReadOnlyList<SlotUnit> orderedReels)
+    {
+        _reels.Clear();
+        _reels.AddRange(orderedReels);
+    }
+
+    void ISlotReelStage.RemoveReelAt(int index) => RemoveReelAt(index);
+    void ISlotReelStage.ClearAllReels() => ClearAllReels();
+
+    SlotUnit ISlotReelStage.CreateColumn(
+        SlotKind kind,
+        string initialGlyph,
+        double x,
+        double width,
+        int poolIndex,
+        double cruiseSpeed,
+        SlotPoolKind poolKind) =>
+        CreateColumn(kind, initialGlyph, x, width, poolIndex, cruiseSpeed, poolKind);
+
+    string ISlotReelStage.PickPoolChar(int poolIndex, SlotPoolKind kind, string avoid) => PickPoolChar(poolIndex, kind, avoid);
+    string ISlotReelStage.PickCharForColumn(SlotUnit reel, string avoid) => PickCharForColumn(reel, avoid);
+    SlotPoolKind ISlotReelStage.ClassifyPoolKind(string grapheme) => ClassifyPoolKind(grapheme);
+    string[] ISlotReelStage.SplitTextElements(string text) => SplitTextElements(text);
+    double ISlotReelStage.ComputeFitScaleForNaturalWidth(double totalNaturalWidth) => ComputeFitScaleForNaturalWidth(totalNaturalWidth);
+    void ISlotReelStage.SnapFitScale(double scale) => SnapFitScale(scale);
+    void ISlotReelStage.AnimateFitScaleTo(double targetScale, double duration) => AnimateFitScaleTo(targetScale, duration);
+    void ISlotReelStage.StepFitScale(double dt) => StepFitScale(dt);
+
+    void ISlotReelStage.ResetStageTransformScale()
+    {
+        _stageTransform.ScaleX = 1.0;
+        _stageTransform.ScaleY = 1.0;
+    }
+
+    void ISlotReelStage.StartCelebration() => _celebrationT = 0.0;
+    void ISlotReelStage.ResetCelebration() => _celebrationT = -1.0;
+
+    double ISlotReelStage.StepCelebration(double dt)
+    {
+        if (_celebrationT < 0.0)
+        {
+            return 1.0;
+        }
+
+        _celebrationT += dt;
+        if (_celebrationT >= SlotReelPhysics.GroupBounceDuration)
+        {
+            _celebrationT = -1.0;
+            return 1.0;
+        }
+
+        return SlotReelPhysics.EvaluateGroupBounceScale(_celebrationT);
+    }
+
+    void ISlotReelStage.RenderAllReels(double bounceScale) => RenderAllReels(bounceScale);
+    void ISlotReelStage.EnsureRenderingLoop() => EnsureRenderingLoop();
+    void ISlotReelStage.StopRenderingLoop() => StopRenderingLoop();
+    void ISlotReelStage.SetMode(bool installProgressMode) =>
+        _mode = installProgressMode ? PresenterMode.InstallProgress : PresenterMode.NameDraw;
+
+    void ISlotReelStage.ConfigureSurface(
+        bool installProgressMode,
+        double glyphFontSize,
+        FontWeight glyphFontWeight,
+        double cellHeight,
+        bool enableEdgeFade,
+        bool enableDropShadow,
+        bool useSurfaceOverride,
+        bool darkSurfaceOverride)
+    {
+        _mode = installProgressMode ? PresenterMode.InstallProgress : PresenterMode.NameDraw;
+        _glyphFontSize = glyphFontSize;
+        _glyphFontWeight = glyphFontWeight;
+        _cellHeight = cellHeight;
+        _enableNakedEdgeFade = enableEdgeFade;
+        _enableGlyphDropShadow = enableDropShadow;
+        _useSurfaceOverride = useSurfaceOverride;
+        _darkSurfaceOverride = darkSurfaceOverride;
+    }
+
+    void ISlotReelStage.UpdateDesktopSurfaceTheme(bool darkDesktopSurface)
+    {
+        _useSurfaceOverride = true;
+        _darkSurfaceOverride = darkDesktopSurface;
+        RenderAllReels(1.0);
+    }
+
+    void ISlotReelStage.RaiseRevealCompleted() => RevealCompleted?.Invoke(this, EventArgs.Empty);
+    void ISlotReelStage.RaiseDeveloperChoreographyCompleted() => DeveloperChoreographyCompleted?.Invoke(this, EventArgs.Empty);
+    void ISlotReelStage.RaiseDeveloperRollBackCompleted(bool returnedToEmptyState) =>
+        DeveloperRollBackCompleted?.Invoke(this, returnedToEmptyState);
+    void ISlotReelStage.RaiseProgressChanged(double percentage) => ProgressChanged?.Invoke(this, percentage);
+    void ISlotReelStage.RaiseInstallProgressCompleted() => InstallProgressCompleted?.Invoke(this, EventArgs.Empty);
 }

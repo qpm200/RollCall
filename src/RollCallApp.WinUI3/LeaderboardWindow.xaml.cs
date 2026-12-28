@@ -256,8 +256,9 @@ public sealed partial class LeaderboardWindow : Window
                 EmptyStateImage.Source = new BitmapImage(new Uri(fullPath));
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("LeaderboardWindow.Illustration", "Failed to load empty-state illustration.", ex);
         }
     }
 
@@ -383,12 +384,15 @@ public sealed partial class LeaderboardWindow : Window
         {
             _owner.Activate();
         }
-        catch
+        catch (Exception ex)
         {
+            Helpers.AppLogger.Warn("LeaderboardWindow", "Failed to reactivate owner window on close.", ex);
         }
     }
 
+#if INCLUDE_CI_TOOLS
     internal Grid RootElement => RootGrid;
 
     internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+#endif
 }

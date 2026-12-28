@@ -1,15 +1,9 @@
 using Microsoft.UI.Text;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using RollCallApp.WinUI3.Motion;
-using Windows.Foundation;
-using Windows.UI;
-using Windows.UI.Text;
 
-namespace RollCallApp.WinUI3.Controls;
+namespace RollCallApp.WinUI3.Controls.Engines;
 
-public sealed partial class SlotReelPresenter : Grid
+internal sealed class InstallProgressReelEngine
 {
     private enum ProgressPhase
     {
@@ -21,127 +15,123 @@ public sealed partial class SlotReelPresenter : Grid
         Done
     }
 
-
-    // Installer progress state
+    private readonly ISlotReelStage _stage;
     private ProgressPhase _progressPhase = ProgressPhase.Idle;
     private double _progressElapsed;
     private double _realInstallProgress;
     private bool _realInstallFinished;
     private double _displayedProgressPct;
-    private bool _darkSurfaceOverride;
-    private bool _useSurfaceOverride;
-    private bool _enableNakedEdgeFade;
-    private bool _enableGlyphDropShadow;
 
-
-    public void ConfigureInstallProgressMode(bool darkDesktopSurface)
+    public InstallProgressReelEngine(ISlotReelStage stage)
     {
-        StopRenderingLoop();
-        _mode = PresenterMode.InstallProgress;
-        _glyphFontSize = 104.0;
-        _glyphFontWeight = FontWeights.Bold;
-        _cellHeight = SlotReelPhysics.ProgressCellHeight;
-        _enableNakedEdgeFade = true;
-        _enableGlyphDropShadow = true;
-        _useSurfaceOverride = true;
-        _darkSurfaceOverride = darkDesktopSurface;
-        SnapFitScale(1.0);
-        ClearAllReels();
+        _stage = stage ?? throw new ArgumentNullException(nameof(stage));
+    }
+
+    public bool IsBusy => _progressPhase != ProgressPhase.Idle && _progressPhase != ProgressPhase.Done;
+
+    public void ConfigureMode(bool darkDesktopSurface)
+    {
+        _stage.StopRenderingLoop();
+        _progressPhase = ProgressPhase.Idle;
+        _stage.ConfigureSurface(
+            installProgressMode: true,
+            glyphFontSize: 104.0,
+            glyphFontWeight: FontWeights.Bold,
+            cellHeight: SlotReelPhysics.ProgressCellHeight,
+            enableEdgeFade: true,
+            enableDropShadow: true,
+            useSurfaceOverride: true,
+            darkSurfaceOverride: darkDesktopSurface);
+        _stage.SnapFitScale(1.0);
+        _stage.ClearAllReels();
     }
 
     public void SetDesktopSurfaceTheme(bool darkDesktopSurface)
     {
-        _useSurfaceOverride = true;
-        _darkSurfaceOverride = darkDesktopSurface;
-        RenderAllReels(1.0);
+        _stage.UpdateDesktopSurfaceTheme(darkDesktopSurface);
     }
 
-    // =========================================================================
-    // Installer Progress Mode: 0% (2 slots) -> 10.0%..99.9% (5 slots) -> 100% (4 slots)
-    // =========================================================================
-
-    public void StartInstallProgress()
+    public void Start()
     {
-        StopRenderingLoop();
-        _mode = PresenterMode.InstallProgress;
+        _stage.StopRenderingLoop();
+        _stage.SetMode(installProgressMode: true);
         _progressPhase = ProgressPhase.Warmup;
         _progressElapsed = 0.0;
         _realInstallProgress = 0.0;
         _realInstallFinished = false;
         _displayedProgressPct = 0.0;
-        _celebrationT = -1.0;
-        SnapFitScale(1.0);
-        _stageTransform.ScaleX = 1.0;
-        _stageTransform.ScaleY = 1.0;
+        _stage.ResetCelebration();
+        _stage.SnapFitScale(1.0);
+        _stage.ResetStageTransformScale();
 
-        ClearAllReels();
+        _stage.ClearAllReels();
 
         double[] xs2 = SlotReelPhysics.ComputeCenteredSlotPositions([SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-        SlotUnit d0 = CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 11.2);
-        SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+        SlotUnit d0 = _stage.CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 11.2);
+        SlotUnit pct = _stage.CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
         d0.Pos = 0.0;
         d0.DrumPresence = 0.0;
         d0.DrumTarget = 0.0;
-        _reels.Add(d0);
-        _reels.Add(pct);
+        _stage.AddReel(d0);
+        _stage.AddReel(pct);
 
-        RenderAllReels(1.0);
-        EnsureRenderingLoop();
+        _stage.RenderAllReels(1.0);
+        _stage.EnsureRenderingLoop();
     }
 
-    public void SetRealInstallProgress(double fraction01)
+    public void SetRealProgress(double fraction01)
     {
         _realInstallProgress = SlotReelPhysics.Clamp01(fraction01);
     }
 
-    public void NotifyRealInstallCompleted()
+    public void NotifyRealCompleted()
     {
         _realInstallProgress = 1.0;
         _realInstallFinished = true;
     }
 
-    public void StopProgressLoop()
+    public void StopLoop()
     {
-        StopRenderingLoop();
+        _stage.StopRenderingLoop();
         _progressPhase = ProgressPhase.Idle;
     }
 
-    public void SetPreviewProgressFrame(double percentage, bool spinning)
+#if INCLUDE_CI_TOOLS
+    public void SetPreviewFrame(double percentage, bool spinning)
     {
-        StopRenderingLoop();
-        _mode = PresenterMode.InstallProgress;
+        _stage.StopRenderingLoop();
+        _stage.SetMode(installProgressMode: true);
         _progressPhase = spinning ? ProgressPhase.Cruise5 : ProgressPhase.Done;
-        _celebrationT = -1.0;
-        SnapFitScale(1.0);
-        _stageTransform.ScaleX = 1.0;
-        _stageTransform.ScaleY = 1.0;
-        ClearAllReels();
+        _stage.ResetCelebration();
+        _stage.SnapFitScale(1.0);
+        _stage.ResetStageTransformScale();
+        _stage.ClearAllReels();
 
         if (percentage < 10.0)
         {
             double[] xs2 = SlotReelPhysics.ComputeCenteredSlotPositions([SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-            SlotUnit d0 = CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 10.0);
+            SlotUnit d0 = _stage.CreateColumn(SlotKind.Digit, "0", xs2[0], SlotReelPhysics.ProgressDigitWidth, 0, 10.0);
             d0.Pos = Math.Max(0.0, percentage);
             d0.DrumPresence = spinning ? 1.0 : 0.0;
-            SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
-            _reels.Add(d0);
-            _reels.Add(pct);
+            SlotUnit pct = _stage.CreateColumn(SlotKind.Percent, "%", xs2[1], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            _stage.AddReel(d0);
+            _stage.AddReel(pct);
         }
         else if (percentage >= 99.95)
         {
             double[] xs4 = SlotReelPhysics.ComputeCenteredSlotPositions(
                 [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
-            SlotUnit d1 = CreateColumn(SlotKind.Digit, "1", xs4[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            SlotUnit d2 = CreateColumn(SlotKind.Digit, "0", xs4[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            SlotUnit d3 = CreateColumn(SlotKind.Digit, "0", xs4[2], SlotReelPhysics.ProgressDigitWidth, 0, 0);
-            SlotUnit pct = CreateColumn(SlotKind.Percent, "%", xs4[3], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            SlotUnit d1 = _stage.CreateColumn(SlotKind.Digit, "1", xs4[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit d2 = _stage.CreateColumn(SlotKind.Digit, "0", xs4[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit d3 = _stage.CreateColumn(SlotKind.Digit, "0", xs4[2], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit pct = _stage.CreateColumn(SlotKind.Percent, "%", xs4[3], SlotReelPhysics.ProgressPercentWidth, 0, 0);
             d1.Pos = 1.0;
             d2.Pos = 0.0;
             d3.Pos = 0.0;
-            _reels.Add(d1);
-            _reels.Add(d2);
-            _reels.Add(d3);
-            _reels.Add(pct);
+            _stage.AddReel(d1);
+            _stage.AddReel(d2);
+            _stage.AddReel(d3);
+            _stage.AddReel(pct);
         }
         else
         {
@@ -151,39 +141,41 @@ public sealed partial class SlotReelPresenter : Grid
             double ones = percentage % 10.0;
             double tenths = (percentage * 10.0) % 10.0;
 
-            SlotUnit rTens = CreateColumn(SlotKind.Digit, tens.ToString(), xs5[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rTens = _stage.CreateColumn(SlotKind.Digit, tens.ToString(), xs5[0], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rTens.Pos = tens + (spinning ? -0.04 : 0.0);
             rTens.DrumPresence = spinning ? 0.45 : 0.0;
 
-            SlotUnit rOnes = CreateColumn(SlotKind.Digit, ((int)ones).ToString(), xs5[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rOnes = _stage.CreateColumn(SlotKind.Digit, ((int)ones).ToString(), xs5[1], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rOnes.Pos = Math.Floor(ones) + (spinning ? 0.16 : 0.0);
             rOnes.DrumPresence = spinning ? 1.0 : 0.0;
 
-            SlotUnit rDot = CreateColumn(SlotKind.Dot, ".", xs5[2], SlotReelPhysics.ProgressDotWidth, 0, 0);
+            SlotUnit rDot = _stage.CreateColumn(SlotKind.Dot, ".", xs5[2], SlotReelPhysics.ProgressDotWidth, 0, 0);
 
-            SlotUnit rTenths = CreateColumn(SlotKind.Digit, ((int)tenths).ToString(), xs5[3], SlotReelPhysics.ProgressDigitWidth, 0, 0);
+            SlotUnit rTenths = _stage.CreateColumn(SlotKind.Digit, ((int)tenths).ToString(), xs5[3], SlotReelPhysics.ProgressDigitWidth, 0, 0);
             rTenths.Pos = Math.Floor(tenths) + (spinning ? -0.24 : 0.0);
             rTenths.DrumPresence = spinning ? 1.0 : 0.0;
 
-            SlotUnit rPct = CreateColumn(SlotKind.Percent, "%", xs5[4], SlotReelPhysics.ProgressPercentWidth, 0, 0);
+            SlotUnit rPct = _stage.CreateColumn(SlotKind.Percent, "%", xs5[4], SlotReelPhysics.ProgressPercentWidth, 0, 0);
 
-            _reels.Add(rTens);
-            _reels.Add(rOnes);
-            _reels.Add(rDot);
-            _reels.Add(rTenths);
-            _reels.Add(rPct);
+            _stage.AddReel(rTens);
+            _stage.AddReel(rOnes);
+            _stage.AddReel(rDot);
+            _stage.AddReel(rTenths);
+            _stage.AddReel(rPct);
         }
 
-        RenderAllReels(1.0);
+        _stage.RenderAllReels(1.0);
     }
+#endif
 
-    private void StepInstallProgress(double dt)
+    public void Step(double dt)
     {
         _progressElapsed += dt;
+        IReadOnlyList<SlotUnit> reels = _stage.Reels;
 
         if (_progressPhase == ProgressPhase.Warmup)
         {
-            SlotUnit r0 = _reels[0];
+            SlotUnit r0 = reels[0];
             if (_progressElapsed >= 0.20 && r0.State == SlotMotionState.Idle)
             {
                 r0.State = SlotMotionState.Starting;
@@ -212,7 +204,7 @@ public sealed partial class SlotReelPresenter : Grid
             }
 
             _displayedProgressPct = Math.Clamp(r0.Pos, 0.0, 9.6);
-            ProgressChanged?.Invoke(this, _displayedProgressPct);
+            _stage.RaiseProgressChanged(_displayedProgressPct);
 
             if (_progressElapsed >= 1.12 && r0.Pos >= 8.6)
             {
@@ -226,11 +218,11 @@ public sealed partial class SlotReelPresenter : Grid
             double realCapPct = _realInstallFinished ? 98.6 : Math.Max(14.0, Math.Min(96.0, 10.0 + _realInstallProgress * 88.0));
             double pct = Math.Min(easedTimePct, realCapPct);
             _displayedProgressPct = Math.Max(_displayedProgressPct, pct);
-            ProgressChanged?.Invoke(this, _displayedProgressPct);
+            _stage.RaiseProgressChanged(_displayedProgressPct);
 
-            SlotUnit tens = _reels[0];
-            SlotUnit ones = _reels[1];
-            SlotUnit tenths = _reels[3];
+            SlotUnit tens = reels[0];
+            SlotUnit ones = reels[1];
+            SlotUnit tenths = reels[3];
 
             double targetTenths = _displayedProgressPct * 10.0;
             tenths.Vel = (targetTenths - tenths.Pos) / Math.Max(dt, 0.016);
@@ -263,7 +255,7 @@ public sealed partial class SlotReelPresenter : Grid
         else if (_progressPhase == ProgressPhase.Fuse5To4)
         {
             bool allSettled = true;
-            foreach (SlotUnit r in _reels)
+            foreach (SlotUnit r in reels)
             {
                 if (r.Kind != SlotKind.Digit)
                 {
@@ -312,56 +304,45 @@ public sealed partial class SlotReelPresenter : Grid
             }
 
             _displayedProgressPct = 100.0;
-            ProgressChanged?.Invoke(this, 100.0);
+            _stage.RaiseProgressChanged(100.0);
 
             if (allSettled)
             {
                 _progressPhase = ProgressPhase.Done;
-                _celebrationT = 0.0;
-                InstallProgressCompleted?.Invoke(this, EventArgs.Empty);
+                _stage.StartCelebration();
+                _stage.RaiseInstallProgressCompleted();
             }
         }
 
-        for (int i = _reels.Count - 1; i >= 0; i--)
+        reels = _stage.Reels;
+        for (int i = reels.Count - 1; i >= 0; i--)
         {
-            SlotUnit r = _reels[i];
+            SlotUnit r = reels[i];
             r.DrumPresence += (r.DrumTarget - r.DrumPresence) * Math.Min(1.0, dt * 11.0);
             if (!r.StepMorph(dt))
             {
-                RemoveReelAt(i);
+                _stage.RemoveReelAt(i);
             }
         }
 
-        double groupScale = 1.0;
-        if (_celebrationT >= 0.0)
-        {
-            _celebrationT += dt;
-            if (_celebrationT >= SlotReelPhysics.GroupBounceDuration)
-            {
-                _celebrationT = -1.0;
-            }
-            else
-            {
-                groupScale = SlotReelPhysics.EvaluateGroupBounceScale(_celebrationT);
-            }
-        }
+        double groupScale = _stage.StepCelebration(dt);
+        _stage.RenderAllReels(groupScale);
 
-        RenderAllReels(groupScale);
-
-        if (_progressPhase == ProgressPhase.Done && _celebrationT < 0.0 && _reels.All(r => !r.IsMorphing && r.DrumPresence <= 0.01))
+        if (_progressPhase == ProgressPhase.Done && !_stage.IsCelebrating && _stage.Reels.All(r => !r.IsMorphing && r.DrumPresence <= 0.01))
         {
-            StopRenderingLoop();
+            _stage.StopRenderingLoop();
         }
     }
 
     private void Execute2To5ProgressFission()
     {
+        IReadOnlyList<SlotUnit> reels = _stage.Reels;
         _progressPhase = ProgressPhase.Fission2To5;
         double[] xs5 = SlotReelPhysics.ComputeCenteredSlotPositions(
             [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDotWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
 
-        SlotUnit parent = _reels[0];
-        SlotUnit pctReel = _reels[1];
+        SlotUnit parent = reels[0];
+        SlotUnit pctReel = reels[1];
         double originX = parent.X;
 
         parent.Pos = 0.65;
@@ -370,7 +351,7 @@ public sealed partial class SlotReelPresenter : Grid
         parent.DrumTarget = 1.0;
         parent.BeginMorph(xs5[0], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionParent);
 
-        SlotUnit ones = CreateColumn(SlotKind.Digit, "0", originX, SlotReelPhysics.ProgressDigitWidth, 0, 5.4);
+        SlotUnit ones = _stage.CreateColumn(SlotKind.Digit, "0", originX, SlotReelPhysics.ProgressDigitWidth, 0, 5.4);
         ones.Pos = 9.2;
         ones.Vel = 5.4;
         ones.State = SlotMotionState.Drive;
@@ -378,10 +359,10 @@ public sealed partial class SlotReelPresenter : Grid
         ones.DrumPresence = 0.8;
         ones.BeginMorph(xs5[1], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionChild);
 
-        SlotUnit dot = CreateColumn(SlotKind.Dot, ".", originX + 10.0, SlotReelPhysics.ProgressDotWidth, 0, 0);
+        SlotUnit dot = _stage.CreateColumn(SlotKind.Dot, ".", originX + 10.0, SlotReelPhysics.ProgressDotWidth, 0, 0);
         dot.BeginMorph(xs5[2], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.FissionChild);
 
-        SlotUnit tenths = CreateColumn(SlotKind.Digit, "0", originX + 16.0, SlotReelPhysics.ProgressDigitWidth, 0, 16.5);
+        SlotUnit tenths = _stage.CreateColumn(SlotKind.Digit, "0", originX + 16.0, SlotReelPhysics.ProgressDigitWidth, 0, 16.5);
         tenths.Pos = 0.0;
         tenths.Vel = 16.5;
         tenths.State = SlotMotionState.Drive;
@@ -391,25 +372,21 @@ public sealed partial class SlotReelPresenter : Grid
 
         pctReel.BeginMorph(xs5[4], 1.0, SlotReelPhysics.InstallerFissionDuration, false, SlotMorphRole.Normal);
 
-        _reels.Clear();
-        _reels.Add(parent);
-        _reels.Add(ones);
-        _reels.Add(dot);
-        _reels.Add(tenths);
-        _reels.Add(pctReel);
+        _stage.ReplaceReelList([parent, ones, dot, tenths, pctReel]);
     }
 
     private void Execute5To4ProgressFusion()
     {
+        IReadOnlyList<SlotUnit> reels = _stage.Reels;
         _progressPhase = ProgressPhase.Fuse5To4;
         double[] xs4 = SlotReelPhysics.ComputeCenteredSlotPositions(
             [SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressDigitWidth, SlotReelPhysics.ProgressPercentWidth]);
 
-        SlotUnit rTens = _reels[0];
-        SlotUnit rOnes = _reels[1];
-        SlotUnit rDot = _reels[2];
-        SlotUnit rTenths = _reels[3];
-        SlotUnit rPct = _reels[4];
+        SlotUnit rTens = reels[0];
+        SlotUnit rOnes = reels[1];
+        SlotUnit rDot = reels[2];
+        SlotUnit rTenths = reels[3];
+        SlotUnit rPct = reels[4];
 
         rTens.Vel = 11.5;
         rTens.State = SlotMotionState.Cruising;
@@ -437,7 +414,6 @@ public sealed partial class SlotReelPresenter : Grid
         rPct.BeginMorph(xs4[3], 1.0, SlotReelPhysics.InstallerFusionDuration, false, SlotMorphRole.Normal);
     }
 
-
     private static void BeginDigitReelDeceleration(SlotUnit r, int finalDigit)
     {
         double v0 = Math.Max(5.0, r.Vel);
@@ -450,5 +426,4 @@ public sealed partial class SlotReelPresenter : Grid
         r.SpringB = b;
         r.HasFlashed = false;
     }
-
 }

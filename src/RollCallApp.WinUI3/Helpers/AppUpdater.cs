@@ -80,8 +80,9 @@ internal static class AppUpdater
             string manifestPath = Path.Combine(AppContext.BaseDirectory, InstallerEngine.InstallManifestFileName);
             return File.Exists(manifestPath);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppUpdater", "Failed checking install manifest presence.", ex);
             return false;
         }
     }
@@ -397,7 +398,17 @@ internal static class AppUpdater
                     AppLogger.Warn("AppUpdater", $"Download attempt via {routeLabel} threw for {release.TagName}.", ex);
                 }
 
-                try { if (File.Exists(localAssetPath)) File.Delete(localAssetPath); } catch { }
+                try
+                {
+                    if (File.Exists(localAssetPath))
+                    {
+                        File.Delete(localAssetPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("AppUpdater", $"Failed to delete temp download '{localAssetPath}'.", ex);
+                }
             }
 
             if (!dlOk)
@@ -768,8 +779,9 @@ internal static class AppUpdater
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AppUpdater", $"Failed to delete temp directory '{path}'.", ex);
         }
     }
 }

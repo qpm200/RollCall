@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,11 +7,9 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using RollCallApp.WinUI3.Setup;
+using RollCallApp.WinUI3.ViewModels;
 using RollCallCore;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
-using Windows.Storage;
-using Windows.System;
 using Windows.UI;
 
 namespace RollCallApp.WinUI3;
@@ -24,59 +19,24 @@ public sealed partial class MainWindow : Window
     private const int WindowWidthDip = 532;
     private const int WindowHeightDip = 184;
     private const string HomepageUrl = "https://github.com/qpm200";
-    private const string InitialDisplayText = "准备点名";
-    private const string RoundExhaustedDisplayText = "本轮已抽完";
-    internal const string EmptyPoolDisplayText = "暂无可抽";
-    private const string DeveloperEasterEggDisplayText = "开发者：陈消元";
-    private const int DeveloperEasterEggTapCount = 5;
-    private static readonly TimeSpan DeveloperEasterEggTapWindow = TimeSpan.FromSeconds(3);
-
-    private enum ActionButtonVisualState
-    {
-        Ready,
-        Rolling,
-        Revealing
-    }
-
-    private static readonly string[] DefaultStudents =
-    [
-        "张三", "李四", "王五", "赵六", "钱七", "孙八", "周九", "吴十"
-    ];
+    internal const string EmptyPoolDisplayText = RollCallSessionController.EmptyPoolDisplayText;
 
     private readonly SolidColorBrush _rollingButtonBackground;
     private readonly SolidColorBrush _rollingButtonForeground;
 
     private readonly IRollCallService _rollService;
-    private readonly IRosterStore _rosterStore;
-    private readonly IWeightStateStore _weightStateStore;
+    private readonly RollCallSessionController _session;
     private readonly EdgeAutoHideController _edgeAutoHide;
 
-    private string _rosterFilePath;
-    private readonly AsyncWeightStateWriter _weightStateWriter;
-    private string _fontMetricsFilePath;
-    private DateTime _lastFontMetricsWriteUtc = DateTime.MinValue;
-    private Encoding _rosterEncoding = new UTF8Encoding(false);
-    private string _rosterNewLine = "\r\n";
-    private bool _rosterFileExists;
-    private bool _rosterReadBlocked;
-    private bool _weightReadBlocked;
     private bool _alwaysOnTop = true;
     private volatile bool _reelAnimationEnabled = true;
-    private volatile bool _isRevealing;
-    private bool _isDeveloperAnimating;
-    private bool _isDeveloperShowing;
-    private bool _showingRemainingOnExcludeButton;
-    private long _drawGeneration;
     private bool _isSecondaryWindowOpen;
     private Window? _activeChildWindow;
     private volatile bool _isClosed;
-    private string _currentDisplayName = InitialDisplayText;
-    private string _preRollDisplayName = InitialDisplayText;
     private CancellationTokenSource? _strikeoutCts;
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
-    private readonly List<DateTime> _developerTapTimestampsUtc = [];
     private DispatcherTimer? _developerHoldTimer;
     private DispatcherTimer? _easterEggScheduleTimer;
     private UpdateReleaseInfo? _availableUpdate;
@@ -93,18 +53,24 @@ public sealed partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(rosterStore);
 
         _rollService = rollService;
-        _rosterStore = rosterStore;
-        _weightStateStore = weightStateStore ?? new JsonWeightStateStore();
-        _rosterFilePath = !string.IsNullOrWhiteSpace(initialRosterPath)
+        string resolvedRosterPath = !string.IsNullOrWhiteSpace(initialRosterPath)
             ? Path.GetFullPath(initialRosterPath)
             : RosterPathResolver.ResolveInitialRosterPath();
-        string initialWeightStatePath = RosterPathResolver.ResolveInitialWeightStatePath(_rosterFilePath);
-        _weightStateWriter = new AsyncWeightStateWriter(
-            _weightStateStore,
-            initialWeightStatePath,
+        IWeightStateStore effectiveWeightStore = weightStateStore ?? new JsonWeightStateStore();
+        var weightStateWriter = new AsyncWeightStateWriter(
+            effectiveWeightStore,
+            RosterPathResolver.ResolveInitialWeightStatePath(resolvedRosterPath),
             RosterPathResolver.GetLocalAppDataWeightStatePath(),
             (msg, ex) => AppLogger.Warn("WeightStateWriter", msg, ex));
-        _fontMetricsFilePath = RosterPathResolver.ResolveFontMetricsPath();
+
+        _session = new RollCallSessionController(
+            rollService,
+            rosterStore,
+            effectiveWeightStore,
+            weightStateWriter,
+            resolvedRosterPath,
+            RosterPathResolver.ResolveFontMetricsPath(),
+            LogSessionDiagnostic);
 
         var app = (App)Application.Current;
         if (initialSettings is not null)
@@ -174,20 +140,19 @@ public sealed partial class MainWindow : Window
         };
 
         _rollService.NameChanged += OnNameChangedFromCore;
-        LoadRosterFromDisk();
-        ReloadFontMetricsIfChanged(force: true);
-        LoadWeightStateFromDisk();
+        InitialLoadOutcome init = _session.LoadInitialState(DateTime.Now);
+        ReelPresenter.UpdatePools(init.ActiveNames);
+        ApplyInitialLoadNotifications(init);
 
-        // 彩蛋开关与课程周期由上课时间表静默驱动：启动时同步一次，之后每 30 秒检查切课边界。
-        ApplyChenEasterEggScheduleFromClock();
+        // Timetable easter egg and lesson lifecycle stay synchronized quietly every 30s.
         StartChenEasterEggScheduleTimer();
 
-        UpdateTempControlStates();
+        ApplyUiState(init.UiState, syncDisplay: true);
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
         Closed += OnWindowClosed;
 
-        // 仅在常规启动（非截图预览模式）下静默延迟检查更新，断网或超时不打扰上课
+        // Only run delayed silent update check in normal app mode (never during headless CI capture).
         if (initialSettings is not null)
         {
             _ = RunSilentStartupUpdateCheckAsync();
@@ -196,6 +161,38 @@ public sealed partial class MainWindow : Window
 
     private bool ShouldUseReelAnimation =>
         _reelAnimationEnabled && Controls.SlotReelPresenter.IsSystemAnimationsEnabled();
+
+    private static void LogSessionDiagnostic(string context, string message, Exception? ex)
+    {
+        if (ex is not null)
+        {
+            AppLogger.Warn(context, message, ex);
+        }
+        else
+        {
+            AppLogger.Info(context, message);
+        }
+    }
+
+    private void ApplyInitialLoadNotifications(InitialLoadOutcome init)
+    {
+        if (!init.RosterLoadedOk)
+        {
+            string errTip = $"名单文件读取失败（已锁定保护原文件，避免误覆盖）：{init.RosterError}";
+            ToolTipService.SetToolTip(AppTitleBar, errTip);
+            ToolTipService.SetToolTip(NameCardBorder, errTip);
+            return;
+        }
+
+        if (!init.WeightLoadedOk)
+        {
+            ToolTipService.SetToolTip(AppTitleBar, $"点名记录读取失败（已锁定保护原文件不被覆盖）：{init.WeightError}");
+        }
+        else if (init.WeightCorruptBackedUp)
+        {
+            ToolTipService.SetToolTip(AppTitleBar, "检测到旧点名记录损坏，已自动备份为 .corrupt 文件。");
+        }
+    }
 
     internal void WakeFromAnotherInstance()
     {
@@ -301,7 +298,7 @@ public sealed partial class MainWindow : Window
                 }
             },
             GetAvailableUpdate = () => _availableUpdate,
-            IsDrawAndExcludeEnabled = IsDrawAndExcludeEnabled,
+            IsDrawAndExcludeEnabled = () => _session.DrawAndExcludeMode,
             IsAlwaysOnTop = () => _alwaysOnTop,
             IsEdgeAutoHideEnabled = () => _edgeAutoHide.IsEnabled,
             IsReelAnimationEnabled = () => _reelAnimationEnabled,
@@ -315,7 +312,7 @@ public sealed partial class MainWindow : Window
         _reelAnimationEnabled = enabled;
         ((App)Application.Current).SetAnimationsUserPreference(_reelAnimationEnabled);
         SaveAppSettings();
-        if (_rollService.IsRolling)
+        if (_session.IsRolling)
         {
             if (ShouldUseReelAnimation)
             {
@@ -331,21 +328,19 @@ public sealed partial class MainWindow : Window
                 DisplayNameText.Visibility = Visibility.Visible;
             }
         }
-        else if (_isDeveloperAnimating || _isDeveloperShowing)
+        else if (_session.IsDeveloperAnimating || _session.IsDeveloperShowing)
         {
             if (!ShouldUseReelAnimation)
             {
                 StopDeveloperHoldTimer();
-                _isDeveloperAnimating = false;
-                _isDeveloperShowing = true;
-                ShowStaticDisplay(DeveloperEasterEggDisplayText);
-                UpdateActionButtonState(ActionButtonVisualState.Ready);
+                _session.BeginDeveloperEgg(animated: false);
+                ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
                 StartDeveloperHoldTimer();
             }
         }
-        else if (!_isRevealing)
+        else if (!_session.IsRevealing)
         {
-            ShowStaticDisplay(_currentDisplayName, isEmptyState: _rollService.NameCount == 0 && _currentDisplayName == EmptyPoolDisplayText);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
         }
     }
 
@@ -449,30 +444,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private bool IsDrawAndExcludeEnabled()
-    {
-        return _rollService is IRollCallStatsProvider statsProvider && statsProvider.DrawAndExcludeMode;
-    }
-
-    private void OnAutoExcludeModeButtonClick(object sender, RoutedEventArgs e)
-    {
-        SetAutoExcludeMode(!IsDrawAndExcludeEnabled());
-    }
+    private void OnAutoExcludeModeButtonClick(object sender, RoutedEventArgs e) =>
+        SetAutoExcludeMode(!_session.DrawAndExcludeMode);
 
     private void SetAutoExcludeMode(bool enabled)
     {
-        if (_rollService is not IRollCallStatsProvider statsProvider)
-        {
-            return;
-        }
-
-        statsProvider.DrawAndExcludeMode = enabled;
+        _session.DrawAndExcludeMode = enabled;
         UpdateAutoExcludeModeVisual();
     }
 
     private void UpdateAutoExcludeModeVisual()
     {
-        bool enabled = IsDrawAndExcludeEnabled();
+        bool enabled = _session.DrawAndExcludeMode;
         AutoExcludeModeIconActive.Opacity = enabled ? 1.0 : 0.0;
         AutoExcludeModeIconInactive.Opacity = enabled ? 0.0 : 1.0;
 
@@ -525,24 +508,48 @@ public sealed partial class MainWindow : Window
         {
             UiMotion.AnimateOpacity(PinIconActive, activeOpacity, UiMotion.PinCrossFadeDurationMs);
             UiMotion.AnimateOpacity(PinIconInactive, inactiveOpacity, UiMotion.PinCrossFadeDurationMs);
-            UiMotion.AnimateTransformProperty(
-                PinIconActive,
-                activeTransform,
-                "Rotation",
-                activeRotation,
-                UiMotion.PinCrossFadeDurationMs);
-            UiMotion.AnimateTransformProperty(
-                PinIconInactive,
-                inactiveTransform,
-                "Rotation",
-                inactiveRotation,
-                UiMotion.PinCrossFadeDurationMs);
+            UiMotion.AnimateTransformProperty(PinIconActive, activeTransform, "Rotation", activeRotation, UiMotion.PinCrossFadeDurationMs);
+            UiMotion.AnimateTransformProperty(PinIconInactive, inactiveTransform, "Rotation", inactiveRotation, UiMotion.PinCrossFadeDurationMs);
         }
 
         string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
         ToolTipService.SetToolTip(PinButton, tip);
     }
 
+    private void StartChenEasterEggScheduleTimer()
+    {
+        if (_easterEggScheduleTimer is not null)
+        {
+            return;
+        }
+
+        _easterEggScheduleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _easterEggScheduleTimer.Tick += OnChenEasterEggScheduleTimerTick;
+        _easterEggScheduleTimer.Start();
+    }
+
+    private void StopChenEasterEggScheduleTimer()
+    {
+        if (_easterEggScheduleTimer is null)
+        {
+            return;
+        }
+
+        _easterEggScheduleTimer.Stop();
+        _easterEggScheduleTimer.Tick -= OnChenEasterEggScheduleTimerTick;
+        _easterEggScheduleTimer = null;
+    }
+
+    private void OnChenEasterEggScheduleTimerTick(object? sender, object e)
+    {
+        if (_isClosed)
+        {
+            StopChenEasterEggScheduleTimer();
+            return;
+        }
+
+        _session.ApplyChenEasterEggSchedule(DateTime.Now);
+    }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
@@ -550,17 +557,14 @@ public sealed partial class MainWindow : Window
         CancellationTokenSource? pendingCheck = Interlocked.Exchange(ref _updateCheckCts, null);
         if (pendingCheck is not null)
         {
-            try { pendingCheck.Cancel(); } catch { }
+            try { pendingCheck.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         SaveAppSettings(includeWindowPosition: true);
-        FlushWeightStateSave();
+        _session.FlushWeightStateSave();
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
-        _easterEggScheduleTimer?.Stop();
-        _isRevealing = false;
-        _isDeveloperAnimating = false;
-        _isDeveloperShowing = false;
+        StopChenEasterEggScheduleTimer();
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
         ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
         ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
@@ -575,6 +579,7 @@ public sealed partial class MainWindow : Window
         _rollService.CancelRolling();
     }
 
+#if INCLUDE_CI_TOOLS
     internal Grid RootElement => RootGrid;
 
     internal void PauseEdgeAutoHide() => _edgeAutoHide.Pause();
@@ -588,14 +593,13 @@ public sealed partial class MainWindow : Window
         int totalCount,
         bool showEmptyState = false)
     {
-        _isRevealing = false;
         AppTitleBar.Subtitle = string.Empty;
         UpdateThemeAwareVisuals();
 
         if (showEmptyState)
         {
             ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
-            UpdateActionButtonState(ActionButtonVisualState.Ready);
+            UpdateActionButtonVisual(SessionActionButtonState.Ready);
             TempExcludeButton.Content = "划掉";
             TempExcludeButton.IsEnabled = false;
             TempResetButton.IsEnabled = false;
@@ -608,17 +612,18 @@ public sealed partial class MainWindow : Window
             DisplayNameText.Visibility = Visibility.Collapsed;
             ReelPresenter.Visibility = Visibility.Visible;
             ReelPresenter.SetPreviewRollingFrame(displayName);
-            UpdateActionButtonState(ActionButtonVisualState.Rolling);
+            UpdateActionButtonVisual(SessionActionButtonState.Rolling);
             TempExcludeButton.Content = "划掉";
             TempExcludeButton.IsEnabled = false;
             return;
         }
 
         ShowStaticDisplay(displayName, isEmptyState: false);
-        UpdateActionButtonState(ActionButtonVisualState.Ready);
-        bool hasSelectedName = displayName != InitialDisplayText && displayName != EmptyPoolDisplayText;
+        UpdateActionButtonVisual(SessionActionButtonState.Ready);
+        bool hasSelectedName = displayName != RollCallSessionController.InitialDisplayText && displayName != EmptyPoolDisplayText;
         TempExcludeButton.Content = "划掉";
         TempExcludeButton.IsEnabled = hasSelectedName;
         TempResetButton.IsEnabled = false;
     }
+#endif
 }

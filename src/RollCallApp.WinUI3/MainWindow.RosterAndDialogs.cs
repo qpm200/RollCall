@@ -1,9 +1,9 @@
-using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Setup;
+using RollCallApp.WinUI3.ViewModels;
 using RollCallCore;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -12,94 +12,6 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
-    private void ReloadFontMetricsIfChanged(bool force = false)
-    {
-        if (_rollService is not IRollCallStatsProvider statsProvider)
-        {
-            return;
-        }
-
-        try
-        {
-            if (string.IsNullOrWhiteSpace(_fontMetricsFilePath))
-            {
-                _fontMetricsFilePath = RosterPathResolver.ResolveFontMetricsPath();
-            }
-
-            DateTime currentWriteUtc = FontMetricsFilterLoader.GetLastWriteUtcOrMin(_fontMetricsFilePath);
-            if (!force && currentWriteUtc == _lastFontMetricsWriteUtc)
-            {
-                return;
-            }
-
-            _lastFontMetricsWriteUtc = currentWriteUtc;
-            FontMetricsFilterData filter = FontMetricsFilterLoader.Load(_fontMetricsFilePath);
-            statsProvider.ApplyFontMetricsFilter(filter);
-            RefreshReelPools();
-            UpdateTempControlStates();
-
-            if (!_rollService.IsRolling && !_isRevealing && !_isDeveloperAnimating && !_isDeveloperShowing)
-            {
-                if (_rollService.NameCount == 0 && !_rosterReadBlocked)
-                {
-                    ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
-                }
-                else if (_rollService.NameCount > 0 && _currentDisplayName == EmptyPoolDisplayText && !_rosterReadBlocked)
-                {
-                    ShowStaticDisplay(InitialDisplayText);
-                }
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private void LoadRosterFromDisk()
-    {
-        RosterFileData fileData;
-        bool loadedOk = true;
-        string? readError = null;
-        if (_rosterStore is TextFileNameLoader strictLoader)
-        {
-            loadedOk = strictLoader.TryLoadRoster(_rosterFilePath, out fileData, out readError);
-        }
-        else
-        {
-            fileData = _rosterStore.LoadRoster(_rosterFilePath);
-        }
-
-        _rosterEncoding = fileData.DetectedEncoding;
-        _rosterNewLine = fileData.NewLine;
-        _rosterFileExists = fileData.FileExists;
-        _rosterReadBlocked = !loadedOk;
-
-        if (loadedOk && fileData.Entries.Length > 0)
-        {
-            _rollService.LoadRoster(fileData.Entries);
-        }
-
-        if (loadedOk && _rollService.TotalRosterCount == 0)
-        {
-            _rollService.LoadNames(DefaultStudents);
-        }
-
-        RefreshReelPools();
-        if (!loadedOk)
-        {
-            ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
-            string errTip = $"名单文件读取失败（已锁定保护原文件，避免误覆盖）：{readError}";
-            ToolTipService.SetToolTip(AppTitleBar, errTip);
-            ToolTipService.SetToolTip(NameCardBorder, errTip);
-            return;
-        }
-
-        ShowStaticDisplay(
-            _rollService.NameCount == 0 ? EmptyPoolDisplayText : InitialDisplayText,
-            isEmptyState: _rollService.NameCount == 0);
-    }
-
-
     private async Task ShowEmptyRosterAlertAsync()
     {
         if (_isSecondaryWindowOpen || _isClosed)
@@ -107,31 +19,32 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_rosterReadBlocked)
+        if (_session.RosterReadBlocked)
         {
-            ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
             return;
         }
 
-        string text = _rollService.TotalRosterCount > 0
+        string text = _session.TotalRosterCount > 0
             ? "当前所有学生均已被划掉，请在“名册管理”中恢复后再点名。"
             : "学生名单为空，请先检查名单文件。";
-        ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
+        _session.SetStaticDisplayState(EmptyPoolDisplayText);
+        ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
         ToolTipService.SetToolTip(NameCardBorder, text);
 
-        if (_rollService.TotalRosterCount > 0)
+        if (_session.TotalRosterCount > 0)
         {
             await OpenRosterManagerAsync(text);
         }
     }
 
     // =========================================================================
-    // MainWindow .txt Drag-and-Drop Roster Import
+    // MainWindow .txt Drag-and-Drop Roster Import & Child Dialogs
     // =========================================================================
 
     private void OnRootDragOver(object sender, DragEventArgs e)
     {
-        if (_isSecondaryWindowOpen || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        if (_isSecondaryWindowOpen || _session.IsBusy)
         {
             e.AcceptedOperation = DataPackageOperation.None;
             return;
@@ -150,15 +63,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRootDragLeave(object sender, DragEventArgs e)
-    {
+    private void OnRootDragLeave(object sender, DragEventArgs e) =>
         DropHintOverlay.Visibility = Visibility.Collapsed;
-    }
 
     private async void OnRootDrop(object sender, DragEventArgs e)
     {
         DropHintOverlay.Visibility = Visibility.Collapsed;
-        if (_isSecondaryWindowOpen || _isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        if (_isSecondaryWindowOpen || _isClosed || _session.IsBusy)
         {
             return;
         }
@@ -224,36 +135,14 @@ public sealed partial class MainWindow : Window
             }
 
             CancelActiveAnimationAndFinalize();
-            RosterPathResolver.TryBackupRosterToBak(_rosterFilePath);
-
-            RosterEntry[] entriesToSave = preview.Entries;
-            if (_rollService is IRollCallStatsProvider statsProvider)
-            {
-                statsProvider.ApplyImportedRoster(entriesToSave);
-            }
-            else
-            {
-                _rollService.LoadRoster(entriesToSave);
-            }
-
-            _rosterReadBlocked = false;
-            _showingRemainingOnExcludeButton = false;
-            ReloadFontMetricsIfChanged(force: true);
-            RefreshReelPools();
-
-            if (_rollService.NameCount == 0)
-            {
-                ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
-            }
-            else
-            {
-                ShowStaticDisplay(InitialDisplayText);
-                ToolTipService.SetToolTip(NameCardBorder, null);
-            }
-
-            UpdateTempControlStates();
-            SaveRosterWithFallback(entriesToSave);
-            EnqueueWeightStateSave();
+            RosterApplyOutcome applied = _session.ApplyRosterEdits(
+                preview.Entries,
+                importedNewRoster: true,
+                usedExcludeAll: false,
+                path => RosterPathResolver.TryBackupRosterToBak(path));
+            ApplyRosterOutcomeToUi(applied);
+            PersistRosterWithUiNotice(applied.EntriesToSave);
+            _session.EnqueueWeightStateSave();
         }
         finally
         {
@@ -298,9 +187,13 @@ public sealed partial class MainWindow : Window
         }
 
         CancelActiveAnimationAndFinalize();
-        ReloadFontMetricsIfChanged();
+        FontMetricsReloadOutcome reloaded = _session.ReloadFontMetricsIfChanged();
+        if (reloaded.Reloaded)
+        {
+            ReelPresenter.UpdatePools(reloaded.ActiveNames);
+        }
 
-        if (_rosterReadBlocked)
+        if (_session.RosterReadBlocked)
         {
             await ShowSaveErrorNoticeAsync("原名单文件当前被占用或没有读取权限，已禁止打开编辑保存以防误覆盖原名单。请解除占用后重启程序。");
             return;
@@ -312,9 +205,9 @@ public sealed partial class MainWindow : Window
         {
             var managerWindow = new RosterManagerWindow(
                 this,
-                _rollService.GetRoster(),
-                _rosterFilePath,
-                _rosterFileExists,
+                _session.GetRosterSnapshot(),
+                _session.RosterFilePath,
+                _session.RosterFileExists,
                 noticeMessage);
             _activeChildWindow = managerWindow;
 
@@ -324,52 +217,14 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            RosterEntry[] mergedToSave = updated;
-            if (_rollService is IRollCallStatsProvider statsProvider)
-            {
-                mergedToSave = managerWindow.ImportedNewRoster
-                    ? updated
-                    : statsProvider.MergeVisibleEditsWithHiddenEntries(updated);
-
-                if (managerWindow.ImportedNewRoster)
-                {
-                    RosterPathResolver.TryBackupRosterToBak(_rosterFilePath);
-                    statsProvider.ApplyImportedRoster(mergedToSave);
-                    _showingRemainingOnExcludeButton = false;
-                }
-                else
-                {
-                    _rollService.LoadRoster(mergedToSave);
-                    statsProvider.NotifyRosterSelectionEdit(
-                        _rollService.NameCount,
-                        _rollService.TotalRosterCount,
-                        managerWindow.UsedExcludeAll);
-                }
-            }
-            else
-            {
-                _rollService.LoadRoster(mergedToSave);
-            }
-
-            RefreshReelPools();
-
-            if (_rollService.NameCount == 0)
-            {
-                ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
-            }
-            else if (managerWindow.ImportedNewRoster ||
-                     _currentDisplayName == EmptyPoolDisplayText ||
-                     (_currentDisplayName != InitialDisplayText &&
-                      _currentDisplayName != RoundExhaustedDisplayText &&
-                      !_rollService.GetRoster().Any(entry => !entry.IsExcluded && entry.Name == _currentDisplayName)))
-            {
-                ShowStaticDisplay(InitialDisplayText);
-                ToolTipService.SetToolTip(NameCardBorder, null);
-            }
-
-            UpdateTempControlStates();
-            SaveRosterWithFallback(mergedToSave);
-            EnqueueWeightStateSave();
+            RosterApplyOutcome applied = _session.ApplyRosterEdits(
+                updated,
+                managerWindow.ImportedNewRoster,
+                managerWindow.UsedExcludeAll,
+                path => RosterPathResolver.TryBackupRosterToBak(path));
+            ApplyRosterOutcomeToUi(applied);
+            PersistRosterWithUiNotice(applied.EntriesToSave);
+            _session.EnqueueWeightStateSave();
         }
         finally
         {
@@ -382,43 +237,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SaveRosterWithFallback(RosterEntry[] updated)
+    private void ApplyRosterOutcomeToUi(RosterApplyOutcome applied)
     {
-        try
+        ReelPresenter.UpdatePools(applied.ActiveNames);
+        if (applied.ClearEmptyToolTip)
         {
-            _rosterStore.SaveRoster(_rosterFilePath, updated, _rosterEncoding, _rosterNewLine);
-            _rosterFileExists = true;
-            return;
+            ToolTipService.SetToolTip(NameCardBorder, null);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+
+        ApplyUiState(applied.UiState, syncDisplay: applied.ShowEmptyState || applied.ResetDisplayToInitial);
+    }
+
+    private void PersistRosterWithUiNotice(RosterEntry[] entries)
+    {
+        RosterSaveOutcome outcome = _session.SaveRosterWithFallback(
+            entries,
+            RosterPathResolver.GetExecutableDirectoryFilePath(),
+            RosterPathResolver.GetLocalAppDataFilePath(),
+            RosterPathResolver.GetWeightStateFilePath);
+
+        if (!string.IsNullOrWhiteSpace(outcome.NoticeTip))
         {
-            string exeDirPath = RosterPathResolver.GetExecutableDirectoryFilePath();
-            string localFallbackPath = RosterPathResolver.GetLocalAppDataFilePath();
-            string? fallbackErr = null;
+            ToolTipService.SetToolTip(AppTitleBar, outcome.NoticeTip);
+        }
 
-            if (string.Equals(_rosterFilePath, exeDirPath, StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    _rosterStore.SaveRoster(localFallbackPath, updated, _rosterEncoding, _rosterNewLine);
-                    _rosterFilePath = localFallbackPath;
-                    _rosterFileExists = true;
-                    _weightStateWriter.UpdatePath(RosterPathResolver.GetWeightStateFilePath(localFallbackPath));
-                    EnqueueWeightStateSave();
-                    ToolTipService.SetToolTip(AppTitleBar, $"安装目录只读，名单已保存至：{localFallbackPath}");
-                    return;
-                }
-                catch (Exception fbEx)
-                {
-                    fallbackErr = fbEx.Message;
-                }
-            }
-
-            string errMsg = fallbackErr is null
-                ? $"名册已在当前会话生效，但写回文件失败：{ex.Message}"
-                : $"名册已在当前会话生效，但写回原目录与用户目录均失败：{ex.Message}；回退失败：{fallbackErr}";
-            ToolTipService.SetToolTip(AppTitleBar, errMsg);
-            _ = ShowSaveErrorNoticeAsync(errMsg);
+        if (!string.IsNullOrWhiteSpace(outcome.ModalErrorMessage))
+        {
+            _ = ShowSaveErrorNoticeAsync(outcome.ModalErrorMessage);
         }
     }
 
@@ -505,72 +350,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnHomepageClick(object sender, RoutedEventArgs e)
-    {
-        OpenExternalUrl(HomepageUrl);
-    }
-
-    private void LoadWeightStateFromDisk()
-    {
-        if (_rollService is not IRollCallStatsProvider statsProvider)
-        {
-            return;
-        }
-
-        try
-        {
-            if (_weightStateStore is JsonWeightStateStore strictStore)
-            {
-                bool loadedOk = strictStore.TryLoad(
-                    _weightStateWriter.CurrentPath,
-                    out DynamicWeightSnapshot snapshot,
-                    out bool corruptBackedUp,
-                    out string? errorMessage);
-                if (!loadedOk)
-                {
-                    _weightReadBlocked = true;
-                    ToolTipService.SetToolTip(AppTitleBar, $"点名记录读取失败（已锁定保护原文件不被覆盖）：{errorMessage}");
-                    return;
-                }
-
-                _weightReadBlocked = false;
-                statsProvider.ImportWeightState(snapshot);
-                if (corruptBackedUp)
-                {
-                    ToolTipService.SetToolTip(AppTitleBar, "检测到旧点名记录损坏，已自动备份为 .corrupt 文件。");
-                }
-            }
-            else
-            {
-                DynamicWeightSnapshot snapshot = _weightStateStore.Load(_weightStateWriter.CurrentPath);
-                statsProvider.ImportWeightState(snapshot);
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warn("MainWindow.WeightLoad", "Failed to load weight state from disk.", ex);
-        }
-    }
-
-    private void EnqueueWeightStateSave()
-    {
-        if (_weightReadBlocked || _rollService is not IRollCallStatsProvider statsProvider)
-        {
-            return;
-        }
-
-        _weightStateWriter.EnqueueSave(statsProvider.ExportWeightState());
-    }
-
-    private void FlushWeightStateSave()
-    {
-        if (_weightReadBlocked || _rollService is not IRollCallStatsProvider statsProvider)
-        {
-            return;
-        }
-
-        _weightStateWriter.Flush(statsProvider.ExportWeightState());
-    }
+    private void OnHomepageClick(object sender, RoutedEventArgs e) => OpenExternalUrl(HomepageUrl);
 
     private async void OnLeaderboardClick(object sender, RoutedEventArgs e)
     {
@@ -599,29 +379,28 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenLeaderboardAsync()
     {
-        if (_isSecondaryWindowOpen || _isClosed || _rollService is not IRollCallStatsProvider statsProvider)
+        if (_isSecondaryWindowOpen || _isClosed || _rollService is not IRollCallStatsProvider)
         {
             return;
         }
 
         CancelActiveAnimationAndFinalize();
-        ReloadFontMetricsIfChanged();
+        FontMetricsReloadOutcome reloaded = _session.ReloadFontMetricsIfChanged();
+        if (reloaded.Reloaded)
+        {
+            ReelPresenter.UpdatePools(reloaded.ActiveNames);
+        }
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
         try
         {
+            (LeaderboardItem[] items, int totalDraws) = _session.GetLeaderboardSnapshot();
             var leaderboardWindow = new LeaderboardWindow(
                 this,
-                statsProvider.GetLeaderboard(),
-                statsProvider.TotalDrawCount,
-                onResetRequested: () =>
-                {
-                    _weightReadBlocked = false;
-                    statsProvider.ResetWeightState();
-                    EnqueueWeightStateSave();
-                    return (statsProvider.GetLeaderboard(), statsProvider.TotalDrawCount);
-                });
+                items,
+                totalDraws,
+                onResetRequested: _session.ResetDrawStatistics);
             _activeChildWindow = leaderboardWindow;
             await leaderboardWindow.ShowAndWaitAsync();
         }
@@ -635,5 +414,4 @@ public sealed partial class MainWindow : Window
             }
         }
     }
-
 }

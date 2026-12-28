@@ -167,7 +167,18 @@ public sealed partial class InstallerWindow : Window
         CancellationTokenSource? previous = Interlocked.Exchange(ref _activeCts, cts);
         if (previous is not null)
         {
-            try { previous.Cancel(); } catch { }
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Best-effort cancellation of already-completed operation CTS.
+            }
+            catch (AggregateException ex)
+            {
+                Helpers.AppLogger.Warn("InstallerWindow", "Cancellation callback faulted while replacing operation CTS.", ex);
+            }
         }
 
         return cts;
@@ -184,7 +195,18 @@ public sealed partial class InstallerWindow : Window
         CancellationTokenSource? current = Interlocked.Exchange(ref _activeCts, null);
         if (current is not null)
         {
-            try { current.Cancel(); } catch { }
+            try
+            {
+                current.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Best-effort cancellation of already-completed operation CTS.
+            }
+            catch (AggregateException ex)
+            {
+                Helpers.AppLogger.Warn("InstallerWindow", "Cancellation callback faulted while cancelling operation CTS.", ex);
+            }
         }
     }
 

@@ -33,6 +33,11 @@
     <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\SlotReelPhysics.cs" Link="Linked\SlotReelPhysics.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\Helpers\LaunchArguments.cs" Link="Linked\LaunchArguments.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\Helpers\AsyncWeightStateWriter.cs" Link="Linked\AsyncWeightStateWriter.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\InstallTypes.cs" Link="Linked\InstallTypes.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\InstallPathGuard.cs" Link="Linked\InstallPathGuard.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\RosterSourceLoader.cs" Link="Linked\RosterSourceLoader.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\InstallerTransactionService.cs" Link="Linked\InstallerTransactionService.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\ViewModels\RollCallSessionController.cs" Link="Linked\RollCallSessionController.cs" />
     <Compile Include="..\..\src\RollCallSetupBootstrapper\SfxOverlay.cs" Link="Linked\SfxOverlay.cs" />
   </ItemGroup>
 

@@ -152,7 +152,17 @@ internal static class AppSettingsStore
         {
             if (tmpPath is not null)
             {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                try
+                {
+                    if (File.Exists(tmpPath))
+                    {
+                        File.Delete(tmpPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("AppSettingsStore", $"Failed to clean up temp settings file '{tmpPath}'.", ex);
+                }
             }
         }
     }

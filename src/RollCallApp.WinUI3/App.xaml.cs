@@ -68,12 +68,7 @@ public partial class App : Application
     {
         LaunchArguments launch = LaunchArguments.Parse(Environment.GetCommandLineArgs());
 
-        if (!string.IsNullOrWhiteSpace(launch.SmokeDir))
-        {
-            _ = InstallerSmokeRunner.RunAsync(launch.SmokeDir, launch.RosterPath);
-            return;
-        }
-
+#if INCLUDE_CI_TOOLS
         if (launch.CaptureMode)
         {
             string outputDirectory = string.IsNullOrWhiteSpace(launch.CaptureDir)
@@ -82,6 +77,7 @@ public partial class App : Application
             _ = UiScreenshotCapturer.RunAsync(this, outputDirectory, launch.RosterPath);
             return;
         }
+#endif
 
         if (launch.SetupMode || launch.UninstallMode)
         {

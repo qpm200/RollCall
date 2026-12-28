@@ -36,8 +36,9 @@ internal static class UiMotion
                     return app.IsAnimationsEnabled;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Helpers.AppLogger.Warn("UiMotion", "Application.Current unavailable; falling back to system animation setting.", ex);
             }
 
             return Controls.SlotReelPresenter.IsSystemAnimationsEnabled();

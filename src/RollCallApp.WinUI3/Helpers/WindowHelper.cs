@@ -259,8 +259,9 @@ internal static class WindowHelper
         {
             isHighContrast = new AccessibilitySettings().HighContrast;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("WindowHelper", "Failed reading AccessibilitySettings.HighContrast.", ex);
         }
 
         if (isHighContrast)
@@ -317,8 +318,9 @@ internal static class WindowHelper
                 ? TitleBarHeightOption.Tall
                 : TitleBarHeightOption.Standard;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("WindowHelper", "Failed updating AppWindowTitleBar.PreferredHeightOption.", ex);
         }
     }
 
@@ -339,8 +341,9 @@ internal static class WindowHelper
                 : SetWindowLong32(childHwnd, GwlpHwndParent, (int)ownerHwnd);
             return prev != 0 || Marshal.GetLastPInvokeError() == 0;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("WindowHelper", "Failed setting Win32 owner HWND on child window.", ex);
             return false;
         }
     }

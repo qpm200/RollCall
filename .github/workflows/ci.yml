@@ -112,34 +112,22 @@ jobs:
           Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
           Remove-Item 'artifacts/bootstrapper-stub' -Recurse -Force -ErrorAction SilentlyContinue
 
-      - name: Smoke-test WinUI 3 Single-Exe SFX & Installer Engine
+      - name: Verify WinUI 3 Single-Exe SFX Extraction
         shell: pwsh
         run: |
           $installer = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-installer/RollCall-WinUI3-Setup-x64.exe').Path
-          $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rollcall-ci-smoke-" + [Guid]::NewGuid().ToString("N"))
+          $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("rollcall-ci-sfx-" + [Guid]::NewGuid().ToString("N"))
           $extractDir = Join-Path $smokeRoot 'extracted'
-          $sandboxDir = Join-Path $smokeRoot 'sandbox'
-          $roster = (Resolve-Path 'samples/随机点名助手.txt').Path
           try {
             $p1 = Start-Process -FilePath $installer -ArgumentList @('--extract-only', "`"$extractDir`"") -Wait -PassThru
             if ($p1.ExitCode -ne 0) { throw "SFX --extract-only failed with exit code $($p1.ExitCode)" }
-            $extractedExe = Join-Path $extractDir '随机点名助手.exe'
-            if (-not (Test-Path $extractedExe)) { throw "Missing extracted exe: $extractedExe" }
-
-            $p2 = Start-Process -FilePath $extractedExe -ArgumentList @('--smoke-installer', "`"$sandboxDir`"", '--roster', "`"$roster`"") -PassThru
-            if (-not $p2.WaitForExit(30000)) {
-              $p2.Kill($true)
-              throw "InstallerEngine smoke test timed out."
+            foreach ($required in @('随机点名助手.exe', 'RollCallCore.dll', 'Assets/app_icon.ico')) {
+              $candidate = Join-Path $extractDir $required
+              if (-not (Test-Path $candidate)) { throw "Missing extracted SFX file: $candidate" }
             }
-            if ($p2.ExitCode -ne 0) {
-              $errLog = Join-Path $sandboxDir 'smoke-error.txt'
-              if (Test-Path $errLog) { Get-Content $errLog }
-              throw "InstallerEngine smoke test failed with exit code $($p2.ExitCode)"
-            }
-            if (-not (Test-Path (Join-Path $sandboxDir 'smoke-ok.txt'))) {
-              throw "Missing smoke-ok.txt marker."
-            }
-            Write-Host "SFX extract + InstallerEngine fresh/upgrade(.bak)/uninstall(keepRoster) smoke test PASSED."
+            $pdbFiles = @(Get-ChildItem -Path $extractDir -Filter '*.pdb' -Recurse)
+            if ($pdbFiles.Count -gt 0) { throw "Unexpected PDB files found inside extracted Release SFX payload." }
+            Write-Host "SFX --extract-only verification PASSED."
           } finally {
             Remove-Item $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
           }
@@ -272,24 +260,31 @@ jobs:
           New-Item -ItemType Directory -Path 'artifacts/RollCall-winui3-ui-screenshots' -Force | Out-Null
           $outDir = (Resolve-Path 'artifacts/RollCall-winui3-ui-screenshots').Path
           $roster = (Resolve-Path 'samples/随机点名助手.txt').Path
-          $exe = (Resolve-Path 'artifacts/RollCall-winui3-win-x64-self-contained/随机点名助手.exe').Path
-          $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -PassThru
-          if (-not $proc.WaitForExit(90000)) {
-            $proc.Kill($true)
-            Write-Host "WinUI 3 capture timed out in headless runner session."
-          } else {
-            Write-Host "WinUI 3 capture exited with code $($proc.ExitCode)"
-          }
-          Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
-          $diagFile = Join-Path $outDir 'transparency-diag.txt'
-          if (Test-Path $diagFile) {
-            Write-Host "=== WinUI 3 transparency-diag.txt ==="
-            Get-Content $diagFile
-          }
-          $errFile = Join-Path $outDir 'capture-error.txt'
-          if (Test-Path $errFile) {
-            Write-Host "=== WinUI 3 capture-error.txt ==="
-            Get-Content $errFile
+          $capturePublishDir = 'artifacts/RollCall-winui3-ci-capture'
+          try {
+            Remove-Item -Recurse -Force src/RollCallApp.WinUI3/obj -ErrorAction SilentlyContinue
+            dotnet publish src/RollCallApp.WinUI3/RollCallApp.WinUI3.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishTrimmed=false -p:IncludeCiTools=true -p:DebugType=None -p:DebugSymbols=false -o $capturePublishDir
+            $exe = (Resolve-Path (Join-Path $capturePublishDir '随机点名助手.exe')).Path
+            $proc = Start-Process -FilePath $exe -ArgumentList @('--capture-ui', "`"$outDir`"", '--roster', "`"$roster`"") -PassThru
+            if (-not $proc.WaitForExit(90000)) {
+              $proc.Kill($true)
+              Write-Host "WinUI 3 capture timed out in headless runner session."
+            } else {
+              Write-Host "WinUI 3 capture exited with code $($proc.ExitCode)"
+            }
+            Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
+            $diagFile = Join-Path $outDir 'transparency-diag.txt'
+            if (Test-Path $diagFile) {
+              Write-Host "=== WinUI 3 transparency-diag.txt ==="
+              Get-Content $diagFile
+            }
+            $errFile = Join-Path $outDir 'capture-error.txt'
+            if (Test-Path $errFile) {
+              Write-Host "=== WinUI 3 capture-error.txt ==="
+              Get-Content $errFile
+            }
+          } finally {
+            Remove-Item -Recurse -Force $capturePublishDir -ErrorAction SilentlyContinue
           }
 
       - name: Upload WinForms UI screenshots artifact

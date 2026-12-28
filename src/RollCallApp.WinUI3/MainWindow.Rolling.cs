@@ -4,67 +4,87 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
-using RollCallCore;
+using RollCallApp.WinUI3.ViewModels;
 using Windows.System;
 
 namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
-    private void RefreshReelPools()
+    private void ApplyUiState(RollCallUiState state, bool syncDisplay)
     {
-        IEnumerable<string> activeNames = _rollService.GetRoster()
-            .Where(e => !e.IsExcluded && !string.IsNullOrWhiteSpace(e.Name))
-            .Select(e => e.Name);
-        ReelPresenter.UpdatePools(activeNames);
-    }
-
-    private bool CanTemporarilyExcludeCurrentWinner()
-    {
-        if (_rollService is not IRollCallStatsProvider statsProvider)
+        if (syncDisplay)
         {
-            return false;
+            ShowStaticDisplay(state.DisplayName, isEmptyState: state.IsEmptyPool);
         }
 
-        if (string.IsNullOrWhiteSpace(_currentDisplayName) ||
-            _currentDisplayName == InitialDisplayText ||
-            _currentDisplayName == RoundExhaustedDisplayText ||
-            _currentDisplayName == EmptyPoolDisplayText ||
-            _currentDisplayName == DeveloperEasterEggDisplayText ||
-            _isDeveloperShowing ||
-            _isDeveloperAnimating)
-        {
-            return false;
-        }
-
-        return _rollService.GetRoster().Any(e => !e.IsExcluded && e.Name == _currentDisplayName) &&
-               !statsProvider.IsTemporarilyExcluded(_currentDisplayName);
+        UpdateActionButtonVisual(state.ActionButtonState);
+        TempExcludeButton.Content = state.TempExcludeButtonText;
+        TempExcludeButton.IsEnabled = state.CanTempExclude;
+        TempResetButton.IsEnabled = state.CanTempReset;
     }
 
-    private void UpdateTempControlStates()
+    private void UpdateActionButtonVisual(SessionActionButtonState state)
     {
-        bool busy = _rollService.IsRolling || _isRevealing || _isDeveloperAnimating;
-        if (_rollService is not IRollCallStatsProvider statsProvider)
+        switch (state)
         {
-            TempExcludeButton.Content = "划掉";
-            TempExcludeButton.IsEnabled = false;
-            TempResetButton.IsEnabled = false;
+            case SessionActionButtonState.Rolling:
+                ActionButton.IsEnabled = true;
+                ActionButtonIcon.Visibility = Visibility.Visible;
+                ActionButtonIcon.Glyph = "\uE71A";
+                ActionButtonText.Text = "停止";
+                ActionButton.Background = _rollingButtonBackground;
+                ActionButton.Foreground = _rollingButtonForeground;
+                break;
+
+            case SessionActionButtonState.Revealing:
+                ActionButton.IsEnabled = false;
+                ActionButtonIcon.Visibility = Visibility.Collapsed;
+                ActionButtonText.Text = "揭晓中…";
+                ActionButton.ClearValue(Control.BackgroundProperty);
+                ActionButton.ClearValue(Control.ForegroundProperty);
+                break;
+
+            default:
+                ActionButton.IsEnabled = true;
+                ActionButtonIcon.Visibility = Visibility.Visible;
+                ActionButtonIcon.Glyph = "\uE768";
+                ActionButtonText.Text = "点名";
+                ActionButton.ClearValue(Control.BackgroundProperty);
+                ActionButton.ClearValue(Control.ForegroundProperty);
+                break;
+        }
+    }
+
+    private void ShowStaticDisplay(string text, bool isEmptyState = false)
+    {
+        _session.SetStaticDisplayState(text);
+        DisplayNameText.Text = text;
+        DisplayNameText.FontSize = string.Equals(text, RollCallSessionController.DeveloperEasterEggDisplayText, StringComparison.Ordinal) ? 27 : 35;
+
+        if (isEmptyState)
+        {
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ReelPresenter.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            EmptyRosterOverlay.Visibility = Visibility.Visible;
             return;
         }
 
-        int remaining = statsProvider.RemainingPoolCount;
-        int tempCount = statsProvider.TemporarilyExcludedCount;
-        TempResetButton.IsEnabled = !busy && tempCount > 0;
-
-        if (_showingRemainingOnExcludeButton)
+        EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+        if (ShouldUseReelAnimation && ReelPresenter.CanDisplayAsReels(text))
         {
-            TempExcludeButton.Content = $"剩余{remaining}人";
-            TempExcludeButton.IsEnabled = false;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            ReelPresenter.Opacity = 1.0;
+            ReelPresenter.SetStaticText(text);
         }
         else
         {
-            TempExcludeButton.Content = "划掉";
-            TempExcludeButton.IsEnabled = !busy && CanTemporarilyExcludeCurrentWinner();
+            ReelPresenter.ForceCompleteTo(string.Empty);
+            ReelPresenter.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Visible;
+            DisplayNameText.Opacity = 1.0;
         }
     }
 
@@ -73,7 +93,7 @@ public sealed partial class MainWindow : Window
         CancellationTokenSource? activeStrikeout = Interlocked.Exchange(ref _strikeoutCts, null);
         if (activeStrikeout is not null)
         {
-            try { activeStrikeout.Cancel(); } catch { }
+            try { activeStrikeout.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         UiMotion.StopAnimation(ReelPresenter, "Opacity");
@@ -91,29 +111,19 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (_isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating || _isDeveloperShowing)
+            if (_isClosed)
             {
                 return;
             }
 
-            if (_rollService is not IRollCallStatsProvider statsProvider || !CanTemporarilyExcludeCurrentWinner())
+            TempExcludeOutcome outcome = _session.TryTemporarilyExcludeCurrentWinner();
+            ApplyUiState(outcome.UiState, syncDisplay: false);
+            if (!outcome.Succeeded)
             {
                 return;
             }
 
-            string targetName = _currentDisplayName;
-            if (!statsProvider.TemporarilyExclude(targetName))
-            {
-                UpdateTempControlStates();
-                return;
-            }
-
-            // Immediately switch button text to 剩余X人 while strikeout plays (and stay as 剩余X人 until next draw or 重置)
-            _showingRemainingOnExcludeButton = true;
-            int remaining = statsProvider.RemainingPoolCount;
-            UpdateTempControlStates();
-
-            await RunTempStrikeoutAnimationAsync(remaining);
+            await RunTempStrikeoutAnimationAsync(outcome.NextDisplayText);
         }
         catch (OperationCanceledException)
         {
@@ -123,26 +133,24 @@ public sealed partial class MainWindow : Window
             AppLogger.Error("MainWindow.TempExclude", "Failed to temporarily exclude current name.", ex);
             if (!_isClosed)
             {
-                UpdateTempControlStates();
+                ApplyUiState(_session.ComputeUiState(), syncDisplay: false);
             }
         }
     }
 
-    private async Task RunTempStrikeoutAnimationAsync(int remaining)
+    private async Task RunTempStrikeoutAnimationAsync(string nextDisplay)
     {
         CancelTempStrikeoutAnimation();
         var cts = new CancellationTokenSource();
         _strikeoutCts = cts;
         CancellationToken ct = cts.Token;
 
-        string nextDisplay = remaining == 0 ? RoundExhaustedDisplayText : InitialDisplayText;
-
         try
         {
             if (!UiMotion.IsEnabled)
             {
-                ShowStaticDisplay(nextDisplay);
-                UpdateTempControlStates();
+                _session.CommitTempStrikeoutDisplay(nextDisplay);
+                ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
                 return;
             }
 
@@ -182,6 +190,7 @@ public sealed partial class MainWindow : Window
             // Stage 4: reset strikeout & fade in ready/exhausted prompt
             lineTransform.ScaleX = 0.0;
             TempStrikeLine.Opacity = 0.0;
+            _session.CommitTempStrikeoutDisplay(nextDisplay);
             ShowStaticDisplay(nextDisplay);
 
             UIElement nextHost = ReelPresenter.Visibility == Visibility.Visible
@@ -203,91 +212,19 @@ public sealed partial class MainWindow : Window
 
     private void OnTempResetClick(object sender, RoutedEventArgs e)
     {
-        if (_isClosed || _rollService.IsRolling || _isRevealing || _isDeveloperAnimating)
+        if (_isClosed || _session.IsBusy)
         {
             return;
         }
 
         CancelTempStrikeoutAnimation();
-        if (_rollService is IRollCallStatsProvider statsProvider)
+        RollCallUiState ui = _session.ResetTemporaryExclusions();
+        if (_session.ActiveNameCount > 0)
         {
-            statsProvider.ResetTemporaryExclusions();
-        }
-
-        _showingRemainingOnExcludeButton = false;
-        if (_rollService.NameCount > 0)
-        {
-            ShowStaticDisplay(InitialDisplayText);
             ToolTipService.SetToolTip(NameCardBorder, null);
         }
 
-        UpdateTempControlStates();
-    }
-
-    private void ShowStaticDisplay(string text, bool isEmptyState = false)
-    {
-        _currentDisplayName = text;
-        DisplayNameText.Text = text;
-        DisplayNameText.FontSize = string.Equals(text, DeveloperEasterEggDisplayText, StringComparison.Ordinal) ? 27 : 35;
-
-        if (isEmptyState)
-        {
-            ReelPresenter.ForceCompleteTo(string.Empty);
-            ReelPresenter.Visibility = Visibility.Collapsed;
-            DisplayNameText.Visibility = Visibility.Collapsed;
-            EmptyRosterOverlay.Visibility = Visibility.Visible;
-            return;
-        }
-
-        EmptyRosterOverlay.Visibility = Visibility.Collapsed;
-        if (ShouldUseReelAnimation && ReelPresenter.CanDisplayAsReels(text))
-        {
-            DisplayNameText.Visibility = Visibility.Collapsed;
-            ReelPresenter.Visibility = Visibility.Visible;
-            ReelPresenter.Opacity = 1.0;
-            ReelPresenter.SetStaticText(text);
-        }
-        else
-        {
-            ReelPresenter.ForceCompleteTo(string.Empty);
-            ReelPresenter.Visibility = Visibility.Collapsed;
-            DisplayNameText.Visibility = Visibility.Visible;
-            DisplayNameText.Opacity = 1.0;
-        }
-    }
-
-    private void UpdateActionButtonState(ActionButtonVisualState state)
-    {
-        switch (state)
-        {
-            case ActionButtonVisualState.Rolling:
-                ActionButton.IsEnabled = true;
-                ActionButtonIcon.Visibility = Visibility.Visible;
-                ActionButtonIcon.Glyph = "\uE71A";
-                ActionButtonText.Text = "停止";
-                ActionButton.Background = _rollingButtonBackground;
-                ActionButton.Foreground = _rollingButtonForeground;
-                break;
-
-            case ActionButtonVisualState.Revealing:
-                ActionButton.IsEnabled = false;
-                ActionButtonIcon.Visibility = Visibility.Collapsed;
-                ActionButtonText.Text = "揭晓中…";
-                ActionButton.ClearValue(Control.BackgroundProperty);
-                ActionButton.ClearValue(Control.ForegroundProperty);
-                break;
-
-            default:
-                ActionButton.IsEnabled = true;
-                ActionButtonIcon.Visibility = Visibility.Visible;
-                ActionButtonIcon.Glyph = "\uE768";
-                ActionButtonText.Text = "点名";
-                ActionButton.ClearValue(Control.BackgroundProperty);
-                ActionButton.ClearValue(Control.ForegroundProperty);
-                break;
-        }
-
-        UpdateTempControlStates();
+        ApplyUiState(ui, syncDisplay: _session.ActiveNameCount > 0);
     }
 
     private void OnReelRevealCompleted(object? sender, EventArgs e)
@@ -297,13 +234,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _isRevealing = false;
-        if (IsDrawAndExcludeEnabled())
-        {
-            _showingRemainingOnExcludeButton = true;
-        }
-
-        UpdateActionButtonState(ActionButtonVisualState.Ready);
+        ApplyUiState(_session.CompleteReveal(), syncDisplay: false);
     }
 
     private void OnNameChangedFromCore(string name)
@@ -313,33 +244,29 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_isRevealing || (_rollService.IsRolling && ShouldUseReelAnimation))
+        if (_session.IsRevealing || (_session.IsRolling && ShouldUseReelAnimation))
         {
             return;
         }
 
-        long snapshotGen = Volatile.Read(ref _drawGeneration);
+        long snapshotGen = _session.CurrentDrawGeneration;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_isClosed && !_isRevealing && Volatile.Read(ref _drawGeneration) == snapshotGen)
+            if (!_isClosed && !_session.IsRevealing && _session.CurrentDrawGeneration == snapshotGen)
             {
+                _session.SetDisplayNameFromCore(name);
                 ShowStaticDisplay(name);
             }
         });
     }
 
-    private void OnActionButtonClick(object sender, RoutedEventArgs e)
-    {
-        ToggleRolling();
-    }
-
-    // 连点名字卡片 5 次（3 秒内）触发纯展示「开发者：陈消元」特殊抽取；不影响任何动态权重与统计。
+    private void OnActionButtonClick(object sender, RoutedEventArgs e) => ToggleRolling();
 
     private void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Space && e.OriginalSource is not Button)
         {
-            if (!_isRevealing && !_isDeveloperAnimating)
+            if (!_session.IsRevealing && !_session.IsDeveloperAnimating)
             {
                 ToggleRolling();
             }
@@ -350,110 +277,71 @@ public sealed partial class MainWindow : Window
 
     private void ToggleRolling()
     {
-        if (_isRevealing || _isDeveloperAnimating)
-        {
-            return;
-        }
-
         CancelTempStrikeoutAnimation();
 
-        bool exitingDeveloperShow = _isDeveloperShowing;
-        if (exitingDeveloperShow)
+        bool canUseReelsForWinner(string winner) =>
+            ShouldUseReelAnimation && ReelPresenter.IsRolling && ReelPresenter.CanDisplayAsReels(winner);
+
+        bool wasRolling = _session.IsRolling;
+        RollToggleOutcome outcome = _session.ToggleRolling(canUseReelsForWinner);
+        if (outcome.ClearedDeveloperShow)
         {
             StopDeveloperHoldTimer();
-            _isDeveloperShowing = false;
-            _developerTapTimestampsUtc.Clear();
             DisplayNameText.FontSize = 35;
         }
 
-        if (_rollService.IsRolling)
+        switch (outcome.Kind)
         {
-            bool expectReelReveal = ShouldUseReelAnimation && ReelPresenter.IsRolling;
-            if (expectReelReveal)
-            {
-                _isRevealing = true;
-            }
+            case RollToggleOutcomeKind.IgnoredBusy:
+                return;
 
-            _rollService.StopRolling();
-            EnqueueWeightStateSave();
-            Interlocked.Increment(ref _drawGeneration);
+            case RollToggleOutcomeKind.StopWithReveal:
+                DisplayNameText.Text = outcome.DisplayText;
+                ApplyUiState(outcome.UiState, syncDisplay: false);
+                ReelPresenter.StopWithTarget(outcome.DisplayText);
+                return;
 
-            string winner = string.IsNullOrWhiteSpace(_rollService.CurrentName)
-                ? InitialDisplayText
-                : _rollService.CurrentName;
+            case RollToggleOutcomeKind.StopImmediate:
+                ApplyUiState(outcome.UiState, syncDisplay: true);
+                return;
 
-            if (expectReelReveal && ReelPresenter.CanDisplayAsReels(winner))
-            {
-                _currentDisplayName = winner;
-                DisplayNameText.Text = winner;
-                UpdateActionButtonState(ActionButtonVisualState.Revealing);
-                ReelPresenter.StopWithTarget(winner);
-            }
-            else
-            {
-                _isRevealing = false;
-                ShowStaticDisplay(winner);
-                if (IsDrawAndExcludeEnabled())
+            case RollToggleOutcomeKind.EmptyRosterAlert:
+                if (outcome.ClearedDeveloperShow)
                 {
-                    _showingRemainingOnExcludeButton = true;
+                    ReelPresenter.CancelDeveloperEasterEgg();
                 }
 
-                UpdateActionButtonState(ActionButtonVisualState.Ready);
-            }
+                _ = ShowEmptyRosterAlertAsync();
+                return;
 
-            return;
-        }
+            case RollToggleOutcomeKind.RoundExhausted:
+                if (outcome.ClearedDeveloperShow)
+                {
+                    ReelPresenter.CancelDeveloperEasterEgg();
+                }
 
-        // Hot-reload discreet filter before starting a new draw
-        ReloadFontMetricsIfChanged();
+                ApplyUiState(outcome.UiState, syncDisplay: true);
+                return;
 
-        if (_rollService.NameCount == 0)
-        {
-            if (exitingDeveloperShow)
-            {
-                ReelPresenter.CancelDeveloperEasterEgg();
-            }
+            case RollToggleOutcomeKind.StartRolling:
+                if (!wasRolling && outcome.UiState.ActionButtonState == SessionActionButtonState.Rolling)
+                {
+                    if (ShouldUseReelAnimation)
+                    {
+                        EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+                        DisplayNameText.Visibility = Visibility.Collapsed;
+                        ReelPresenter.Visibility = Visibility.Visible;
+                        ReelPresenter.Opacity = 1.0;
+                        ReelPresenter.StartRolling();
+                    }
+                    else if (outcome.ClearedDeveloperShow)
+                    {
+                        ReelPresenter.CancelDeveloperEasterEgg();
+                    }
+                }
 
-            _ = ShowEmptyRosterAlertAsync();
-            return;
-        }
-
-        if (_rollService is IRollCallStatsProvider statsProvider && statsProvider.RemainingPoolCount == 0)
-        {
-            if (exitingDeveloperShow)
-            {
-                ReelPresenter.CancelDeveloperEasterEgg();
-            }
-
-            _showingRemainingOnExcludeButton = true;
-            ShowStaticDisplay(RoundExhaustedDisplayText);
-            UpdateTempControlStates();
-            return;
-        }
-
-        // Starting a fresh draw resets 剩余X人 back to 划掉
-        _showingRemainingOnExcludeButton = false;
-        _preRollDisplayName = exitingDeveloperShow ? InitialDisplayText : _currentDisplayName;
-        Interlocked.Increment(ref _drawGeneration);
-        if (ShouldUseReelAnimation)
-        {
-            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
-            DisplayNameText.Visibility = Visibility.Collapsed;
-            ReelPresenter.Visibility = Visibility.Visible;
-            ReelPresenter.Opacity = 1.0;
-            ReelPresenter.StartRolling();
-            _rollService.StartRolling();
-            UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
-        }
-        else
-        {
-            if (exitingDeveloperShow)
-            {
-                ReelPresenter.CancelDeveloperEasterEgg();
-            }
-
-            _rollService.StartRolling();
-            UpdateActionButtonState(_rollService.IsRolling ? ActionButtonVisualState.Rolling : ActionButtonVisualState.Ready);
+                ApplyUiState(outcome.UiState, syncDisplay: false);
+                return;
         }
     }
 
@@ -461,44 +349,154 @@ public sealed partial class MainWindow : Window
     {
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
-        bool wasDeveloperActive = _isDeveloperAnimating || _isDeveloperShowing || ReelPresenter.IsDeveloperChoreographyActive;
-        _isDeveloperAnimating = false;
-        _isDeveloperShowing = false;
-        _developerTapTimestampsUtc.Clear();
 
-        bool abortedMidSpin = false;
-        if (_rollService.IsRolling)
+        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy;
+        (bool hadDev, bool abortedSpin, bool wasRevealing, RollCallUiState ui) = _session.CancelActiveDrawAndSettle(presenterBusy);
+
+        if (hadDev || abortedSpin)
         {
-            _rollService.CancelRolling();
-            abortedMidSpin = true;
-        }
-
-        Interlocked.Increment(ref _drawGeneration);
-
-        if (wasDeveloperActive)
-        {
-            _isRevealing = false;
-            bool isEmpty = _rollService.NameCount == 0;
             ReelPresenter.ForceCompleteTo(string.Empty);
-            ShowStaticDisplay(isEmpty ? EmptyPoolDisplayText : InitialDisplayText, isEmptyState: isEmpty);
-        }
-        else if (abortedMidSpin)
-        {
-            _isRevealing = false;
-            string restored = string.IsNullOrWhiteSpace(_preRollDisplayName) ? InitialDisplayText : _preRollDisplayName;
-            ReelPresenter.ForceCompleteTo(string.Empty);
-            ShowStaticDisplay(restored, isEmptyState: _rollService.NameCount == 0 && restored == EmptyPoolDisplayText);
-        }
-        else if (_isRevealing || ReelPresenter.IsBusy)
-        {
-            _isRevealing = false;
-            string settled = !string.IsNullOrWhiteSpace(_rollService.CurrentName)
-                ? _rollService.CurrentName
-                : _currentDisplayName;
-            ShowStaticDisplay(settled, isEmptyState: _rollService.NameCount == 0 && settled == EmptyPoolDisplayText);
         }
 
-        UpdateActionButtonState(ActionButtonVisualState.Ready);
+        ApplyUiState(ui, syncDisplay: hadDev || abortedSpin || wasRevealing);
     }
 
+    private void OnNameCardTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (_isClosed || _isSecondaryWindowOpen)
+        {
+            return;
+        }
+
+        switch (_session.RegisterNameCardTap(DateTime.UtcNow))
+        {
+            case CardTapOutcomeKind.RollBackDeveloper:
+                BeginDeveloperRollBack();
+                break;
+
+            case CardTapOutcomeKind.TriggerDeveloperEgg:
+                StartDeveloperEasterEgg();
+                break;
+        }
+    }
+
+    private void StartDeveloperEasterEgg()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        CancelTempStrikeoutAnimation();
+        StopDeveloperHoldTimer();
+
+        bool animated = ShouldUseReelAnimation;
+        _session.BeginDeveloperEgg(animated);
+
+        if (animated)
+        {
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: false);
+            ReelPresenter.StartDeveloperEasterEgg();
+        }
+        else
+        {
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
+            StartDeveloperHoldTimer();
+        }
+    }
+
+    private void OnDeveloperChoreographyCompleted(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        RollCallUiState ui = _session.CompleteDeveloperChoreography();
+        DisplayNameText.Text = ui.DisplayName;
+        ApplyUiState(ui, syncDisplay: false);
+        StartDeveloperHoldTimer();
+    }
+
+    private void StartDeveloperHoldTimer()
+    {
+        StopDeveloperHoldTimer();
+        _developerHoldTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(SlotReelPhysics.DeveloperHoldDurationSeconds)
+        };
+        _developerHoldTimer.Tick += OnDeveloperHoldTimerTick;
+        _developerHoldTimer.Start();
+    }
+
+    private void StopDeveloperHoldTimer()
+    {
+        if (_developerHoldTimer is null)
+        {
+            return;
+        }
+
+        _developerHoldTimer.Stop();
+        _developerHoldTimer.Tick -= OnDeveloperHoldTimerTick;
+        _developerHoldTimer = null;
+    }
+
+    private void OnDeveloperHoldTimerTick(object? sender, object e)
+    {
+        StopDeveloperHoldTimer();
+        if (_isClosed || !_session.IsDeveloperShowing)
+        {
+            return;
+        }
+
+        BeginDeveloperRollBack();
+    }
+
+    private void BeginDeveloperRollBack()
+    {
+        StopDeveloperHoldTimer();
+        if (_isClosed || !_session.IsDeveloperShowing)
+        {
+            return;
+        }
+
+        (bool isEmpty, string targetText) = _session.BeginDeveloperRollBack();
+        if (ShouldUseReelAnimation && ReelPresenter.IsDeveloperShowing)
+        {
+            _session.SetDeveloperAnimating(true);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: false);
+            ReelPresenter.StartDeveloperRollBack(RollCallSessionController.InitialDisplayText, returnToEmptyState: isEmpty);
+        }
+        else
+        {
+            _session.SetStaticDisplayState(targetText);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
+        }
+    }
+
+    private void OnDeveloperRollBackCompleted(object? sender, bool returnToEmpty)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        RollCallUiState ui = _session.CompleteDeveloperRollBack(returnToEmpty);
+        if (ui.IsEmptyPool)
+        {
+            ApplyUiState(ui, syncDisplay: true);
+        }
+        else
+        {
+            DisplayNameText.Text = ui.DisplayName;
+            DisplayNameText.FontSize = 35;
+            EmptyRosterOverlay.Visibility = Visibility.Collapsed;
+            DisplayNameText.Visibility = Visibility.Collapsed;
+            ReelPresenter.Visibility = Visibility.Visible;
+            ApplyUiState(ui, syncDisplay: false);
+        }
+    }
 }

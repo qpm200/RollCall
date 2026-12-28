@@ -186,6 +186,7 @@ public sealed partial class InstallerWindow : Window
     // Deterministic Preview Hooks for CI --capture-ui Screenshots
     // =========================================================================
 
+#if INCLUDE_CI_TOOLS
     internal Grid RootElement => RootCanvas;
 
     internal void SetCaptureWallpaper(bool darkDesktop)
@@ -287,4 +288,5 @@ public sealed partial class InstallerWindow : Window
         _installFinished = _currentStep == 3 && !progressSpinning && progressPct >= 99.9;
         UpdateFooterButtons();
     }
+#endif
 }

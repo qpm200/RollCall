@@ -8,7 +8,8 @@ namespace RollCallApp.WinUI3.Helpers;
 
 /// <summary>
 /// Serialized, coalescing (latest-wins) background writer for weight-state JSON persistence.
-/// Prevents synchronous disk writes on the UI thread while preserving durability on shutdown via <see cref="Flush"/>.
+/// Guarantees exclusive file I/O and monotonic snapshot ordering even when <see cref="Flush"/>
+/// times out waiting on a slow background write.
 /// Kept compatible with net6.0 linked compilation in RollCallCore.Tests.
 /// </summary>
 internal sealed class AsyncWeightStateWriter
@@ -16,10 +17,14 @@ internal sealed class AsyncWeightStateWriter
     private readonly IWeightStateStore _store;
     private readonly string _fallbackPath;
     private readonly Action<string, Exception>? _onError;
-    private readonly object _sync = new();
+    private readonly object _queueSync = new();
+    private readonly object _writeSync = new();
 
     private string _currentPath;
     private DynamicWeightSnapshot? _pendingSnapshot;
+    private long _pendingSequence;
+    private long _nextSequence;
+    private long _lastCommittedSequence;
     private Task? _workerTask;
 
     public AsyncWeightStateWriter(
@@ -38,7 +43,7 @@ internal sealed class AsyncWeightStateWriter
     {
         get
         {
-            lock (_sync)
+            lock (_writeSync)
             {
                 return _currentPath;
             }
@@ -52,7 +57,7 @@ internal sealed class AsyncWeightStateWriter
             return;
         }
 
-        lock (_sync)
+        lock (_writeSync)
         {
             _currentPath = newPath;
         }
@@ -65,9 +70,10 @@ internal sealed class AsyncWeightStateWriter
             return;
         }
 
-        lock (_sync)
+        lock (_queueSync)
         {
             _pendingSnapshot = snapshot;
+            _pendingSequence = ++_nextSequence;
             if (_workerTask is null || _workerTask.IsCompleted)
             {
                 _workerTask = Task.Run(DrainQueue);
@@ -83,7 +89,7 @@ internal sealed class AsyncWeightStateWriter
             EnqueueSave(finalSnapshot);
         }
 
-        lock (_sync)
+        lock (_queueSync)
         {
             workerToWait = _workerTask;
         }
@@ -94,23 +100,24 @@ internal sealed class AsyncWeightStateWriter
             {
                 workerToWait.Wait(timeoutMs);
             }
-            catch
+            catch (AggregateException)
             {
                 // Write errors are handled and reported inside WriteWithFallback.
             }
         }
 
         DynamicWeightSnapshot? remaining;
-        lock (_sync)
+        long remainingSeq;
+        lock (_queueSync)
         {
             remaining = _pendingSnapshot;
+            remainingSeq = _pendingSequence;
             _pendingSnapshot = null;
         }
 
-        DynamicWeightSnapshot? fallbackFlush = remaining ?? (workerToWait is not null && !workerToWait.IsCompleted ? finalSnapshot : null);
-        if (fallbackFlush is not null)
+        if (remaining is not null)
         {
-            WriteWithFallback(fallbackFlush);
+            WriteWithFallback(remaining, remainingSeq);
         }
     }
 
@@ -119,9 +126,11 @@ internal sealed class AsyncWeightStateWriter
         while (true)
         {
             DynamicWeightSnapshot? next;
-            lock (_sync)
+            long seq;
+            lock (_queueSync)
             {
                 next = _pendingSnapshot;
+                seq = _pendingSequence;
                 _pendingSnapshot = null;
                 if (next is null)
                 {
@@ -129,40 +138,50 @@ internal sealed class AsyncWeightStateWriter
                 }
             }
 
-            WriteWithFallback(next);
+            WriteWithFallback(next, seq);
         }
     }
 
-    private void WriteWithFallback(DynamicWeightSnapshot snapshot)
+    private void WriteWithFallback(DynamicWeightSnapshot snapshot, long sequence)
     {
-        string targetPath = CurrentPath;
-        try
+        lock (_writeSync)
         {
-            _store.Save(targetPath, snapshot);
-            return;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-        {
-            if (string.IsNullOrWhiteSpace(_fallbackPath) ||
-                string.Equals(targetPath, _fallbackPath, StringComparison.OrdinalIgnoreCase))
+            if (sequence <= _lastCommittedSequence)
             {
-                _onError?.Invoke($"Failed to save weight state to '{targetPath}'.", ex);
                 return;
             }
 
+            string targetPath = _currentPath;
             try
             {
-                _store.Save(_fallbackPath, snapshot);
-                UpdatePath(_fallbackPath);
+                _store.Save(targetPath, snapshot);
+                _lastCommittedSequence = sequence;
+                return;
             }
-            catch (Exception fallbackEx)
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
             {
-                _onError?.Invoke($"Failed to save weight state to primary '{targetPath}' and fallback '{_fallbackPath}'.", fallbackEx);
+                if (string.IsNullOrWhiteSpace(_fallbackPath) ||
+                    string.Equals(targetPath, _fallbackPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _onError?.Invoke($"Failed to save weight state to '{targetPath}'.", ex);
+                    return;
+                }
+
+                try
+                {
+                    _store.Save(_fallbackPath, snapshot);
+                    _currentPath = _fallbackPath;
+                    _lastCommittedSequence = sequence;
+                }
+                catch (Exception fallbackEx)
+                {
+                    _onError?.Invoke($"Failed to save weight state to primary '{targetPath}' and fallback '{_fallbackPath}'.", fallbackEx);
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            _onError?.Invoke($"Unexpected error saving weight state to '{targetPath}'.", ex);
+            catch (Exception ex)
+            {
+                _onError?.Invoke($"Unexpected error saving weight state to '{targetPath}'.", ex);
+            }
         }
     }
 }

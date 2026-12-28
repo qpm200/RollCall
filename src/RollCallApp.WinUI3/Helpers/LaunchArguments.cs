@@ -18,7 +18,6 @@ internal sealed class LaunchArguments
     public bool UninstallMode { get; init; }
     public bool QuietMode { get; init; }
     public bool ElevatedRetry { get; init; }
-    public string? SmokeDir { get; init; }
 
     public string? SanitizedPayloadDir => SanitizeDirectoryArgument(PayloadDir);
 
@@ -30,7 +29,6 @@ internal sealed class LaunchArguments
         string? rosterPath = null;
         string? payloadDir = null;
         string? updateTargetDir = null;
-        string? smokeDir = null;
         bool captureMode = false;
         bool setupMode = false;
         bool uninstallMode = false;
@@ -79,10 +77,6 @@ internal sealed class LaunchArguments
                 {
                     elevatedRetry = true;
                 }
-                else if (string.Equals(arg, "--smoke-installer", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
-                {
-                    smokeDir = cliArgs[++i];
-                }
             }
         }
 
@@ -96,8 +90,7 @@ internal sealed class LaunchArguments
             UpdateTargetDir = updateTargetDir,
             UninstallMode = uninstallMode,
             QuietMode = quietMode,
-            ElevatedRetry = elevatedRetry,
-            SmokeDir = smokeDir
+            ElevatedRetry = elevatedRetry
         };
     }
 
