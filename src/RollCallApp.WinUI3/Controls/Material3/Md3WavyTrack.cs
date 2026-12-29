@@ -17,8 +17,13 @@ namespace RollCallApp.WinUI3.Controls.Material3;
 /// </summary>
 public sealed class Md3WavyTrack : UserControl
 {
+    private const double SpatialFrequency = 0.095;
+    private const double WavelengthPx = (Math.PI * 2.0) / SpatialFrequency;
+
     private readonly Canvas _canvas = new();
     private readonly Polyline _waveLine = new();
+    private readonly CompositeTransform _waveTransform = new();
+    private readonly RectangleGeometry _clipGeometry = new();
     private readonly Stopwatch _clock = new();
     private readonly Md3SpringState _ampSpring = new(Md3SpringState.WaveAmplitude, 1.15);
 
@@ -26,6 +31,7 @@ public sealed class Md3WavyTrack : UserControl
     private double _dialOmega = DualRingDialPhysics.DefaultSpinOmegaRadPerSec;
     private double _wavePhaseRad;
     private double _lastTickSec;
+    private double _builtWidth = -1;
     private bool _isRendering;
     private Md3ThemeBrushes? _brushes;
 
@@ -38,13 +44,20 @@ public sealed class Md3WavyTrack : UserControl
         _waveLine.StrokeStartLineCap = PenLineCap.Round;
         _waveLine.StrokeEndLineCap = PenLineCap.Round;
         _waveLine.StrokeLineJoin = PenLineJoin.Round;
+        _waveLine.RenderTransform = _waveTransform;
+        _canvas.Clip = _clipGeometry;
         _canvas.Children.Add(_waveLine);
         Content = _canvas;
 
-        SizeChanged += (_, _) => Redraw();
+        SizeChanged += (_, _) =>
+        {
+            RebuildBaseWaveIfNeeded();
+            ApplyWaveTransform();
+        };
         Loaded += (_, _) =>
         {
-            Redraw();
+            RebuildBaseWaveIfNeeded();
+            ApplyWaveTransform();
             SyncLoop();
         };
         Unloaded += (_, _) => StopLoop();
@@ -65,7 +78,8 @@ public sealed class Md3WavyTrack : UserControl
         {
             _ampSpring.Snap(targetAmp);
             UpdateStrokeAppearance();
-            Redraw();
+            RebuildBaseWaveIfNeeded();
+            ApplyWaveTransform();
             return;
         }
 
@@ -80,7 +94,8 @@ public sealed class Md3WavyTrack : UserControl
         _ampSpring.Snap(amplitude);
         _wavePhaseRad = phaseRad;
         UpdateStrokeAppearance();
-        Redraw();
+        RebuildBaseWaveIfNeeded();
+        ApplyWaveTransform();
     }
 
     private void SyncLoop()
@@ -98,7 +113,8 @@ public sealed class Md3WavyTrack : UserControl
         else
         {
             StopLoop();
-            Redraw();
+            RebuildBaseWaveIfNeeded();
+            ApplyWaveTransform();
         }
     }
 
@@ -129,15 +145,15 @@ public sealed class Md3WavyTrack : UserControl
     private void OnRendering(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.025);
         _lastTickSec = now;
 
         _ampSpring.Step(dt);
         double speed = WavyCurveMath.ResolveWaveAngularSpeed(_phase, _dialOmega);
-        _wavePhaseRad = (_wavePhaseRad + speed * dt) % (Math.PI * 200.0);
+        _wavePhaseRad = (_wavePhaseRad + speed * dt) % (Math.PI * 2.0);
 
         UpdateStrokeAppearance();
-        Redraw();
+        ApplyWaveTransform();
     }
 
     private void UpdateStrokeAppearance()
@@ -160,7 +176,7 @@ public sealed class Md3WavyTrack : UserControl
         }
     }
 
-    private void Redraw()
+    private void RebuildBaseWaveIfNeeded()
     {
         double w = ActualWidth > 1 ? ActualWidth : 300.0;
         double h = ActualHeight > 1 ? ActualHeight : 14.0;
@@ -169,14 +185,23 @@ public sealed class Md3WavyTrack : UserControl
             return;
         }
 
+        _clipGeometry.Rect = new Rect(2.0, 0.0, Math.Max(1.0, w - 4.0), h);
+        if (Math.Abs(_builtWidth - w) < 0.5 && _waveLine.Points.Count > 2)
+        {
+            return;
+        }
+
+        _builtWidth = w;
+        // Build ONE unit-amplitude tiling sine wave extending 1 extra wavelength past width.
+        // Per-frame phase & amplitude changes are then 100% GPU CompositeTransform with zero allocations!
         ShapePoint[] pts = WavyCurveMath.BuildWavePolyline(
-            startX: 2.0,
-            endX: w - 2.0,
-            centerY: h * 0.5,
-            amplitude: Math.Max(0.0, _ampSpring.Value),
-            spatialFrequency: 0.095,
-            phaseRad: _wavePhaseRad,
-            stepPx: 2.5);
+            startX: 0.0,
+            endX: w + WavelengthPx + 8.0,
+            centerY: 0.0,
+            amplitude: 1.0,
+            spatialFrequency: SpatialFrequency,
+            phaseRad: 0.0,
+            stepPx: 2.2);
 
         var col = new PointCollection();
         for (int i = 0; i < pts.Length; i++)
@@ -185,6 +210,15 @@ public sealed class Md3WavyTrack : UserControl
         }
 
         _waveLine.Points = col;
+    }
+
+    private void ApplyWaveTransform()
+    {
+        double h = ActualHeight > 1 ? ActualHeight : 14.0;
+        double shiftPx = ((_wavePhaseRad / SpatialFrequency) % WavelengthPx + WavelengthPx) % WavelengthPx;
+        _waveTransform.TranslateX = -shiftPx;
+        _waveTransform.TranslateY = h * 0.5;
+        _waveTransform.ScaleY = Math.Max(0.001, _ampSpring.Value);
     }
 }
 

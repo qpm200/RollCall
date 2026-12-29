@@ -17,6 +17,7 @@ public sealed class Md3ShapeHost : UserControl
 {
     private readonly Grid _root = new();
     private readonly XamlPath _shapePath = new();
+    private readonly CompositeTransform _shapeTransform = new();
     private readonly Stopwatch _clock = new();
     private readonly Md3SpringState _morphSpring = new(Md3SpringState.ShapeMorph, 1.0);
     private readonly Md3SpringState _rotationSpring = new(Md3SpringState.SpatialFast, 0.0);
@@ -31,6 +32,14 @@ public sealed class Md3ShapeHost : UserControl
     private bool _isPulseActive;
     private double _pulseElapsedSec;
     private Action? _pulseDoneCallback;
+
+    // Geometry dirty-tracking so pure rotation never rebuilds or allocates PathGeometry
+    private double _geomW = -1;
+    private double _geomH = -1;
+    private double _geomRadius = -1;
+    private double _geomMorph = -1;
+    private MaterialShapeKind _geomFrom = (MaterialShapeKind)(-1);
+    private MaterialShapeKind _geomTo = (MaterialShapeKind)(-1);
 
     public MaterialShapeKind CurrentShape => _toShape;
 
@@ -58,7 +67,7 @@ public sealed class Md3ShapeHost : UserControl
         set
         {
             _radiusRatio = Math.Clamp(value, 0.15, 0.49);
-            RebuildGeometry();
+            RebuildGeometryIfNeeded(force: true);
         }
     }
 
@@ -75,13 +84,15 @@ public sealed class Md3ShapeHost : UserControl
     public Md3ShapeHost()
     {
         _shapePath.IsHitTestVisible = false;
+        _shapePath.RenderTransform = _shapeTransform;
         _root.Children.Add(_shapePath);
         Content = _root;
 
-        SizeChanged += (_, _) => RebuildGeometry();
+        SizeChanged += (_, _) => RebuildGeometryIfNeeded(force: true);
         Loaded += (_, _) =>
         {
-            RebuildGeometry();
+            RebuildGeometryIfNeeded(force: true);
+            ApplyRotationTransform();
             SyncRenderSubscription();
         };
         Unloaded += (_, _) => StopRendering();
@@ -94,7 +105,8 @@ public sealed class Md3ShapeHost : UserControl
         _morphSpring.Snap(1.0);
         _rotationSpring.Snap(rotationRad);
         _ambientAngleRad = 0.0;
-        RebuildGeometry();
+        RebuildGeometryIfNeeded(force: true);
+        ApplyRotationTransform();
     }
 
     public void MorphToShape(MaterialShapeKind nextShape, bool animate = true)
@@ -104,7 +116,8 @@ public sealed class Md3ShapeHost : UserControl
         if (!animate || !UiMotion.IsEnabled)
         {
             _morphSpring.Snap(1.0);
-            RebuildGeometry();
+            RebuildGeometryIfNeeded(force: true);
+            ApplyRotationTransform();
             return;
         }
 
@@ -112,7 +125,8 @@ public sealed class Md3ShapeHost : UserControl
         _morphSpring.Target = 1.0;
         _rotationSpring.Target += 0.55;
         StartRendering();
-        RebuildGeometry();
+        RebuildGeometryIfNeeded(force: true);
+        ApplyRotationTransform();
     }
 
     public void SetTargetRotation(double radians, bool animate = true)
@@ -120,7 +134,7 @@ public sealed class Md3ShapeHost : UserControl
         if (!animate || !UiMotion.IsEnabled)
         {
             _rotationSpring.Snap(radians);
-            RebuildGeometry();
+            ApplyRotationTransform();
             return;
         }
 
@@ -193,7 +207,7 @@ public sealed class Md3ShapeHost : UserControl
     private void OnRendering(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.025);
         _lastTickSec = now;
 
         if (_isPulseActive)
@@ -210,15 +224,19 @@ public sealed class Md3ShapeHost : UserControl
                 MaterialShapeKind.Circle,
                 MaterialShapeKind.SoftBurst,
                 Math.Min(1.0, p * 1.35),
-                p * 2.2,
+                0.0,
                 w * 0.5,
                 h * 0.5,
                 r));
+            _shapeTransform.CenterX = w * 0.5;
+            _shapeTransform.CenterY = h * 0.5;
+            _shapeTransform.Rotation = p * 2.2 * (180.0 / Math.PI);
             Opacity = Math.Sin(p * Math.PI);
 
             if (p >= 1.0)
             {
                 _isPulseActive = false;
+                _geomMorph = -1;
                 Opacity = 0.0;
                 Visibility = Visibility.Collapsed;
                 Action? done = _pulseDoneCallback;
@@ -230,24 +248,43 @@ public sealed class Md3ShapeHost : UserControl
             return;
         }
 
-        _morphSpring.Step(dt);
+        bool morphActive = !_morphSpring.IsSettled(1e-3, 1e-2);
+        if (morphActive)
+        {
+            _morphSpring.Step(dt);
+            RebuildGeometryIfNeeded(force: false);
+        }
+
         _rotationSpring.Step(dt);
         if (UiMotion.IsEnabled && Math.Abs(_ambientSpinRadPerSec) > 1e-4)
         {
             _ambientAngleRad = (_ambientAngleRad + _ambientSpinRadPerSec * dt) % (Math.PI * 2.0);
         }
 
-        RebuildGeometry();
+        ApplyRotationTransform();
 
         if (Math.Abs(_ambientSpinRadPerSec) <= 1e-4 &&
             _morphSpring.IsSettled(1e-3, 1e-2) &&
             _rotationSpring.IsSettled(1e-3, 1e-2))
         {
+            _morphSpring.Snap(_morphSpring.Target);
+            _rotationSpring.Snap(_rotationSpring.Target);
+            RebuildGeometryIfNeeded(force: false);
+            ApplyRotationTransform();
             StopRendering();
         }
     }
 
-    private void RebuildGeometry()
+    private void ApplyRotationTransform()
+    {
+        double w = ActualWidth > 1 ? ActualWidth : (double.IsNaN(Width) ? 44.0 : Width);
+        double h = ActualHeight > 1 ? ActualHeight : (double.IsNaN(Height) ? 44.0 : Height);
+        _shapeTransform.CenterX = w * 0.5;
+        _shapeTransform.CenterY = h * 0.5;
+        _shapeTransform.Rotation = (_rotationSpring.Value + _ambientAngleRad) * (180.0 / Math.PI);
+    }
+
+    private void RebuildGeometryIfNeeded(bool force)
     {
         double w = ActualWidth > 1 ? ActualWidth : (double.IsNaN(Width) ? 44.0 : Width);
         double h = ActualHeight > 1 ? ActualHeight : (double.IsNaN(Height) ? 44.0 : Height);
@@ -257,12 +294,30 @@ public sealed class Md3ShapeHost : UserControl
             return;
         }
 
-        double rot = _rotationSpring.Value + _ambientAngleRad;
+        double morph = Math.Max(0.0, _morphSpring.Value);
+        if (!force &&
+            _geomFrom == _fromShape &&
+            _geomTo == _toShape &&
+            Math.Abs(_geomW - w) < 0.25 &&
+            Math.Abs(_geomH - h) < 0.25 &&
+            Math.Abs(_geomRadius - baseR) < 0.1 &&
+            Math.Abs(_geomMorph - morph) < 0.002)
+        {
+            return;
+        }
+
+        _geomFrom = _fromShape;
+        _geomTo = _toShape;
+        _geomW = w;
+        _geomH = h;
+        _geomRadius = baseR;
+        _geomMorph = morph;
+
         ShapePoint[] pts = MaterialShapes.BuildInterpolatedPolygon(
             _fromShape,
             _toShape,
-            Math.Max(0.0, _morphSpring.Value),
-            rot,
+            morph,
+            0.0,
             w * 0.5,
             h * 0.5,
             baseR);

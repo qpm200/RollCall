@@ -45,6 +45,11 @@
     <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\WavyCurveMath.cs" Link="Linked\WavyCurveMath.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\DualRingDialLayout.cs" Link="Linked\DualRingDialLayout.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\DualRingDialPhysics.cs" Link="Linked\DualRingDialPhysics.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\LiquidGlassSpring.cs" Link="Linked\LiquidGlassSpring.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\LiquidGlassIslandLayout.cs" Link="Linked\LiquidGlassIslandLayout.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\LiquidGlassOptics.cs" Link="Linked\LiquidGlassOptics.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\LiquidGlassSpotlightPhysics.cs" Link="Linked\LiquidGlassSpotlightPhysics.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\LiquidGlassMenuPhysics.cs" Link="Linked\LiquidGlassMenuPhysics.cs" />
     <Compile Include="..\..\src\RollCallSetupBootstrapper\SfxOverlay.cs" Link="Linked\SfxOverlay.cs" />
   </ItemGroup>
 

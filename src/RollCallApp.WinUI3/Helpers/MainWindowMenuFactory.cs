@@ -18,6 +18,7 @@ internal sealed class MainWindowMenuBindings
     public required RoutedEventHandler OnSelectBackdropMaterial { get; init; }
     public required Action<AppUiStyle> OnSelectUiStyle { get; init; }
     public required Action<MonetSeedPreset> OnSelectMonetSeed { get; init; }
+    public required Action<bool> OnSetLiquidGlassDesktopRefraction { get; init; }
     public required RoutedEventHandler OnNewUpdateBanner { get; init; }
     public required RoutedEventHandler OnCheckUpdate { get; init; }
     public required RoutedEventHandler OnHomepage { get; init; }
@@ -33,6 +34,7 @@ internal sealed class MainWindowMenuBindings
     public required Func<AppBackdropMaterial> GetCurrentBackdropMaterial { get; init; }
     public required Func<AppUiStyle> GetCurrentUiStyle { get; init; }
     public required Func<MonetSeedPreset> GetCurrentMonetSeed { get; init; }
+    public required Func<bool> IsLiquidGlassDesktopRefractionEnabled { get; init; }
     public required Func<Md3ThemeBrushes?> GetCurrentMd3Brushes { get; init; }
 }
 
@@ -99,7 +101,7 @@ internal static class MainWindowMenuFactory
         };
         reelAnimItem.Click += (_, _) => bindings.OnSetReelAnimationEnabled(reelAnimItem.IsChecked);
 
-        // UI Style selector (Windows 11 Fluent / Android Material 3)
+        // UI Style selector (Windows 11 Fluent / Android Material 3 / Apple Liquid Glass)
         var styleSub = new MenuFlyoutSubItem
         {
             Text = "界面风格",
@@ -107,10 +109,13 @@ internal static class MainWindowMenuFactory
         };
         var styleWinUiItem = new RadioMenuFlyoutItem { Text = "Windows 11 (Fluent)", GroupName = "UiStyle", Tag = AppUiStyle.WinUI };
         var styleMd3Item = new RadioMenuFlyoutItem { Text = "Android 原生 (Material 3)", GroupName = "UiStyle", Tag = AppUiStyle.Material3 };
+        var styleLiquidItem = new RadioMenuFlyoutItem { Text = "Apple 液态玻璃", GroupName = "UiStyle", Tag = AppUiStyle.LiquidGlass };
         styleWinUiItem.Click += (_, _) => bindings.OnSelectUiStyle(AppUiStyle.WinUI);
         styleMd3Item.Click += (_, _) => bindings.OnSelectUiStyle(AppUiStyle.Material3);
+        styleLiquidItem.Click += (_, _) => bindings.OnSelectUiStyle(AppUiStyle.LiquidGlass);
         styleSub.Items.Add(styleWinUiItem);
         styleSub.Items.Add(styleMd3Item);
+        styleSub.Items.Add(styleLiquidItem);
 
         var themeSub = new MenuFlyoutSubItem
         {
@@ -240,9 +245,11 @@ internal static class MainWindowMenuFactory
             AppUiStyle currentStyle = bindings.GetCurrentUiStyle();
             styleWinUiItem.IsChecked = currentStyle == AppUiStyle.WinUI;
             styleMd3Item.IsChecked = currentStyle == AppUiStyle.Material3;
+            styleLiquidItem.IsChecked = currentStyle == AppUiStyle.LiquidGlass;
 
             bool isMd3 = currentStyle == AppUiStyle.Material3;
-            backdropSub.Visibility = isMd3 ? Visibility.Collapsed : Visibility.Visible;
+            bool isWinUi = currentStyle == AppUiStyle.WinUI;
+            backdropSub.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
             monetSub.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
 
             ElementTheme current = bindings.GetCurrentTheme();

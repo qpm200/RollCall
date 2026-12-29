@@ -14,6 +14,7 @@ internal sealed class AppSettings
     public string BackdropMaterial { get; set; } = "Mica";
     public string UiStyle { get; set; } = "WinUI";
     public string MonetSeed { get; set; } = "System";
+    public bool LiquidGlassDesktopRefraction { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = true;
     public bool EdgeAutoHideEnabled { get; set; } = true;
     public bool AnimationsEnabled { get; set; } = true;

@@ -34,6 +34,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -66,5 +67,19 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <Target Name="CompileLiquidGlassShaders"
+          BeforeTargets="AssignTargetPaths;PrepareResources"
+          Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_LiquidGlassHlsl>$(MSBuildProjectDirectory)\Controls\LiquidGlass\Shaders\LiquidGlass.hlsl</_LiquidGlassHlsl>
+      <_LiquidGlassScript>$(MSBuildProjectDirectory)\Controls\LiquidGlass\Shaders\CompileShader.ps1</_LiquidGlassScript>
+      <_LiquidGlassBin>$(IntermediateOutputPath)LiquidGlass.bin</_LiquidGlassBin>
+    </PropertyGroup>
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(_LiquidGlassScript)&quot; -InputHlsl &quot;$(_LiquidGlassHlsl)&quot; -OutputBin &quot;$(_LiquidGlassBin)&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_LiquidGlassBin)" LogicalName="RollCallApp.WinUI3.Shaders.LiquidGlass.bin" />
+    </ItemGroup>
+  </Target>
 
 </Project>

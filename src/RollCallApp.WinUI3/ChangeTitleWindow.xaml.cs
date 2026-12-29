@@ -22,7 +22,8 @@ public sealed partial class ChangeTitleWindow : Window
     private bool _resultSet;
 
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
-    private TextBox ActiveTitleBox => IsMaterial3Style ? Md3TitleTextBox : TitleTextBox;
+    private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
+    private TextBox ActiveTitleBox => IsLiquidGlassStyle ? LgTitleTextBox : (IsMaterial3Style ? Md3TitleTextBox : TitleTextBox);
 
     public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
     {
@@ -31,11 +32,18 @@ public sealed partial class ChangeTitleWindow : Window
 
         InitializeComponent();
         TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+        TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar);
         Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
         Md3CloseBtn.Click += (_, _) => Cancel();
         Md3CancelBtn.Click += (_, _) => Cancel();
         Md3ConfirmBtn.Click += (_, _) => Confirm();
         Md3ResetDefaultBtn.Click += (_, _) => ResetToDefaultTitle();
+
+        LgSheetBackdrop.AttachWindow(this);
+        LgCloseBtn.Click += (_, _) => Cancel();
+        LgCancelBtn.Click += (_, _) => Cancel();
+        LgConfirmBtn.Click += (_, _) => Confirm();
+        LgResetDefaultBtn.Click += (_, _) => ResetToDefaultTitle();
 
         var app = (App)Application.Current;
         _activeStyle = app.CurrentUiStyle;
@@ -57,6 +65,7 @@ public sealed partial class ChangeTitleWindow : Window
 
         TitleTextBox.Text = currentTitle;
         Md3TitleTextBox.Text = currentTitle;
+        LgTitleTextBox.Text = currentTitle;
         RootGrid.Loaded += (_, _) =>
         {
             TextBox box = ActiveTitleBox;
@@ -68,12 +77,14 @@ public sealed partial class ChangeTitleWindow : Window
         app.BackdropMaterialChanged += OnBackdropMaterialChanged;
         app.UiStyleChanged += OnUiStyleChanged;
         app.MonetSeedChanged += OnMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged += OnLiquidGlassRefractionChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_resultSet)
             {
                 WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
                 ApplyMd3Brushes();
+                ApplyLiquidGlassBrushes();
             }
         };
         Activated += OnWindowActivated;
@@ -90,15 +101,60 @@ public sealed partial class ChangeTitleWindow : Window
     private void ApplyStyleChromeAndBrushes(AppUiStyle style)
     {
         _activeStyle = style;
+        bool isWinUi = style == AppUiStyle.WinUI;
         bool isMd3 = style == AppUiStyle.Material3;
-        WinUiRootContainer.Visibility = isMd3 ? Visibility.Collapsed : Visibility.Visible;
+        bool isLiquid = style == AppUiStyle.LiquidGlass;
+
+        WinUiRootContainer.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
         Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
+        LiquidGlassRootContainer.Visibility = isLiquid ? Visibility.Visible : Visibility.Collapsed;
 
         var app = (App)Application.Current;
         WindowHelper.ApplyWindowChromeForStyle(this, style, AppTitleBar, resizable: false, minimizable: false, tallTitleBar: false);
         WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
         ApplyMd3Brushes();
+        ApplyLiquidGlassBrushes();
     }
+
+    private void ApplyLiquidGlassBrushes()
+    {
+        var app = (App)Application.Current;
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
+        if (IsLiquidGlassStyle)
+        {
+            RootGrid.Background = s_transparentBrush;
+        }
+
+        LgSheetBackdrop.ApplyTheme(isDark, app.CurrentLiquidGlassDesktopRefraction);
+
+        var primaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(245, 250, 252, 255) : Windows.UI.Color.FromArgb(236, 18, 24, 38));
+        var secondaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(182, 212, 222, 240) : Windows.UI.Color.FromArgb(172, 46, 56, 76));
+        var accentInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 64, 156, 255) : Windows.UI.Color.FromArgb(255, 0, 118, 255));
+
+        LgTopTitle.Foreground = primaryInk;
+        LgFieldLabel.Foreground = secondaryInk;
+        LgHintLabel.Foreground = secondaryInk;
+        LgTitleTextBox.Foreground = primaryInk;
+
+        LgInputCard.Background = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(62, 18, 22, 36) : Windows.UI.Color.FromArgb(156, 255, 255, 255));
+        LgInputCard.BorderBrush = new SolidColorBrush(
+            LgTitleTextBox.FocusState != FocusState.Unfocused
+                ? (isDark ? Windows.UI.Color.FromArgb(220, 64, 156, 255) : Windows.UI.Color.FromArgb(220, 0, 118, 255))
+                : (isDark ? Windows.UI.Color.FromArgb(72, 255, 255, 255) : Windows.UI.Color.FromArgb(52, 20, 30, 50)));
+
+        LgCloseBtn.ApplyTheme(isDark);
+        LgCloseIcon.Foreground = secondaryInk;
+        LgResetDefaultBtn.ApplyTheme(isDark);
+        LgResetDefaultText.Foreground = accentInk;
+        LgCancelBtn.ApplyTheme(isDark);
+        LgCancelText.Foreground = primaryInk;
+        LgConfirmBtn.ApplyTheme(isDark);
+        LgConfirmText.Foreground = accentInk;
+    }
+
+    private void OnLgTitleGotFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
+
+    private void OnLgTitleLostFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
 
     private void ApplyMd3Brushes()
     {
@@ -108,7 +164,18 @@ public sealed partial class ChangeTitleWindow : Window
         _md3Brushes = brushes;
 
         Md3RootContainer.Background = brushes.SurfaceLow;
-        RootGrid.Background = IsMaterial3Style ? brushes.SurfaceLow : null;
+        if (IsMaterial3Style)
+        {
+            RootGrid.Background = brushes.SurfaceLow;
+        }
+        else if (IsLiquidGlassStyle)
+        {
+            RootGrid.Background = s_transparentBrush;
+        }
+        else
+        {
+            RootGrid.Background = null;
+        }
 
         Md3HeaderShape.ShapeFill = brushes.TertiaryContainer;
         Md3HeaderIcon.Foreground = brushes.OnTertiaryContainer;
@@ -149,12 +216,14 @@ public sealed partial class ChangeTitleWindow : Window
     {
         WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
         Md3TopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
+        LgTopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.72 : 1.0;
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
     {
         WindowHelper.ApplyTheme(this, RootGrid, theme);
         ApplyMd3Brushes();
+        ApplyLiquidGlassBrushes();
     }
 
     private void OnBackdropMaterialChanged(AppBackdropMaterial material)
@@ -172,11 +241,17 @@ public sealed partial class ChangeTitleWindow : Window
         ApplyStyleChromeAndBrushes(style);
         TitleTextBox.Text = current;
         Md3TitleTextBox.Text = current;
+        LgTitleTextBox.Text = current;
     }
 
     private void OnMonetSeedChanged(MonetSeedPreset _)
     {
         if (!_resultSet) ApplyMd3Brushes();
+    }
+
+    private void OnLiquidGlassRefractionChanged(bool _)
+    {
+        if (!_resultSet) ApplyLiquidGlassBrushes();
     }
 
     private void OnTitleTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
@@ -201,6 +276,7 @@ public sealed partial class ChangeTitleWindow : Window
         bool changed = !string.Equals(box.Text, _defaultTitle, StringComparison.Ordinal);
         TitleTextBox.Text = _defaultTitle;
         Md3TitleTextBox.Text = _defaultTitle;
+        LgTitleTextBox.Text = _defaultTitle;
         box.Focus(FocusState.Programmatic);
         box.SelectAll();
 
@@ -228,11 +304,13 @@ public sealed partial class ChangeTitleWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        LgSheetBackdrop.Cleanup();
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;
         app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
         app.UiStyleChanged -= OnUiStyleChanged;
         app.MonetSeedChanged -= OnMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged -= OnLiquidGlassRefractionChanged;
         Complete(null);
         try
         {
@@ -262,6 +340,13 @@ public sealed partial class ChangeTitleWindow : Window
     {
         AppTitleBar.Opacity = 1.0;
         Md3TopTitle.Opacity = 1.0;
+        LgTopTitle.Opacity = 1.0;
+    }
+
+    internal void SetLiquidGlassPreviewWallpaper(bool enabled)
+    {
+        LgSheetBackdrop.SetPreviewWallpaper(enabled);
+        ApplyLiquidGlassBrushes();
     }
 #endif
 }

@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
+    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass"
     Title="修改标题">
 
     <Grid x:Name="RootGrid">
@@ -205,6 +206,143 @@
                     </md3:Md3RippleButton.ButtonContent>
                 </md3:Md3RippleButton>
             </StackPanel>
+        </Grid>
+
+        <!-- Style 3: Apple Liquid Glass Crystal Sheet -->
+        <Grid x:Name="LiquidGlassRootContainer" Visibility="Collapsed">
+            <lg:LiquidGlassSheetBackground
+                x:Name="LgSheetBackdrop"
+                PanelMarginDip="14"
+                CornerRadiusDip="26" />
+
+            <Grid Margin="14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid
+                    x:Name="LgTopBar"
+                    Grid.Row="0"
+                    Height="48"
+                    Padding="20,10,14,4"
+                    Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock
+                        x:Name="LgTopTitle"
+                        Grid.Column="0"
+                        Text="修改标题"
+                        FontFamily="{StaticResource DisplayFontFamily}"
+                        FontSize="16.5"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center"
+                        IsHitTestVisible="False" />
+
+                    <lg:IosGlassPillButton
+                        x:Name="LgCloseBtn"
+                        Grid.Column="1"
+                        Width="30"
+                        Height="30"
+                        PillCornerRadius="15"
+                        ToolTipService.ToolTip="取消 (Esc)">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <FontIcon x:Name="LgCloseIcon" Glyph="&#xE8BB;" FontSize="10.5" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+                </Grid>
+
+                <StackPanel Grid.Row="1" Padding="20,6,20,8" Spacing="9">
+                    <TextBlock
+                        x:Name="LgFieldLabel"
+                        Text="窗口标题"
+                        FontSize="12"
+                        FontWeight="Medium" />
+
+                    <Border
+                        x:Name="LgInputCard"
+                        CornerRadius="15"
+                        Padding="10,3"
+                        BorderThickness="1.2">
+                        <TextBox
+                            x:Name="LgTitleTextBox"
+                            BorderThickness="0"
+                            Background="Transparent"
+                            FocusVisualPrimaryThickness="0"
+                            FocusVisualSecondaryThickness="0"
+                            Padding="2,5,4,5"
+                            PlaceholderText="请输入自定义窗口标题..."
+                            FontSize="14.5"
+                            KeyDown="OnTitleTextBoxKeyDown"
+                            GotFocus="OnLgTitleGotFocus"
+                            LostFocus="OnLgTitleLostFocus">
+                            <TextBox.Resources>
+                                <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                            </TextBox.Resources>
+                        </TextBox>
+                    </Border>
+
+                    <Grid>
+                        <TextBlock
+                            x:Name="LgHintLabel"
+                            Text="将同步显示在标题胶囊与任务栏中"
+                            FontSize="11.5"
+                            VerticalAlignment="Center" />
+                        <lg:IosGlassPillButton
+                            x:Name="LgResetDefaultBtn"
+                            Height="28"
+                            PillCornerRadius="14"
+                            ButtonPadding="12,0,12,0"
+                            IsAccent="True"
+                            HorizontalAlignment="Right">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <TextBlock x:Name="LgResetDefaultText" Text="恢复默认" FontSize="12" FontWeight="SemiBold" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel
+                    Grid.Row="2"
+                    Orientation="Horizontal"
+                    Spacing="10"
+                    HorizontalAlignment="Right"
+                    Padding="20,4,20,16">
+                    <lg:IosGlassPillButton
+                        x:Name="LgCancelBtn"
+                        Height="38"
+                        MinWidth="84"
+                        PillCornerRadius="19"
+                        ButtonPadding="18,0,18,0">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <TextBlock x:Name="LgCancelText" Text="取消" FontSize="13.5" FontWeight="Medium" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+
+                    <lg:IosGlassPillButton
+                        x:Name="LgConfirmBtn"
+                        Height="38"
+                        MinWidth="96"
+                        PillCornerRadius="19"
+                        ButtonPadding="20,0,20,0"
+                        IsAccent="True">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <TextBlock x:Name="LgConfirmText" Text="确定" FontSize="13.5" FontWeight="SemiBold" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

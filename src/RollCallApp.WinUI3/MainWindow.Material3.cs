@@ -19,6 +19,8 @@ public sealed partial class MainWindow : Window
     private WindowBoundsAnimator? _boundsAnimator;
     private AppUiStyle _activeUiStyle = AppUiStyle.WinUI;
     private Md3ThemeBrushes? _md3Brushes;
+    private Md3ExpressiveMenu? _md3Menu;
+    private FrameworkElement? _md3PreviewMenuOverlay;
     private bool _isMd3DialExpanded;
     private int _md3IdleBadgeIndex;
 
@@ -37,9 +39,17 @@ public sealed partial class MainWindow : Window
 
         Md3AutoExcludeBtn.Click += (_, _) => SetAutoExcludeMode(!_session.DrawAndExcludeMode);
         Md3PinBtn.Click += (_, _) => ToggleAlwaysOnTop();
-        Md3MoreBtn.Click += (_, _) => _moreMenu?.ShowAt(Md3MoreBtn);
+        Md3MoreBtn.Click += (_, _) => ShowMd3ExpressiveMenu(Md3MoreBtn);
         Md3MinBtn.Click += (_, _) => WindowHelper.MinimizeWindow(this);
         Md3CloseBtn.Click += (_, _) => Close();
+        Md3RootContainer.RightTapped += (_, args) =>
+        {
+            if (IsMaterial3Style)
+            {
+                ShowMd3ExpressiveMenu(Md3MoreBtn);
+                args.Handled = true;
+            }
+        };
 
         Md3ActionRow.PrimaryClick += (_, _) => ToggleRolling();
         Md3ActionRow.StrikeClick += (_, _) => OnTempExcludeClick(Md3ActionRow, new RoutedEventArgs());
@@ -49,11 +59,24 @@ public sealed partial class MainWindow : Window
         Md3DialPresenter.ReadyToCollapse += OnMd3DialReadyToCollapse;
     }
 
+    private void ShowMd3ExpressiveMenu(FrameworkElement anchor)
+    {
+        if (_isClosed || _md3Brushes is null)
+        {
+            return;
+        }
+
+        _md3Menu ??= new Md3ExpressiveMenu(CreateMenuBindings());
+        _md3Menu.ShowAt(anchor, _md3Brushes);
+    }
+
     private void CleanupMaterial3View()
     {
         Md3DialPresenter.PhaseChanged -= OnMd3DialPhaseChanged;
         Md3DialPresenter.ReadyToCollapse -= OnMd3DialReadyToCollapse;
         Md3DialPresenter.ResetToCompact();
+        _md3Menu?.Dispose();
+        _md3Menu = null;
         _boundsAnimator?.Dispose();
         _boundsAnimator = null;
     }
@@ -113,14 +136,21 @@ public sealed partial class MainWindow : Window
     {
         if (_activeUiStyle != style)
         {
+            _md3Menu?.Close();
+            LiquidGlassRootContainer.CloseMenu(animate: false);
             CancelActiveAnimationAndFinalize(immediateMd3Collapse: true);
         }
 
         _activeUiStyle = style;
+        bool isWinUi = style == AppUiStyle.WinUI;
         bool isMd3 = style == AppUiStyle.Material3;
+        bool isLiquid = style == AppUiStyle.LiquidGlass;
 
-        WinUiRootContainer.Visibility = isMd3 ? Visibility.Collapsed : Visibility.Visible;
+        WinUiRootContainer.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
         Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
+        LiquidGlassRootContainer.Visibility = isLiquid ? Visibility.Visible : Visibility.Collapsed;
+        LiquidGlassRootContainer.SetActive(isLiquid);
+        RootGrid.ContextFlyout = isWinUi ? _contextMenu : null;
 
         var app = (App)Application.Current;
         WindowHelper.ApplyWindowChromeForStyle(
@@ -136,7 +166,18 @@ public sealed partial class MainWindow : Window
             app.CurrentBackdropMaterial,
             keepActiveWhenUnfocused: true);
 
+        if (isLiquid)
+        {
+            RootGrid.Background = s_md3TransparentBrush;
+            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LiquidGlassRootContainer.HitTestInteractive);
+        }
+        else
+        {
+            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        }
+
         ApplyMd3ThemeBrushes();
+        ApplyLiquidGlassThemeAndState();
         UpdateThemeAwareVisuals();
         UpdatePinVisual(animate: false);
         UpdateAutoExcludeModeVisual();
@@ -145,7 +186,8 @@ public sealed partial class MainWindow : Window
 
         RollCallUiState currentState = _session.ComputeUiState();
         SyncMd3UiState(currentState, syncDisplay: true);
-        if (!isMd3)
+        SyncLiquidGlassUiState(currentState, syncDisplay: true);
+        if (isWinUi)
         {
             ShowStaticDisplay(currentState.DisplayName, isEmptyState: currentState.IsEmptyPool);
         }
@@ -163,15 +205,29 @@ public sealed partial class MainWindow : Window
                 returnToSavedCompactAnchor: false,
                 onCompleted: () =>
                 {
-                    if (!_isClosed && !_isSecondaryWindowOpen && !_isMd3DialExpanded)
+                    if (!_isClosed && !_isSecondaryWindowOpen && !_isMd3DialExpanded && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
                     {
                         _edgeAutoHide.Resume();
+                    }
+
+                    if (isLiquid)
+                    {
+                        LiquidGlassRootContainer.RefreshBackdrop();
                     }
                 });
 
             if (isMd3)
             {
+                UiMotion.AnimateScaleFadeIn(Md3RootContainer, fromScale: 0.96, durationMs: 210);
                 StyleMorphPulseHost.PlayStyleMorphPulse();
+            }
+            else if (isLiquid)
+            {
+                UiMotion.AnimateScaleFadeIn(LiquidGlassRootContainer, fromScale: 0.94, durationMs: 220);
+            }
+            else if (isWinUi)
+            {
+                UiMotion.AnimateScaleFadeIn(WinUiRootContainer, fromScale: 0.97, durationMs: 190);
             }
         }
         else
@@ -188,7 +244,18 @@ public sealed partial class MainWindow : Window
         _md3Brushes = brushes;
 
         Md3RootContainer.Background = brushes.SurfaceLow;
-        RootGrid.Background = IsMaterial3Style ? brushes.SurfaceLow : null;
+        if (IsMaterial3Style)
+        {
+            RootGrid.Background = brushes.SurfaceLow;
+        }
+        else if (IsLiquidGlassStyle)
+        {
+            RootGrid.Background = s_md3TransparentBrush;
+        }
+        else
+        {
+            RootGrid.Background = null;
+        }
 
         Md3TitleText.Foreground = brushes.OnSurfaceVariant;
         Md3StageCard.Background = brushes.SurfaceContainer;
@@ -218,6 +285,7 @@ public sealed partial class MainWindow : Window
 
     private void SyncMd3TopBarToggles()
     {
+        SyncLiquidGlassTopBar();
         if (_md3Brushes is null)
         {
             return;
@@ -246,7 +314,9 @@ public sealed partial class MainWindow : Window
 
     private void SyncMd3Title(string title)
     {
-        Md3TitleText.Text = string.IsNullOrWhiteSpace(title) ? AppSettings.DefaultWindowTitle : title;
+        string resolved = string.IsNullOrWhiteSpace(title) ? AppSettings.DefaultWindowTitle : title;
+        Md3TitleText.Text = resolved;
+        SyncLiquidGlassTitle(resolved);
     }
 
     private void SyncMd3UpdateBadge(bool visible, string? tagName = null)
@@ -255,6 +325,7 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(
             Md3MoreBtn,
             visible && !string.IsNullOrWhiteSpace(tagName) ? $"更多选项 · 发现新版本 {tagName}" : "更多选项");
+        SyncLiquidGlassTopBar();
     }
 
     private void SyncMd3UiState(RollCallUiState state, bool syncDisplay)
@@ -389,6 +460,7 @@ public sealed partial class MainWindow : Window
         Md3CompactReadout.Visibility = Visibility.Collapsed;
         Md3EmptyOverlay.Visibility = Visibility.Collapsed;
         Md3DialPresenter.Visibility = Visibility.Visible;
+        UiMotion.AnimateScaleFadeIn(Md3DialPresenter, fromScale: 0.90, durationMs: 220);
 
         string[] pool = _session.GetActivePoolNames();
         Md3DialPresenter.StartSpinning(pool, _session.LastStagedWinner);
@@ -435,6 +507,10 @@ public sealed partial class MainWindow : Window
         Md3StatusWave.SetDialState(DualRingDialPhase.Compact);
 
         ShowMd3CompactDisplay(_session.CurrentDisplayName, _session.ActiveNameCount == 0 && _session.CurrentDisplayName == EmptyPoolDisplayText);
+        if (animate && UiMotion.IsEnabled && Md3CompactReadout.Visibility == Visibility.Visible)
+        {
+            UiMotion.AnimateScaleFadeIn(Md3CompactReadout, fromScale: 0.93, durationMs: 190);
+        }
 
         WindowSizeDip compact = UiStyleWindowMetrics.MainMd3Compact;
         _boundsAnimator?.AnimateToDipSize(
@@ -516,8 +592,34 @@ public sealed partial class MainWindow : Window
     }
 
 #if INCLUDE_CI_TOOLS
+    internal void HideMd3PreviewMenuOverlay()
+    {
+        if (_md3PreviewMenuOverlay is not null)
+        {
+            RootGrid.Children.Remove(_md3PreviewMenuOverlay);
+            _md3PreviewMenuOverlay = null;
+        }
+    }
+
+    internal void SetMd3PreviewCascadingMenu(string openSubmenuKey = "monet")
+    {
+        HideMd3PreviewMenuOverlay();
+        SetMd3PreviewCompact("苏玉婷", showEmptyState: false);
+
+        // Expand window height to host the full MD3 cascading menu snapshot cleanly inside RenderTargetBitmap
+        _boundsAnimator?.AnimateToDipSize(372, 430, animate: false);
+
+        if (_md3Brushes is not null)
+        {
+            _md3Menu ??= new Md3ExpressiveMenu(CreateMenuBindings());
+            _md3PreviewMenuOverlay = _md3Menu.BuildVisualSnapshot(_md3Brushes, openSubmenuKey);
+            RootGrid.Children.Add(_md3PreviewMenuOverlay);
+        }
+    }
+
     internal void SetMd3PreviewCompact(string displayName, bool showEmptyState = false)
     {
+        HideMd3PreviewMenuOverlay();
         ApplyActiveUiStyle(AppUiStyle.Material3, animate: false);
         _isMd3DialExpanded = false;
         Md3DialPresenter.ResetToCompact();
@@ -537,6 +639,7 @@ public sealed partial class MainWindow : Window
 
     internal void SetMd3PreviewDialSpinning(string sampleWinner)
     {
+        HideMd3PreviewMenuOverlay();
         ApplyActiveUiStyle(AppUiStyle.Material3, animate: false);
         _isMd3DialExpanded = true;
         Md3CompactReadout.Visibility = Visibility.Collapsed;
@@ -556,6 +659,7 @@ public sealed partial class MainWindow : Window
 
     internal void SetMd3PreviewDialLocked(string sampleWinner)
     {
+        HideMd3PreviewMenuOverlay();
         ApplyActiveUiStyle(AppUiStyle.Material3, animate: false);
         _isMd3DialExpanded = true;
         Md3CompactReadout.Visibility = Visibility.Collapsed;

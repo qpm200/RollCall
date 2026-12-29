@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:RollCallApp.WinUI3.Controls"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
+    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass"
     Title="随机点名助手">
 
     <Grid
@@ -509,6 +510,13 @@
                 Grid.Row="2"
                 Margin="12,0,12,10" />
         </Grid>
+
+        <!-- =============================================================== -->
+        <!-- Style 3: Apple Liquid Glass (v5 Separated Floating Capsules)    -->
+        <!-- =============================================================== -->
+        <lg:LiquidGlassFloatingMainPresenter
+            x:Name="LiquidGlassRootContainer"
+            Visibility="Collapsed" />
 
         <!-- Centered Circle -> SoftBurst morph pulse when switching into Material 3 -->
         <md3:Md3ShapeHost

@@ -1,9 +1,11 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.UI;
 using WinRT.Interop;
@@ -13,8 +15,8 @@ namespace RollCallApp.WinUI3.Helpers;
 /// <summary>
 /// Configures a truly frameless, per-pixel transparent WinUI 3 window so floating
 /// components hover directly over the Windows desktop with zero background fill or border.
-/// Implements the proven DWM blur-behind offscreen region + WM_ERASEBKGND black GDI clear +
-/// transparent Windows.UI.Composition backdrop + WS_OVERLAPPEDWINDOW style strip pipeline.
+/// Supports both static frameless windows (InstallerWindow) and reversible style-switched
+/// windows with dynamic SDF gap click-through (Apple Liquid Glass floating islands).
 /// </summary>
 internal static class TransparentWindowHelper
 {
@@ -26,6 +28,9 @@ internal static class TransparentWindowHelper
     private const nint WsBorder = 0x00800000;
     private const nint WsDlgFrame = 0x00400000;
     private const nint WsExFrameStyles = 0x00020301; // WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE
+    private const nint WsExTransparent = 0x00000020;
+    private const nint WsExLayered = 0x00080000;
+    private const uint LwaAlpha = 0x00000002;
 
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
@@ -35,7 +40,9 @@ internal static class TransparentWindowHelper
 
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwaBorderColor = 34;
+    private const uint DwmwcpDefault = 0;
     private const uint DwmwcpDoNotRound = 1;
+    private const uint DwmwaColorDefault = 0xFFFFFFFF;
     private const uint DwmwaColorNone = 0xFFFFFFFE;
 
     private const uint DwmBbEnable = 0x00000001;
@@ -51,8 +58,21 @@ internal static class TransparentWindowHelper
     private static nint s_dispatcherQueueController;
     private static Windows.UI.Composition.Compositor? s_sharedCompositor;
     private static nuint s_subclassIdCounter = 7001;
+    private static readonly ConditionalWeakTable<Window, WindowTransparencyState> s_windowStates = new();
 
     internal static string LastDiagnostics { get; private set; } = "uninitialized";
+
+    private sealed class WindowTransparencyState
+    {
+        public bool IsTransparentActive;
+        public bool HasSavedStyles;
+        public nint SavedStyle;
+        public nint SavedExStyle;
+        public bool ClickThroughCurrentlyEnabled;
+        public DispatcherTimer? ClickThroughTimer;
+        public Func<Point, bool>? HitTestCallback;
+        public bool ClosedHookAttached;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MARGINS
@@ -190,6 +210,267 @@ internal static class TransparentWindowHelper
     private static extern int CreateDispatcherQueueController(
         DispatcherQueueOptions options,
         out nint dispatcherQueueController);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(nint hWnd, ref WindowHelper.POINT lpPoint);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint hWnd);
+
+    public static void ApplyFramelessTransparency(Window window)
+    {
+        WindowTransparencyState state = s_windowStates.GetOrCreateValue(window);
+        nint hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd != 0)
+        {
+            if (!state.HasSavedStyles)
+            {
+                state.SavedStyle = GetWindowLongPtr(hwnd, GwlStyle);
+                state.SavedExStyle = GetWindowLongPtr(hwnd, GwlExStyle) & ~(WsExTransparent | WsExLayered);
+                state.HasSavedStyles = true;
+            }
+
+            StripNativeWindowChrome(hwnd);
+            ConfigureDwmForTransparency(hwnd);
+            ClearGdiSurfaceWithBlack(hwnd);
+            InvalidateRect(hwnd, 0, true);
+        }
+
+        state.IsTransparentActive = true;
+        EnsureTransparentBackdrop(window);
+
+        if (!state.ClosedHookAttached)
+        {
+            state.ClosedHookAttached = true;
+            window.Activated += (_, _) =>
+            {
+                if (!state.IsTransparentActive)
+                {
+                    return;
+                }
+
+                nint activeHwnd = WindowNative.GetWindowHandle(window);
+                if (activeHwnd != 0)
+                {
+                    StripNativeWindowChrome(activeHwnd);
+                    ConfigureDwmForTransparency(activeHwnd);
+                    ClearGdiSurfaceWithBlack(activeHwnd);
+                }
+            };
+            window.Closed += (_, _) =>
+            {
+                DisableDynamicGapClickThrough(window);
+                state.IsTransparentActive = false;
+            };
+        }
+    }
+
+    public static void EnsureTransparentBackdrop(Window window)
+    {
+        if (window.SystemBackdrop is TransparentSystemBackdrop)
+        {
+            return;
+        }
+
+        try
+        {
+            EnsureWindowsSystemDispatcherQueue();
+            window.SystemBackdrop = new TransparentSystemBackdrop();
+        }
+        catch (Exception ex)
+        {
+            LastDiagnostics = $"backdrop-setup-error: {ex.GetType().Name}: {ex.Message}";
+            AppLogger.Warn("TransparentWindowHelper", "Failed setting TransparentSystemBackdrop.", ex);
+        }
+    }
+
+    public static void RestoreStandardWindowFrame(Window window)
+    {
+        DisableDynamicGapClickThrough(window);
+
+        if (!s_windowStates.TryGetValue(window, out WindowTransparencyState? state) || !state.IsTransparentActive)
+        {
+            return;
+        }
+
+        state.IsTransparentActive = false;
+        nint hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var bb = new DWM_BLURBEHIND
+            {
+                dwFlags = DwmBbEnable,
+                fEnable = 0,
+                hRgnBlur = 0,
+                fTransitionOnMaximized = 0
+            };
+            DwmEnableBlurBehindWindow(hwnd, ref bb);
+
+            uint cornerPref = DwmwcpDefault;
+            DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref cornerPref, sizeof(uint));
+
+            uint borderDefault = DwmwaColorDefault;
+            DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref borderDefault, sizeof(uint));
+
+            if (state.HasSavedStyles)
+            {
+                SetWindowLongPtr(hwnd, GwlStyle, state.SavedStyle);
+                SetWindowLongPtr(hwnd, GwlExStyle, state.SavedExStyle & ~(WsExTransparent | WsExLayered));
+            }
+            else
+            {
+                nint ex = GetWindowLongPtr(hwnd, GwlExStyle);
+                SetWindowLongPtr(hwnd, GwlExStyle, ex & ~(WsExTransparent | WsExLayered));
+            }
+
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SwpFrameChanged | SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoOwnerZOrder);
+            InvalidateRect(hwnd, 0, true);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("TransparentWindowHelper", "Failed restoring standard Win32 window frame.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Dynamically toggles WS_EX_LAYERED | WS_EX_TRANSPARENT based on cursor SDF hit-testing
+    /// against floating Liquid Glass islands so mouse clicks in transparent gaps pass directly
+    /// through to PowerPoint/Desktop while preserving full soft cutout shadows.
+    /// </summary>
+    public static void EnableDynamicGapClickThrough(Window window, Func<Point, bool> isInteractiveHitDip)
+    {
+        WindowTransparencyState state = s_windowStates.GetOrCreateValue(window);
+        state.HitTestCallback = isInteractiveHitDip;
+
+        if (state.ClickThroughTimer is not null)
+        {
+            state.ClickThroughTimer.Start();
+            return;
+        }
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(28) };
+        timer.Tick += (_, _) => UpdateGapClickThroughState(window, state);
+        state.ClickThroughTimer = timer;
+        timer.Start();
+    }
+
+    public static void DisableDynamicGapClickThrough(Window window)
+    {
+        if (!s_windowStates.TryGetValue(window, out WindowTransparencyState? state))
+        {
+            return;
+        }
+
+        if (state.ClickThroughTimer is not null)
+        {
+            state.ClickThroughTimer.Stop();
+            state.ClickThroughTimer = null;
+        }
+
+        state.HitTestCallback = null;
+        SetClickThroughFlag(window, state, enable: false);
+    }
+
+    private static void UpdateGapClickThroughState(Window window, WindowTransparencyState state)
+    {
+        if (!state.IsTransparentActive || state.HitTestCallback is null)
+        {
+            SetClickThroughFlag(window, state, enable: false);
+            return;
+        }
+
+        nint hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd == 0 || !IsWindowVisible(hwnd))
+        {
+            SetClickThroughFlag(window, state, enable: false);
+            return;
+        }
+
+        if (!WindowHelper.GetCursorPos(out WindowHelper.POINT pt))
+        {
+            return;
+        }
+
+        if (!ScreenToClient(hwnd, ref pt) || !GetClientRect(hwnd, out RECT clientRect))
+        {
+            SetClickThroughFlag(window, state, enable: false);
+            return;
+        }
+
+        bool insideClient = pt.X >= clientRect.Left && pt.X < clientRect.Right &&
+                            pt.Y >= clientRect.Top && pt.Y < clientRect.Bottom;
+        if (!insideClient)
+        {
+            SetClickThroughFlag(window, state, enable: false);
+            return;
+        }
+
+        double scale = WindowHelper.GetScaleFactor(window);
+        var dipPoint = new Point(pt.X / scale, pt.Y / scale);
+        bool hitIsland = state.HitTestCallback(dipPoint);
+        SetClickThroughFlag(window, state, enable: !hitIsland);
+    }
+
+    private static void SetClickThroughFlag(Window window, WindowTransparencyState state, bool enable)
+    {
+        if (state.ClickThroughCurrentlyEnabled == enable)
+        {
+            return;
+        }
+
+        nint hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd == 0)
+        {
+            state.ClickThroughCurrentlyEnabled = false;
+            return;
+        }
+
+        try
+        {
+            nint ex = GetWindowLongPtr(hwnd, GwlExStyle);
+            if (enable)
+            {
+                nint next = ex | WsExLayered | WsExTransparent;
+                if (next != ex)
+                {
+                    SetWindowLongPtr(hwnd, GwlExStyle, next);
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LwaAlpha);
+                }
+            }
+            else
+            {
+                nint next = ex & ~(WsExTransparent | WsExLayered);
+                if (next != ex)
+                {
+                    SetWindowLongPtr(hwnd, GwlExStyle, next);
+                }
+            }
+
+            state.ClickThroughCurrentlyEnabled = enable;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("TransparentWindowHelper", "Failed toggling WS_EX_TRANSPARENT gap click-through.", ex);
+        }
+    }
 
     public static void ConfigureFramelessTransparentWindow(Window window, int widthDip, int heightDip)
     {
@@ -441,7 +722,10 @@ internal static class TransparentWindowHelper
                 or Controls.Material3.Md3RippleButton
                 or Controls.Material3.Md3CookieResetButton
                 or Controls.Material3.Md3FilterChip
-                or Controls.Material3.Md3Switch)
+                or Controls.Material3.Md3Switch
+                or Controls.LiquidGlass.IosGlassPillButton
+                or Controls.LiquidGlass.IosLiquidSwitch
+                or Controls.LiquidGlass.IosFloatingTabDock)
             {
                 return true;
             }

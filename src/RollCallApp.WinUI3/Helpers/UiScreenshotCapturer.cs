@@ -170,7 +170,15 @@ internal static class UiScreenshotCapturer
             await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Dark,
                 Path.Combine(outputDirectory, "winui3_md3_main_dark_dial_spinning.png"));
 
+            stage = "capture_md3_main_light_menu";
             app.SetMonetSeed(Styling.MonetSeedPreset.PixelBlue);
+            app.SetTheme(ElementTheme.Light);
+            mainWindow.SetMd3PreviewCascadingMenu("monet");
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_main_light_menu.png"));
+            mainWindow.HideMd3PreviewMenuOverlay();
+
             mainWindow.SetMd3PreviewCompact("准备点名", showEmptyState: false);
 
             stage = "create_md3_roster_window";
@@ -229,6 +237,105 @@ internal static class UiScreenshotCapturer
             md3TitleWindow.Close();
             createdWindows.Remove(md3TitleWindow);
 
+            // =====================================================================
+            // Apple Liquid Glass v5 (Win2D + D2D1 HLSL PixelShaderEffect) captures (9 views)
+            // =====================================================================
+            stage = "lg_setup";
+            app.SetTheme(ElementTheme.Light);
+            app.SetUiStyle(Styling.AppUiStyle.LiquidGlass);
+            mainWindow.Activate();
+            mainWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_lg_main_light_floating";
+            mainWindow.SetLiquidGlassPreviewFloating("苏玉婷", isDark: false);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_main_light_floating.png"));
+
+            bool lgGpuShaderActive = mainWindow.IsLiquidGlassGpuShaderActive;
+
+            stage = "capture_lg_main_light_spotlight_rolling";
+            mainWindow.SetLiquidGlassPreviewSpotlightRolling("苏玉婷", isDark: false);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_main_light_spotlight_rolling.png"));
+
+            stage = "capture_lg_main_dark_floating";
+            mainWindow.SetLiquidGlassPreviewFloating("张学诚", isDark: true);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_lg_main_dark_floating.png"));
+
+            stage = "capture_lg_main_light_menu_submenu";
+            app.SetTheme(ElementTheme.Light);
+            mainWindow.SetLiquidGlassPreviewCascadingMenu("style");
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_main_light_menu_submenu.png"));
+
+            mainWindow.SetLiquidGlassPreviewFloating("准备点名", isDark: false);
+            mainWindow.ClearLiquidGlassPreviewWallpaper();
+
+            stage = "create_lg_roster_window";
+            var lgRosterWindow = new RosterManagerWindow(mainWindow, sampleRoster, RosterPathResolver.GetExecutableDirectoryFilePath(), fileExists: true);
+            createdWindows.Add(lgRosterWindow);
+            lgRosterWindow.Activate();
+            lgRosterWindow.SetLiquidGlassPreviewWallpaper(true);
+            lgRosterWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_lg_roster_light";
+            lgRosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, lgRosterWindow, lgRosterWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_roster_light.png"));
+
+            stage = "capture_lg_roster_dark";
+            lgRosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, lgRosterWindow, lgRosterWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_lg_roster_dark.png"));
+
+            lgRosterWindow.Close();
+            createdWindows.Remove(lgRosterWindow);
+
+            stage = "create_lg_leaderboard_window";
+            var lgLeaderboardWindow = new LeaderboardWindow(
+                mainWindow,
+                service.GetLeaderboard(),
+                service.TotalDrawCount,
+                onResetRequested: () => (service.GetLeaderboard(), service.TotalDrawCount));
+            createdWindows.Add(lgLeaderboardWindow);
+            lgLeaderboardWindow.Activate();
+            lgLeaderboardWindow.SetLiquidGlassPreviewWallpaper(true);
+            lgLeaderboardWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_lg_leaderboard_light";
+            lgLeaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, lgLeaderboardWindow, lgLeaderboardWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_leaderboard_light.png"));
+
+            stage = "capture_lg_leaderboard_dark";
+            lgLeaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, lgLeaderboardWindow, lgLeaderboardWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_lg_leaderboard_dark.png"));
+
+            lgLeaderboardWindow.Close();
+            createdWindows.Remove(lgLeaderboardWindow);
+
+            stage = "create_lg_change_title_window";
+            var lgTitleWindow = new ChangeTitleWindow(mainWindow, AppSettings.DefaultWindowTitle);
+            createdWindows.Add(lgTitleWindow);
+            lgTitleWindow.Activate();
+            lgTitleWindow.SetLiquidGlassPreviewWallpaper(true);
+            lgTitleWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_lg_change_title_light";
+            lgTitleWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, lgTitleWindow, lgTitleWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_change_title_light.png"));
+
+            lgTitleWindow.Close();
+            createdWindows.Remove(lgTitleWindow);
+
+            app.SetTheme(ElementTheme.Light);
             app.SetUiStyle(Styling.AppUiStyle.WinUI);
 
             // Create and activate InstallerWindow BEFORE closing MainWindow so the WinUI 3
@@ -285,9 +392,10 @@ internal static class UiScreenshotCapturer
             await CaptureElementAsync(installerWindow, installerWindow.RootElement,
                 Path.Combine(outputDirectory, "winui3_setup_uninstall_dark.png"));
 
+            string diagText = $"{TransparentWindowHelper.LastDiagnostics}{Environment.NewLine}LiquidGlassGpuShaderActive={lgGpuShaderActive}";
             await File.WriteAllTextAsync(
                 Path.Combine(outputDirectory, "transparency-diag.txt"),
-                TransparentWindowHelper.LastDiagnostics,
+                diagText,
                 new UTF8Encoding(false));
 
             installerWindow.Close();
@@ -346,7 +454,9 @@ internal static class UiScreenshotCapturer
         app.SetTheme(theme);
         WindowHelper.ApplyTheme(window, rootGrid, theme);
 
-        bool preserveExistingBackground = app.CurrentUiStyle == Styling.AppUiStyle.Material3 && rootGrid.Background is not null;
+        bool preserveExistingBackground =
+            (app.CurrentUiStyle == Styling.AppUiStyle.Material3 && rootGrid.Background is not null) ||
+            app.CurrentUiStyle == Styling.AppUiStyle.LiquidGlass;
         Brush? previousBackground = rootGrid.Background;
         if (!preserveExistingBackground)
         {
@@ -358,7 +468,8 @@ internal static class UiScreenshotCapturer
 
         try
         {
-            await CaptureElementAsync(window, rootGrid, filePath);
+            int settleMs = app.CurrentUiStyle == Styling.AppUiStyle.LiquidGlass ? 340 : 240;
+            await CaptureElementAsync(window, rootGrid, filePath, settleMs);
         }
         finally
         {
@@ -369,10 +480,10 @@ internal static class UiScreenshotCapturer
         }
     }
 
-    private static async Task CaptureElementAsync(Window window, FrameworkElement rootElement, string filePath)
+    private static async Task CaptureElementAsync(Window window, FrameworkElement rootElement, string filePath, int settleDelayMs = 240)
     {
         rootElement.UpdateLayout();
-        await Task.Delay(240);
+        await Task.Delay(settleDelayMs);
         rootElement.UpdateLayout();
 
         var renderTarget = new RenderTargetBitmap();

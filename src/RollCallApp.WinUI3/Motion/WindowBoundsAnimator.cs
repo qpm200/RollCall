@@ -17,7 +17,7 @@ internal sealed class WindowBoundsAnimator : IDisposable
 {
     private readonly Window _window;
     private readonly Stopwatch _clock = new();
-    private readonly Md3SpringState _progressSpring = new(Md3SpringState.SpatialDefault, 1.0);
+    private readonly Md3SpringState _progressSpring = new(new Md3SpringSpec(420.0, 0.86), 1.0);
 
     private bool _isAnimating;
     private bool _disposed;
@@ -30,6 +30,10 @@ internal sealed class WindowBoundsAnimator : IDisposable
     private double _anchorCenterYPx;
     private PointInt32? _savedCompactTopLeftPx;
     private bool _returnToSavedCompact;
+    private RectInt32 _cachedWorkArea;
+    private bool _hasCachedWorkArea;
+    private RectInt32 _lastAppliedRect;
+    private bool _hasLastAppliedRect;
     private Action? _onCompleted;
 
     public bool IsAnimating => _isAnimating;
@@ -76,6 +80,8 @@ internal sealed class WindowBoundsAnimator : IDisposable
         AppWindow appWindow = _window.AppWindow;
         SizeInt32 curSize = appWindow.Size;
         PointInt32 curPos = appWindow.Position;
+        CacheCurrentWorkArea(appWindow);
+        _hasLastAppliedRect = false;
 
         if (!animate || !UiMotion.IsEnabled)
         {
@@ -130,11 +136,11 @@ internal sealed class WindowBoundsAnimator : IDisposable
         }
 
         double nowSec = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(nowSec - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(nowSec - _lastTickSec, 0.001, 0.025);
         _lastTickSec = nowSec;
 
         double p = _progressSpring.Step(dt);
-        bool done = _progressSpring.IsSettled(0.002, 0.015) || nowSec > 0.72;
+        bool done = _progressSpring.IsSettled(0.002, 0.015) || nowSec > 0.62;
         if (done)
         {
             p = 1.0;
@@ -142,7 +148,7 @@ internal sealed class WindowBoundsAnimator : IDisposable
 
         int curW = Math.Max(120, (int)Math.Round(_startWidthPx + (_targetWidthPx - _startWidthPx) * p));
         int curH = Math.Max(80, (int)Math.Round(_startHeightPx + (_targetHeightPx - _startHeightPx) * p));
-        ApplyCenteredClampedRect(curW, curH);
+        ApplyCenteredClampedRect(curW, curH, force: done);
 
         if (done)
         {
@@ -175,10 +181,25 @@ internal sealed class WindowBoundsAnimator : IDisposable
             _anchorCenterYPx = curPos.Y + curSize.Height * 0.5;
         }
 
-        ApplyCenteredClampedRect(targetWPx, targetHPx);
+        ApplyCenteredClampedRect(targetWPx, targetHPx, force: true);
     }
 
-    private void ApplyCenteredClampedRect(int widthPx, int heightPx)
+    private void CacheCurrentWorkArea(AppWindow appWindow)
+    {
+        try
+        {
+            DisplayArea displayArea = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
+            _cachedWorkArea = displayArea.WorkArea;
+            _hasCachedWorkArea = true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("WindowBoundsAnimator", "Failed caching DisplayArea WorkArea.", ex);
+            _hasCachedWorkArea = false;
+        }
+    }
+
+    private void ApplyCenteredClampedRect(int widthPx, int heightPx, bool force)
     {
         try
         {
@@ -186,13 +207,28 @@ internal sealed class WindowBoundsAnimator : IDisposable
             int rawLeft = (int)Math.Round(_anchorCenterXPx - widthPx * 0.5);
             int rawTop = (int)Math.Round(_anchorCenterYPx - heightPx * 0.5);
 
-            DisplayArea displayArea = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
-            RectInt32 wa = displayArea.WorkArea;
+            RectInt32 wa = _hasCachedWorkArea
+                ? _cachedWorkArea
+                : DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+
             var (clampedX, clampedY) = SlotReelPhysics.ClampWindowPositionToWorkArea(
                 rawLeft, rawTop, widthPx, heightPx,
                 wa.X, wa.Y, wa.Width, wa.Height);
 
-            appWindow.MoveAndResize(new RectInt32(clampedX, clampedY, widthPx, heightPx));
+            var next = new RectInt32(clampedX, clampedY, widthPx, heightPx);
+            if (!force &&
+                _hasLastAppliedRect &&
+                next.X == _lastAppliedRect.X &&
+                next.Y == _lastAppliedRect.Y &&
+                next.Width == _lastAppliedRect.Width &&
+                next.Height == _lastAppliedRect.Height)
+            {
+                return;
+            }
+
+            _lastAppliedRect = next;
+            _hasLastAppliedRect = true;
+            appWindow.MoveAndResize(next);
         }
         catch (Exception ex)
         {

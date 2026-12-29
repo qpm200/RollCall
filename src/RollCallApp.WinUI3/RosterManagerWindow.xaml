@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:RollCallApp.WinUI3.Controls"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
+    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass"
     xmlns:models="using:RollCallApp.WinUI3.Models"
     Title="名册管理">
 
@@ -806,6 +807,382 @@
                         </md3:Md3RippleButton.ButtonContent>
                     </md3:Md3RippleButton>
                 </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Style 3: Apple Liquid Glass Crystal Sheet + IosLiquidSwitch + IosFloatingTabDock -->
+        <Grid x:Name="LiquidGlassRootContainer" Visibility="Collapsed">
+            <lg:LiquidGlassSheetBackground
+                x:Name="LgSheetBackdrop"
+                PanelMarginDip="14"
+                CornerRadiusDip="28" />
+
+            <Grid Margin="14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Draggable iOS 26 header -->
+                <Grid
+                    x:Name="LgTopBar"
+                    Grid.Row="0"
+                    Height="52"
+                    Padding="20,10,14,4"
+                    Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1" IsHitTestVisible="False">
+                        <TextBlock
+                            x:Name="LgTopTitle"
+                            Text="名册管理"
+                            FontFamily="{StaticResource DisplayFontFamily}"
+                            FontSize="16.5"
+                            FontWeight="SemiBold" />
+                        <TextBlock
+                            x:Name="LgSubtitleText"
+                            Text="随机点名助手.txt"
+                            FontSize="11.5" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lg:IosGlassPillButton
+                            x:Name="LgImportBtn"
+                            Width="30"
+                            Height="30"
+                            PillCornerRadius="15"
+                            ToolTipService.ToolTip="导入名单文件 (.txt)...">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <FontIcon x:Name="LgImportIcon" Glyph="&#xE8B5;" FontSize="12.5" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+
+                        <lg:IosGlassPillButton
+                            x:Name="LgOpenFolderBtn"
+                            Width="30"
+                            Height="30"
+                            PillCornerRadius="15"
+                            ToolTipService.ToolTip="在文件资源管理器中定位">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <FontIcon x:Name="LgOpenFolderIcon" Glyph="&#xED25;" FontSize="12.5" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+
+                        <lg:IosGlassPillButton
+                            x:Name="LgCloseBtn"
+                            Width="30"
+                            Height="30"
+                            PillCornerRadius="15"
+                            ToolTipService.ToolTip="取消 (Esc)">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <FontIcon x:Name="LgCloseIcon" Glyph="&#xE8BB;" FontSize="10.5" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Body: Notice + KPIs + Search + Crystal Roster List with IosLiquidSwitch -->
+                <Grid Grid.Row="1" Padding="18,4,18,8" RowSpacing="9">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border
+                        x:Name="LgNoticeBanner"
+                        Grid.Row="0"
+                        CornerRadius="14"
+                        Padding="12,7"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="LgNoticeText" FontSize="12" TextWrapping="Wrap" />
+                    </Border>
+
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="LgKpiCard0" Grid.Column="0" CornerRadius="16" BorderThickness="1" Padding="12,8">
+                            <StackPanel Spacing="1">
+                                <TextBlock x:Name="LgKpiLabel0" Text="总人数" FontSize="11" />
+                                <TextBlock x:Name="LgTotalCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="LgKpiCard1" Grid.Column="1" CornerRadius="16" BorderThickness="1" Padding="12,8">
+                            <StackPanel Spacing="1">
+                                <TextBlock x:Name="LgKpiLabel1" Text="参与抽取" FontSize="11" />
+                                <TextBlock x:Name="LgActiveCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="LgKpiCard2" Grid.Column="2" CornerRadius="16" BorderThickness="1" Padding="12,8">
+                            <StackPanel Spacing="1">
+                                <TextBlock x:Name="LgKpiLabel2" Text="已划掉" FontSize="11" />
+                                <TextBlock x:Name="LgExcludedCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Border
+                        x:Name="LgSearchHost"
+                        Grid.Row="2"
+                        CornerRadius="18"
+                        BorderThickness="1"
+                        Padding="12,2">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="LgSearchIcon" Grid.Column="0" Glyph="&#xE721;" FontSize="13.5" VerticalAlignment="Center" />
+                            <TextBox
+                                x:Name="LgSearchBox"
+                                Grid.Column="1"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                FocusVisualPrimaryThickness="0"
+                                FocusVisualSecondaryThickness="0"
+                                Padding="0,5,0,5"
+                                PlaceholderText="搜索姓名或序号 (Ctrl+F)..."
+                                FontSize="13.5"
+                                TextChanged="OnLgSearchTextChanged"
+                                GotFocus="OnLgSearchGotFocus"
+                                LostFocus="OnLgSearchLostFocus">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                                </TextBox.Resources>
+                            </TextBox>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="LgListCard" Grid.Row="3" CornerRadius="20" BorderThickness="1" Padding="6">
+                        <Grid RowSpacing="5">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border
+                                x:Name="LgAddBar"
+                                Grid.Row="0"
+                                CornerRadius="14"
+                                BorderThickness="1"
+                                Padding="10,2,4,2">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox
+                                        x:Name="LgAddStudentTextBox"
+                                        Grid.Column="0"
+                                        BorderThickness="0"
+                                        Background="Transparent"
+                                        FocusVisualPrimaryThickness="0"
+                                        FocusVisualSecondaryThickness="0"
+                                        Padding="2,5,2,5"
+                                        PlaceholderText="+ 添加学生（回车确认）"
+                                        FontSize="13"
+                                        KeyDown="OnAddStudentKeyDown"
+                                        GotFocus="OnLgAddGotFocus"
+                                        LostFocus="OnLgAddLostFocus">
+                                        <TextBox.Resources>
+                                            <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                                        </TextBox.Resources>
+                                    </TextBox>
+
+                                    <lg:IosGlassPillButton
+                                        x:Name="LgAddStudentBtn"
+                                        Grid.Column="1"
+                                        Height="28"
+                                        PillCornerRadius="14"
+                                        ButtonPadding="12,0,12,0"
+                                        IsAccent="True">
+                                        <lg:IosGlassPillButton.ButtonContent>
+                                            <TextBlock x:Name="LgAddStudentText" Text="添加" FontSize="12" FontWeight="SemiBold" />
+                                        </lg:IosGlassPillButton.ButtonContent>
+                                    </lg:IosGlassPillButton>
+                                </Grid>
+                            </Border>
+
+                            <Grid Grid.Row="1">
+                                <ListView
+                                    x:Name="LgRosterListView"
+                                    Padding="2"
+                                    SelectionMode="None"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="OnLgRosterItemClick"
+                                    ContainerContentChanging="OnLgRosterContainerContentChanging">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0,1" />
+                                            <Setter Property="MinHeight" Value="42" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="models:RosterItemViewModel">
+                                            <Grid
+                                                Padding="8,2"
+                                                ColumnSpacing="8"
+                                                AutomationProperties.Name="{x:Bind Name}"
+                                                Loaded="OnLgRosterRowLoaded">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="26" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock
+                                                    x:Name="LgRowIndexText"
+                                                    Grid.Column="0"
+                                                    Text="{x:Bind DisplayIndex}"
+                                                    FontSize="12"
+                                                    VerticalAlignment="Center" />
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        x:Name="LgRowNameText"
+                                                        Text="{x:Bind Name}"
+                                                        FontSize="14.5"
+                                                        FontWeight="Medium"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        MaxLines="1"
+                                                        VerticalAlignment="Center" />
+                                                    <Border
+                                                        x:Name="LgRowExcludedBadge"
+                                                        CornerRadius="9"
+                                                        Padding="6,1"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="Collapsed">
+                                                        <TextBlock x:Name="LgRowExcludedText" Text="已划掉" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <lg:IosGlassPillButton
+                                                    x:Name="LgRowDeleteBtn"
+                                                    Grid.Column="2"
+                                                    Width="26"
+                                                    Height="26"
+                                                    PillCornerRadius="13"
+                                                    ToolTipService.ToolTip="从名单删除">
+                                                    <lg:IosGlassPillButton.ButtonContent>
+                                                        <FontIcon x:Name="LgRowDeleteIcon" Glyph="&#xE74D;" FontSize="11" />
+                                                    </lg:IosGlassPillButton.ButtonContent>
+                                                </lg:IosGlassPillButton>
+
+                                                <lg:IosLiquidSwitch
+                                                    x:Name="LgRowSwitch"
+                                                    Grid.Column="3"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+
+                                <StackPanel
+                                    x:Name="LgEmptyStatePanel"
+                                    Spacing="8"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                                    <TextBlock x:Name="LgEmptyStateText" Text="名册为空" FontSize="13.5" HorizontalAlignment="Center" />
+                                    <lg:IosGlassPillButton
+                                        x:Name="LgClearFilterBtn"
+                                        Height="30"
+                                        PillCornerRadius="15"
+                                        ButtonPadding="14,0,14,0"
+                                        IsAccent="True"
+                                        HorizontalAlignment="Center">
+                                        <lg:IosGlassPillButton.ButtonContent>
+                                            <TextBlock x:Name="LgClearFilterText" Text="清除筛选" FontSize="12" FontWeight="SemiBold" />
+                                        </lg:IosGlassPillButton.ButtonContent>
+                                    </lg:IosGlassPillButton>
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Floating iOS 26 Glass Tab Dock + Quick Actions + Save -->
+                <Grid Grid.Row="2" Padding="18,4,18,16" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <lg:IosFloatingTabDock
+                        x:Name="LgFilterDock"
+                        Grid.Column="0"
+                        Width="172"
+                        Height="42"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lg:IosGlassPillButton
+                            x:Name="LgRestoreAllBtn"
+                            Height="38"
+                            PillCornerRadius="19"
+                            ButtonPadding="11,0,11,0"
+                            ToolTipService.ToolTip="全部恢复参与点名">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <TextBlock x:Name="LgRestoreAllText" Text="全选" FontSize="12.5" FontWeight="Medium" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+
+                        <lg:IosGlassPillButton
+                            x:Name="LgExcludeAllBtn"
+                            Height="38"
+                            PillCornerRadius="19"
+                            ButtonPadding="11,0,11,0"
+                            IsDestructive="True"
+                            ToolTipService.ToolTip="全部暂时划掉">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <TextBlock x:Name="LgExcludeAllText" Text="全划" FontSize="12.5" FontWeight="Medium" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+
+                        <lg:IosGlassPillButton
+                            x:Name="LgSaveBtn"
+                            Height="38"
+                            MinWidth="76"
+                            PillCornerRadius="19"
+                            ButtonPadding="16,0,16,0"
+                            IsAccent="True"
+                            ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)">
+                            <lg:IosGlassPillButton.ButtonContent>
+                                <TextBlock x:Name="LgSaveText" Text="保存" FontSize="13.5" FontWeight="SemiBold" />
+                            </lg:IosGlassPillButton.ButtonContent>
+                        </lg:IosGlassPillButton>
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Grid>
 

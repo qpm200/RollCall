@@ -25,6 +25,8 @@ public partial class App : Application
 
     public MonetSeedPreset CurrentMonetSeed { get; private set; } = MonetSeedPreset.System;
 
+    public bool CurrentLiquidGlassDesktopRefraction { get; private set; } = true;
+
     public bool AnimationsUserPreference { get; private set; } = true;
 
     public bool IsAnimationsEnabled =>
@@ -34,6 +36,7 @@ public partial class App : Application
     public event Action<AppBackdropMaterial>? BackdropMaterialChanged;
     public event Action<AppUiStyle>? UiStyleChanged;
     public event Action<MonetSeedPreset>? MonetSeedChanged;
+    public event Action<bool>? LiquidGlassDesktopRefractionChanged;
 
     public App()
     {
@@ -77,6 +80,18 @@ public partial class App : Application
         CurrentMonetSeed = preset;
         Settings.SetMonetSeed(preset);
         MonetSeedChanged?.Invoke(preset);
+    }
+
+    public void SetLiquidGlassDesktopRefraction(bool enabled)
+    {
+        if (CurrentLiquidGlassDesktopRefraction == enabled)
+        {
+            return;
+        }
+
+        CurrentLiquidGlassDesktopRefraction = enabled;
+        Settings.LiquidGlassDesktopRefraction = enabled;
+        LiquidGlassDesktopRefractionChanged?.Invoke(enabled);
     }
 
     public Md3ThemeBrushes CreateMd3Brushes(bool isDark) =>
@@ -158,6 +173,7 @@ public partial class App : Application
         CurrentBackdropMaterial = loadedSettings.ResolveBackdropMaterial();
         CurrentUiStyle = loadedSettings.ResolveUiStyle();
         CurrentMonetSeed = loadedSettings.ResolveMonetSeed();
+        CurrentLiquidGlassDesktopRefraction = loadedSettings.LiquidGlassDesktopRefraction;
         AnimationsUserPreference = loadedSettings.AnimationsEnabled;
 
         _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: launch.RosterPath, initialSettings: loadedSettings);

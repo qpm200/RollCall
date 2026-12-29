@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         InitializeMaterial3View();
+        InitializeLiquidGlassView();
         WindowHelper.TryApplyBackdropForStyle(this, app.CurrentUiStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: true);
 
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
@@ -96,6 +97,7 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Title = initialTitle;
         AppTitleBar.Subtitle = string.Empty;
         SyncMd3Title(initialTitle);
+        SyncLiquidGlassTitle(initialTitle);
 
         LoadTitleBarIcon();
         WindowSizeDip startupSize = UiStyleWindowMetrics.GetMainWindowSize(app.CurrentUiStyle, expanded: false);
@@ -132,6 +134,7 @@ public sealed partial class MainWindow : Window
         app.BackdropMaterialChanged += OnAppBackdropMaterialChanged;
         app.UiStyleChanged += OnAppUiStyleChanged;
         app.MonetSeedChanged += OnAppMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged += OnAppLiquidGlassDesktopRefractionChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
         UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
@@ -233,6 +236,7 @@ public sealed partial class MainWindow : Window
         app.Settings.SetBackdropMaterial(app.CurrentBackdropMaterial);
         app.Settings.SetUiStyle(app.CurrentUiStyle);
         app.Settings.SetMonetSeed(app.CurrentMonetSeed);
+        app.Settings.LiquidGlassDesktopRefraction = app.CurrentLiquidGlassDesktopRefraction;
 
         if (includeWindowPosition)
         {
@@ -275,49 +279,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private MenuFlyout BuildContextMenu()
+    private MainWindowMenuBindings CreateMenuBindings() => new()
     {
-        return MainWindowMenuFactory.Create(new MainWindowMenuBindings
+        AppVersion = InstallerEngine.AppVersion,
+        OnManageRoster = OnManageRosterClick,
+        OnLeaderboard = OnLeaderboardClick,
+        OnChangeTitle = OnChangeTitleClick,
+        OnSetAutoExcludeMode = SetAutoExcludeMode,
+        OnTogglePin = OnTogglePinMenuItemClick,
+        OnSetAutoHideEnabled = enabled =>
         {
-            AppVersion = InstallerEngine.AppVersion,
-            OnManageRoster = OnManageRosterClick,
-            OnLeaderboard = OnLeaderboardClick,
-            OnChangeTitle = OnChangeTitleClick,
-            OnSetAutoExcludeMode = SetAutoExcludeMode,
-            OnTogglePin = OnTogglePinMenuItemClick,
-            OnSetAutoHideEnabled = enabled =>
+            _edgeAutoHide.SetEnabled(enabled);
+            SaveAppSettings();
+        },
+        OnSetReelAnimationEnabled = OnReelAnimationToggled,
+        OnSelectTheme = OnThemeMenuItemClick,
+        OnSelectBackdropMaterial = OnBackdropMaterialMenuItemClick,
+        OnSelectUiStyle = OnUiStyleSelectedFromMenu,
+        OnSelectMonetSeed = OnMonetSeedSelectedFromMenu,
+        OnSetLiquidGlassDesktopRefraction = enabled =>
+        {
+            ((App)Application.Current).SetLiquidGlassDesktopRefraction(enabled);
+            SaveAppSettings();
+        },
+        OnNewUpdateBanner = OnNewUpdateBannerClick,
+        OnCheckUpdate = OnCheckUpdateClick,
+        OnHomepage = OnHomepageClick,
+        OnMenuOpening = () => _edgeAutoHide.Pause(),
+        OnMenuClosed = () =>
+        {
+            if (!_isSecondaryWindowOpen && !_isClosed && !_isMd3DialExpanded && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
             {
-                _edgeAutoHide.SetEnabled(enabled);
-                SaveAppSettings();
-            },
-            OnSetReelAnimationEnabled = OnReelAnimationToggled,
-            OnSelectTheme = OnThemeMenuItemClick,
-            OnSelectBackdropMaterial = OnBackdropMaterialMenuItemClick,
-            OnSelectUiStyle = OnUiStyleSelectedFromMenu,
-            OnSelectMonetSeed = OnMonetSeedSelectedFromMenu,
-            OnNewUpdateBanner = OnNewUpdateBannerClick,
-            OnCheckUpdate = OnCheckUpdateClick,
-            OnHomepage = OnHomepageClick,
-            OnMenuOpening = () => _edgeAutoHide.Pause(),
-            OnMenuClosed = () =>
-            {
-                if (!_isSecondaryWindowOpen && !_isClosed && !_isMd3DialExpanded)
-                {
-                    _edgeAutoHide.Resume();
-                }
-            },
-            GetAvailableUpdate = () => _availableUpdate,
-            IsDrawAndExcludeEnabled = () => _session.DrawAndExcludeMode,
-            IsAlwaysOnTop = () => _alwaysOnTop,
-            IsEdgeAutoHideEnabled = () => _edgeAutoHide.IsEnabled,
-            IsReelAnimationEnabled = () => _reelAnimationEnabled,
-            GetCurrentTheme = () => ((App)Application.Current).CurrentTheme,
-            GetCurrentBackdropMaterial = () => ((App)Application.Current).CurrentBackdropMaterial,
-            GetCurrentUiStyle = () => ((App)Application.Current).CurrentUiStyle,
-            GetCurrentMonetSeed = () => ((App)Application.Current).CurrentMonetSeed,
-            GetCurrentMd3Brushes = () => _md3Brushes
-        });
-    }
+                _edgeAutoHide.Resume();
+            }
+        },
+        GetAvailableUpdate = () => _availableUpdate,
+        IsDrawAndExcludeEnabled = () => _session.DrawAndExcludeMode,
+        IsAlwaysOnTop = () => _alwaysOnTop,
+        IsEdgeAutoHideEnabled = () => _edgeAutoHide.IsEnabled,
+        IsReelAnimationEnabled = () => _reelAnimationEnabled,
+        GetCurrentTheme = () => ((App)Application.Current).CurrentTheme,
+        GetCurrentBackdropMaterial = () => ((App)Application.Current).CurrentBackdropMaterial,
+        GetCurrentUiStyle = () => ((App)Application.Current).CurrentUiStyle,
+        GetCurrentMonetSeed = () => ((App)Application.Current).CurrentMonetSeed,
+        IsLiquidGlassDesktopRefractionEnabled = () => ((App)Application.Current).CurrentLiquidGlassDesktopRefraction,
+        GetCurrentMd3Brushes = () => _md3Brushes
+    };
+
+    private MenuFlyout BuildContextMenu() => MainWindowMenuFactory.Create(CreateMenuBindings());
 
     private void OnReelAnimationToggled(bool enabled)
     {
@@ -330,6 +339,16 @@ public sealed partial class MainWindow : Window
             if (_isMd3DialExpanded && !ShouldUseReelAnimation)
             {
                 CollapseMd3Dial(animate: false);
+            }
+
+            return;
+        }
+
+        if (IsLiquidGlassStyle)
+        {
+            if (_isLiquidGlassExpanded && !ShouldUseReelAnimation)
+            {
+                CollapseLiquidGlassIsland(animate: false);
             }
 
             return;
@@ -416,6 +435,7 @@ public sealed partial class MainWindow : Window
 
         ApplyBackdropSurfaceStyling();
         ApplyMd3ThemeBrushes();
+        ApplyLiquidGlassThemeAndState();
         UpdateAutoExcludeModeVisual();
     }
 
@@ -593,6 +613,7 @@ public sealed partial class MainWindow : Window
         StopDeveloperHoldTimer();
         StopChenEasterEggScheduleTimer();
         CleanupMaterial3View();
+        CleanupLiquidGlassView();
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
         ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
         ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
@@ -606,6 +627,7 @@ public sealed partial class MainWindow : Window
         app.BackdropMaterialChanged -= OnAppBackdropMaterialChanged;
         app.UiStyleChanged -= OnAppUiStyleChanged;
         app.MonetSeedChanged -= OnAppMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged -= OnAppLiquidGlassDesktopRefractionChanged;
         _rollService.CancelRolling();
     }
 

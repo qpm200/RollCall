@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
         TempExcludeButton.IsEnabled = state.CanTempExclude;
         TempResetButton.IsEnabled = state.CanTempReset;
         SyncMd3UiState(state, syncDisplay);
+        SyncLiquidGlassUiState(state, syncDisplay);
     }
 
     private void UpdateActionButtonVisual(SessionActionButtonState state)
@@ -61,6 +62,11 @@ public sealed partial class MainWindow : Window
     {
         _session.SetStaticDisplayState(text);
         ShowMd3CompactDisplay(text, isEmptyState);
+        if (!_isLiquidGlassExpanded)
+        {
+            LiquidGlassRootContainer.SetStaticDisplay(text, isEmptyState);
+        }
+
         DisplayNameText.Text = text;
         DisplayNameText.FontSize = string.Equals(text, RollCallSessionController.DeveloperEasterEggDisplayText, StringComparison.Ordinal) ? 27 : 35;
 
@@ -108,6 +114,7 @@ public sealed partial class MainWindow : Window
         TempStrikeLine.Opacity = 0.0;
         UiMotion.EnsureCompositeTransform(TempStrikeLine).ScaleX = 0.0;
         CancelMd3StrikeoutVisuals();
+        CancelLiquidGlassStrikeoutVisuals();
     }
 
     private async void OnTempExcludeClick(object sender, RoutedEventArgs e)
@@ -129,6 +136,10 @@ public sealed partial class MainWindow : Window
             if (IsMaterial3Style)
             {
                 await RunMd3StrikeoutAnimationAsync(outcome.NextDisplayText);
+            }
+            else if (IsLiquidGlassStyle)
+            {
+                await RunLiquidGlassStrikeoutAnimationAsync(outcome.NextDisplayText);
             }
             else
             {
@@ -295,6 +306,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (IsLiquidGlassStyle)
+        {
+            ToggleRollingForLiquidGlass();
+            return;
+        }
+
         CancelTempStrikeoutAnimation();
 
         bool canUseReelsForWinner(string winner) =>
@@ -369,7 +386,8 @@ public sealed partial class MainWindow : Window
         StopDeveloperHoldTimer();
 
         bool dialActive = _isMd3DialExpanded || Md3DialPresenter.Phase != DualRingDialPhase.Compact;
-        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy || dialActive;
+        bool liquidActive = _isLiquidGlassExpanded || LiquidGlassRootContainer.SpotlightPhase != LiquidGlassSpotlightPhase.Idle;
+        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy || dialActive || liquidActive;
         (bool hadDev, bool abortedSpin, bool wasRevealing, RollCallUiState ui) = _session.CancelActiveDrawAndSettle(presenterBusy);
 
         if (hadDev || abortedSpin)
@@ -380,6 +398,11 @@ public sealed partial class MainWindow : Window
         if (dialActive)
         {
             CollapseMd3Dial(animate: !immediateMd3Collapse);
+        }
+
+        if (liquidActive)
+        {
+            CollapseLiquidGlassIsland(animate: !immediateMd3Collapse);
         }
 
         ApplyUiState(ui, syncDisplay: hadDev || abortedSpin || wasRevealing);

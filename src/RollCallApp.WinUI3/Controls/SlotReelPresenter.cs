@@ -310,7 +310,7 @@ public sealed class SlotReelPresenter : Grid, ISlotReelStage
     private void OnCompositionTargetRendering(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Min(0.05, Math.Max(0.0001, now - _lastTimestampSeconds));
+        double dt = Math.Min(0.025, Math.Max(0.0005, now - _lastTimestampSeconds));
         _lastTimestampSeconds = now;
 
         if (_mode == PresenterMode.NameDraw)

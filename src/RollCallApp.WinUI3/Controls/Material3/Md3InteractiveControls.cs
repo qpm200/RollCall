@@ -302,10 +302,12 @@ public sealed class Md3RippleButton : UserControl
         _isRendering = false;
     }
 
+    private readonly RectangleGeometry _rippleClip = new();
+
     private void OnSpringTick(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.025);
         _lastTickSec = now;
         double val = Math.Max(0.0, _radiusSpring.Step(dt));
         ApplyRadius(val);
@@ -329,7 +331,11 @@ public sealed class Md3RippleButton : UserControl
     {
         if (ActualWidth > 0 && ActualHeight > 0)
         {
-            _rippleLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, ActualWidth, ActualHeight) };
+            _rippleClip.Rect = new Rect(0, 0, ActualWidth, ActualHeight);
+            if (!ReferenceEquals(_rippleLayer.Clip, _rippleClip))
+            {
+                _rippleLayer.Clip = _rippleClip;
+            }
         }
     }
 }

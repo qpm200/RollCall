@@ -99,6 +99,25 @@ internal static class WindowHelper
         try
         {
             AppWindow appWindow = window.AppWindow;
+            if (style == Styling.AppUiStyle.LiquidGlass)
+            {
+                if (appWindow.Presenter is OverlappedPresenter lgPresenter)
+                {
+                    lgPresenter.IsResizable = false;
+                    lgPresenter.IsMaximizable = false;
+                    lgPresenter.IsMinimizable = minimizable;
+                    lgPresenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
+                }
+
+                window.ExtendsContentIntoTitleBar = true;
+                window.SetTitleBar(null);
+                TransparentWindowHelper.ApplyFramelessTransparency(window);
+                return;
+            }
+
+            // Restore standard Win32 chrome cleanly if transitioning out of Liquid Glass
+            TransparentWindowHelper.RestoreStandardWindowFrame(window);
+
             if (appWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.IsResizable = resizable;

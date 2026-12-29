@@ -36,11 +36,23 @@ public sealed class Md3ClockDialPresenter : UserControl
             Visibility = Visibility.Collapsed
         };
 
-        public XamlPath Puck { get; } = new()
+        public CompositeTransform PuckTransform { get; } = new();
+
+        public XamlPath Puck { get; }
+
+        public MaterialShapeKind CachedShape { get; set; } = (MaterialShapeKind)(-1);
+        public double CachedMorph { get; set; } = -1.0;
+        public double CachedRadius { get; set; } = -1.0;
+
+        public HandVisual()
         {
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed
-        };
+            Puck = new XamlPath
+            {
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                RenderTransform = PuckTransform
+            };
+        }
     }
 
     private readonly StackPanel _rootStack = new()
@@ -75,9 +87,19 @@ public sealed class Md3ClockDialPresenter : UserControl
 
     private readonly HandVisual[] _handVisuals = new HandVisual[MaxHandVisuals];
     private readonly List<Ellipse> _duplicateRings = new();
+    private readonly CompositeTransform _hubTransform = new() { TranslateX = Center, TranslateY = Center };
     private readonly XamlPath _hubPath = new() { IsHitTestVisible = false };
     private readonly List<Grid> _charCells = new(DualRingDialLayout.MaxDialCharacters);
     private readonly List<TextBlock> _charLabels = new(DualRingDialLayout.MaxDialCharacters);
+
+    // Reusable per-frame lookup maps (zero GC allocations during 60-120fps render loop)
+    private readonly Dictionary<char, double> _lockedMinSoften = new(16);
+    private readonly Dictionary<char, (DialCharNode Node, int Count)> _lockedNodes = new(16);
+
+    private MaterialShapeKind _cachedHubFrom = (MaterialShapeKind)(-1);
+    private MaterialShapeKind _cachedHubTo = (MaterialShapeKind)(-1);
+    private double _cachedHubMorph = -1.0;
+    private double _cachedHubRadius = -1.0;
 
     private readonly DualRingDialPhysics _physics = new();
     private readonly Stopwatch _clock = new();
@@ -118,6 +140,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             _dialCanvas.Children.Add(ring);
         }
 
+        _hubPath.RenderTransform = _hubTransform;
         _dialCanvas.Children.Add(_hubPath);
 
         for (int i = 0; i < DualRingDialLayout.MaxDialCharacters; i++)
@@ -213,7 +236,7 @@ public sealed class Md3ClockDialPresenter : UserControl
         }
     }
 
-    public void SnapPreviewSpinning(IReadOnlyList<string> roster, string sampleWinner)
+    public void SnapPreviewSpinning(IReadOnlyList<string> roster, string? sampleWinner)
     {
         StopLoop();
         DualRingDialLayout layout = DualRingDialLayout.Build(roster, sampleWinner, deterministicSeed: 42);
@@ -272,7 +295,7 @@ public sealed class Md3ClockDialPresenter : UserControl
     private void OnRendering(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.025);
         _lastTickSec = now;
 
         DualRingDialPhase prevPhase = _physics.Phase;
@@ -339,7 +362,8 @@ public sealed class Md3ClockDialPresenter : UserControl
                 _brushes.OnSurface,
                 new CornerRadius(14),
                 tiltDeg: 0.0,
-                opacity: 1.0));
+                opacity: 1.0,
+                popIn: false));
             return;
         }
 
@@ -365,7 +389,8 @@ public sealed class Md3ClockDialPresenter : UserControl
                     _brushes.OnPrimaryContainer,
                     new CornerRadius(17),
                     tiltDeg: 0.0,
-                    opacity: 1.0));
+                    opacity: 1.0,
+                    popIn: false));
             }
             else if (hand is not null && hand.IsLocked)
             {
@@ -376,7 +401,8 @@ public sealed class Md3ClockDialPresenter : UserControl
                     isNewest ? _brushes.OnPrimary : _brushes.OnPrimaryContainer,
                     isNewest ? new CornerRadius(18, 10, 18, 10) : new CornerRadius(16),
                     tiltDeg: isNewest ? -4.0 : 0.0,
-                    opacity: 1.0));
+                    opacity: 1.0,
+                    popIn: isNewest));
             }
             else if (i == _physics.ActiveHandIndex && hand is not null)
             {
@@ -386,7 +412,8 @@ public sealed class Md3ClockDialPresenter : UserControl
                     _brushes.OnSurface,
                     new CornerRadius(12),
                     tiltDeg: 0.0,
-                    opacity: 1.0));
+                    opacity: 1.0,
+                    popIn: false));
             }
             else
             {
@@ -396,7 +423,8 @@ public sealed class Md3ClockDialPresenter : UserControl
                     _brushes.OnSurfaceVariant,
                     new CornerRadius(12),
                     tiltDeg: 0.0,
-                    opacity: 0.34));
+                    opacity: 0.34,
+                    popIn: false));
             }
         }
     }
@@ -407,8 +435,16 @@ public sealed class Md3ClockDialPresenter : UserControl
         Brush foreground,
         CornerRadius radius,
         double tiltDeg,
-        double opacity)
+        double opacity,
+        bool popIn)
     {
+        var transform = new CompositeTransform
+        {
+            Rotation = tiltDeg,
+            ScaleX = Math.Abs(tiltDeg) > 0.01 ? 1.05 : 1.0,
+            ScaleY = Math.Abs(tiltDeg) > 0.01 ? 1.05 : 1.0
+        };
+
         var border = new Border
         {
             Width = 44,
@@ -417,6 +453,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             Background = background,
             Opacity = opacity,
             RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = transform,
             Child = new TextBlock
             {
                 Text = text,
@@ -428,9 +465,9 @@ public sealed class Md3ClockDialPresenter : UserControl
             }
         };
 
-        if (Math.Abs(tiltDeg) > 0.01)
+        if (popIn && UiMotion.IsEnabled)
         {
-            border.RenderTransform = new CompositeTransform { Rotation = tiltDeg, ScaleX = 1.05, ScaleY = 1.05 };
+            UiMotion.AnimateScale(border, from: 0.86, to: transform.ScaleX, durationMs: 180);
         }
 
         return border;
@@ -446,9 +483,8 @@ public sealed class Md3ClockDialPresenter : UserControl
         DualRingDialLayout layout = _physics.Layout;
         IReadOnlyList<DialHandState> hands = _physics.Hands;
 
-        // Track locked hands per character for duplicate halo and text contrast
-        var lockedMinSoften = new Dictionary<char, double>();
-        var lockedNodes = new Dictionary<char, (DialCharNode Node, int Count)>();
+        _lockedMinSoften.Clear();
+        _lockedNodes.Clear();
         DialHandState? scanningHand = null;
 
         for (int i = 0; i < hands.Count; i++)
@@ -461,17 +497,17 @@ public sealed class Md3ClockDialPresenter : UserControl
             else if (h.TargetNode is not null)
             {
                 char ch = h.TargetNode.Character;
-                lockedMinSoften[ch] = lockedMinSoften.TryGetValue(ch, out double existing)
+                _lockedMinSoften[ch] = _lockedMinSoften.TryGetValue(ch, out double existing)
                     ? Math.Min(existing, h.SoftenFactor)
                     : h.SoftenFactor;
 
-                if (lockedNodes.TryGetValue(ch, out var tuple))
+                if (_lockedNodes.TryGetValue(ch, out var tuple))
                 {
-                    lockedNodes[ch] = (tuple.Node, tuple.Count + 1);
+                    _lockedNodes[ch] = (tuple.Node, tuple.Count + 1);
                 }
                 else
                 {
-                    lockedNodes[ch] = (h.TargetNode, 1);
+                    _lockedNodes[ch] = (h.TargetNode, 1);
                 }
             }
         }
@@ -480,7 +516,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             ? layout.FindNearestNode(scanningHand.AngleRad, scanningHand.RadiusDip)
             : null;
 
-        // 1. Update monochrome hands and morphing selector pucks
+        // 1. Update monochrome hands and GPU-transformed morphing selector pucks
         for (int i = 0; i < _handVisuals.Length; i++)
         {
             HandVisual hv = _handVisuals[i];
@@ -493,16 +529,18 @@ public sealed class Md3ClockDialPresenter : UserControl
 
             DialHandState h = hands[i];
             double effR = h.EffectiveRadiusDip;
-            double tipX = Center + Math.Cos(h.AngleRad) * effR;
-            double tipY = Center + Math.Sin(h.AngleRad) * effR;
+            double cosA = Math.Cos(h.AngleRad);
+            double sinA = Math.Sin(h.AngleRad);
+            double tipX = Center + cosA * effR;
+            double tipY = Center + sinA * effR;
             double basePuckR = h.TargetNode?.PuckRadiusDip ?? (h.RadiusDip > 80.0 ? DualRingDialLayout.OuterPuckRadiusDip : DualRingDialLayout.InnerPuckRadiusDip);
             double shaftLen = Math.Max(0.0, effR - basePuckR + 1.0);
             bool isSoft = h.SoftenFactor > 0.35;
 
             hv.Shaft.X1 = Center;
             hv.Shaft.Y1 = Center;
-            hv.Shaft.X2 = Center + Math.Cos(h.AngleRad) * shaftLen;
-            hv.Shaft.Y2 = Center + Math.Sin(h.AngleRad) * shaftLen;
+            hv.Shaft.X2 = Center + cosA * shaftLen;
+            hv.Shaft.Y2 = Center + sinA * shaftLen;
             hv.Shaft.Stroke = _brushes.Primary;
             hv.Shaft.StrokeThickness = isSoft ? 1.5 : 2.0;
             hv.Shaft.Opacity = h.IsLocked ? (1.0 - h.SoftenFactor * 0.66) : 0.78;
@@ -510,17 +548,33 @@ public sealed class Md3ClockDialPresenter : UserControl
 
             double morph = h.IsLocked ? Math.Clamp(h.ShapeMorphSpring.Value, 0.0, 1.15) : 0.0;
             double puckScale = h.IsLocked ? (morph > 1.0 ? 1.06 : 1.0) : 1.04;
-            ShapePoint[] puckPts = MaterialShapes.BuildInterpolatedPolygon(
-                MaterialShapeKind.Circle,
-                h.LockShape,
-                morph,
-                h.IsLocked ? h.TiltRad : 0.0,
-                tipX,
-                tipY,
-                basePuckR * puckScale,
-                pointCount: 72);
 
-            hv.Puck.Data = BuildPathGeometry(puckPts);
+            // Rebuild origin-centered geometry ONLY when shape or morph value actually changes!
+            if (hv.CachedShape != h.LockShape ||
+                Math.Abs(hv.CachedMorph - morph) > 0.004 ||
+                Math.Abs(hv.CachedRadius - basePuckR) > 0.25)
+            {
+                hv.CachedShape = h.LockShape;
+                hv.CachedMorph = morph;
+                hv.CachedRadius = basePuckR;
+                ShapePoint[] puckPts = MaterialShapes.BuildInterpolatedPolygon(
+                    MaterialShapeKind.Circle,
+                    h.LockShape,
+                    morph,
+                    0.0,
+                    0.0,
+                    0.0,
+                    basePuckR,
+                    pointCount: 64);
+                hv.Puck.Data = BuildPathGeometry(puckPts);
+            }
+
+            hv.PuckTransform.TranslateX = tipX;
+            hv.PuckTransform.TranslateY = tipY;
+            hv.PuckTransform.ScaleX = puckScale;
+            hv.PuckTransform.ScaleY = puckScale;
+            hv.PuckTransform.Rotation = h.IsLocked ? h.TiltRad * (180.0 / Math.PI) : 0.0;
+
             if (h.IsLocked)
             {
                 hv.Puck.Fill = isSoft ? _brushes.PrimaryContainer : _brushes.Primary;
@@ -537,7 +591,7 @@ public sealed class Md3ClockDialPresenter : UserControl
 
         // 2. Duplicate-character outer rings (e.g. 张明明)
         int ringIdx = 0;
-        foreach (var pair in lockedNodes)
+        foreach (var pair in _lockedNodes)
         {
             if (pair.Value.Count >= 2 && ringIdx < _duplicateRings.Count)
             {
@@ -557,18 +611,32 @@ public sealed class Md3ClockDialPresenter : UserControl
             _duplicateRings[i].Visibility = Visibility.Collapsed;
         }
 
-        // 3. Center rotating morph hub
+        // 3. Center rotating morph hub (GPU CompositeTransform rotation + dirty-tracked morph geometry)
         DialHubVisualState hub = _physics.GetHubVisualState();
-        ShapePoint[] hubPts = MaterialShapes.BuildInterpolatedPolygon(
-            hub.FromShape,
-            hub.ToShape,
-            hub.MorphT,
-            hub.RotationRad,
-            Center,
-            Center,
-            hub.RadiusDip,
-            pointCount: 64);
-        _hubPath.Data = BuildPathGeometry(hubPts);
+        if (_cachedHubFrom != hub.FromShape ||
+            _cachedHubTo != hub.ToShape ||
+            Math.Abs(_cachedHubMorph - hub.MorphT) > 0.006 ||
+            Math.Abs(_cachedHubRadius - hub.RadiusDip) > 0.15)
+        {
+            _cachedHubFrom = hub.FromShape;
+            _cachedHubTo = hub.ToShape;
+            _cachedHubMorph = hub.MorphT;
+            _cachedHubRadius = hub.RadiusDip;
+            ShapePoint[] hubPts = MaterialShapes.BuildInterpolatedPolygon(
+                hub.FromShape,
+                hub.ToShape,
+                hub.MorphT,
+                0.0,
+                0.0,
+                0.0,
+                hub.RadiusDip,
+                pointCount: 56);
+            _hubPath.Data = BuildPathGeometry(hubPts);
+        }
+
+        _hubTransform.TranslateX = Center;
+        _hubTransform.TranslateY = Center;
+        _hubTransform.Rotation = hub.RotationRad * (180.0 / Math.PI);
         _hubPath.Fill = _brushes.Primary;
 
         // 4. Crisp character contrast updates
@@ -577,7 +645,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             DialCharNode node = layout.Nodes[i];
             TextBlock tb = _charLabels[i];
 
-            if (lockedMinSoften.TryGetValue(node.Character, out double minSoft))
+            if (_lockedMinSoften.TryGetValue(node.Character, out double minSoft))
             {
                 bool isSoft = minSoft > 0.35;
                 tb.FontWeight = FontWeights.SemiBold;

@@ -39,6 +39,7 @@ public sealed partial class LeaderboardWindow : Window
     private int _targetCoveragePct;
 
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
+    private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
 
     public LeaderboardWindow(
         Window owner,
@@ -51,11 +52,17 @@ public sealed partial class LeaderboardWindow : Window
 
         InitializeComponent();
         TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+        TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar);
         Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
         Md3EmptyShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
         Md3CloseBtn.Click += (_, _) => Close();
         Md3DoneBtn.Click += (_, _) => Close();
         Md3ResetBtn.Click += (_, _) => OnResetClick(Md3ResetBtn, new RoutedEventArgs());
+
+        LgSheetBackdrop.AttachWindow(this);
+        LgCloseBtn.Click += (_, _) => Close();
+        LgDoneBtn.Click += (_, _) => Close();
+        LgResetBtn.Click += (_, _) => OnResetClick(LgResetBtn, new RoutedEventArgs());
 
         var app = (App)Application.Current;
         _activeStyle = app.CurrentUiStyle;
@@ -79,11 +86,13 @@ public sealed partial class LeaderboardWindow : Window
 
         LeaderboardListView.ItemsSource = _rows;
         Md3LeaderboardListView.ItemsSource = _rows;
+        LgLeaderboardListView.ItemsSource = _rows;
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnBackdropMaterialChanged;
         app.UiStyleChanged += OnUiStyleChanged;
         app.MonetSeedChanged += OnMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged += OnLiquidGlassRefractionChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_closed)
@@ -91,6 +100,7 @@ public sealed partial class LeaderboardWindow : Window
                 WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
                 UpdateEmptyIllustration();
                 ApplyMd3Brushes();
+                ApplyLiquidGlassBrushes();
             }
         };
         RootGrid.Loaded += OnRootGridLoaded;
@@ -110,14 +120,116 @@ public sealed partial class LeaderboardWindow : Window
     private void ApplyStyleChromeAndBrushes(AppUiStyle style)
     {
         _activeStyle = style;
+        bool isWinUi = style == AppUiStyle.WinUI;
         bool isMd3 = style == AppUiStyle.Material3;
-        WinUiRootContainer.Visibility = isMd3 ? Visibility.Collapsed : Visibility.Visible;
+        bool isLiquid = style == AppUiStyle.LiquidGlass;
+
+        WinUiRootContainer.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
         Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
+        LiquidGlassRootContainer.Visibility = isLiquid ? Visibility.Visible : Visibility.Collapsed;
 
         var app = (App)Application.Current;
         WindowHelper.ApplyWindowChromeForStyle(this, style, AppTitleBar, resizable: true, minimizable: false, tallTitleBar: true);
         WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
         ApplyMd3Brushes();
+        ApplyLiquidGlassBrushes();
+    }
+
+    private void ApplyLiquidGlassBrushes()
+    {
+        var app = (App)Application.Current;
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
+        if (IsLiquidGlassStyle)
+        {
+            RootGrid.Background = s_transparentBrush;
+        }
+
+        LgSheetBackdrop.ApplyTheme(isDark, app.CurrentLiquidGlassDesktopRefraction);
+
+        var primaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(245, 250, 252, 255) : Windows.UI.Color.FromArgb(236, 18, 24, 38));
+        var secondaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(182, 212, 222, 240) : Windows.UI.Color.FromArgb(172, 46, 56, 76));
+        var accentInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 64, 156, 255) : Windows.UI.Color.FromArgb(255, 0, 118, 255));
+        var destructiveInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 255, 92, 84) : Windows.UI.Color.FromArgb(255, 226, 48, 38));
+        var cardBg = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(62, 22, 26, 42) : Windows.UI.Color.FromArgb(148, 255, 255, 255));
+        var cardBorder = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(64, 255, 255, 255) : Windows.UI.Color.FromArgb(46, 20, 30, 50));
+
+        LgTopTitle.Foreground = primaryInk;
+        LgSubtitleText.Foreground = secondaryInk;
+        LgCloseBtn.ApplyTheme(isDark);
+        LgCloseIcon.Foreground = secondaryInk;
+
+        LgKpiCard0.Background = cardBg;
+        LgKpiCard0.BorderBrush = cardBorder;
+        LgKpiLabel0.Foreground = secondaryInk;
+        LgTotalDrawsText.Foreground = primaryInk;
+
+        LgKpiCard1.Background = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(72, 10, 132, 255) : Windows.UI.Color.FromArgb(42, 0, 122, 255));
+        LgKpiCard1.BorderBrush = cardBorder;
+        LgKpiLabel1.Foreground = accentInk;
+        LgCoveredCountText.Foreground = accentInk;
+
+        LgKpiCard2.Background = cardBg;
+        LgKpiCard2.BorderBrush = cardBorder;
+        LgKpiLabel2.Foreground = secondaryInk;
+        LgCoverageRateText.Foreground = primaryInk;
+
+        LgListCard.Background = cardBg;
+        LgListCard.BorderBrush = cardBorder;
+        LgEmptyText.Foreground = secondaryInk;
+
+        LgResetBtn.ApplyTheme(isDark);
+        LgResetBtnText.Foreground = destructiveInk;
+        LgDoneBtn.ApplyTheme(isDark);
+        LgDoneBtnText.Foreground = accentInk;
+
+        foreach (LeaderboardRowItem item in _rows)
+        {
+            if (LgLeaderboardListView.ContainerFromItem(item) is ListViewItem container &&
+                container.ContentTemplateRoot is FrameworkElement root)
+            {
+                ApplyLgRowBrushes(root, item, isDark);
+            }
+        }
+    }
+
+    private void OnLgLeaderboardRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement root && root.DataContext is LeaderboardRowItem item)
+        {
+            bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+            ApplyLgRowBrushes(root, item, isDark);
+        }
+    }
+
+    private void OnLgLeaderboardContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue &&
+            args.Item is LeaderboardRowItem item &&
+            args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
+        {
+            bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+            ApplyLgRowBrushes(root, item, isDark);
+        }
+    }
+
+    private static void ApplyLgRowBrushes(FrameworkElement root, LeaderboardRowItem item, bool isDark)
+    {
+        var primaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(245, 250, 252, 255) : Windows.UI.Color.FromArgb(236, 18, 24, 38));
+        var secondaryInk = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(182, 212, 222, 240) : Windows.UI.Color.FromArgb(172, 46, 56, 76));
+        var accentBrush = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(255, 64, 156, 255) : Windows.UI.Color.FromArgb(255, 0, 118, 255));
+
+        if (root.FindName("LgRowNameText") is TextBlock nameText) nameText.Foreground = primaryInk;
+        if (root.FindName("LgRowCountText") is TextBlock countText) countText.Foreground = primaryInk;
+        if (root.FindName("LgRowPlainRank") is TextBlock plainRank) plainRank.Foreground = secondaryInk;
+        if (root.FindName("LgRowBarTrack") is Border track)
+        {
+            track.Background = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(52, 255, 255, 255) : Windows.UI.Color.FromArgb(34, 24, 36, 58));
+        }
+
+        if (root.FindName("LgRowBarFill") is Border fill)
+        {
+            fill.Background = accentBrush;
+        }
     }
 
     private void ApplyMd3Brushes()
@@ -128,7 +240,18 @@ public sealed partial class LeaderboardWindow : Window
         _md3Brushes = brushes;
 
         Md3RootContainer.Background = brushes.SurfaceLow;
-        RootGrid.Background = IsMaterial3Style ? brushes.SurfaceLow : null;
+        if (IsMaterial3Style)
+        {
+            RootGrid.Background = brushes.SurfaceLow;
+        }
+        else if (IsLiquidGlassStyle)
+        {
+            RootGrid.Background = s_transparentBrush;
+        }
+        else
+        {
+            RootGrid.Background = null;
+        }
 
         Md3HeaderShape.ShapeFill = brushes.TertiaryContainer;
         Md3HeaderIcon.Foreground = brushes.OnTertiaryContainer;
@@ -287,6 +410,10 @@ public sealed partial class LeaderboardWindow : Window
         Md3TotalDrawsText.Text = effectiveTotalDraws.ToString();
         Md3CoveredCountText.Text = $"{coveredStudents}/{totalStudents}";
         Md3CoverageRateText.Text = $"{coveragePct}%";
+        LgSubtitleText.Text = subtitle;
+        LgTotalDrawsText.Text = effectiveTotalDraws.ToString();
+        LgCoveredCountText.Text = $"{coveredStudents}/{totalStudents}";
+        LgCoverageRateText.Text = $"{coveragePct}%";
 
         if (animateOpen && UiMotion.IsEnabled && effectiveTotalDraws > 0)
         {
@@ -318,6 +445,7 @@ public sealed partial class LeaderboardWindow : Window
         bool isEmpty = _rows.Count == 0;
         EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         Md3EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        LgEmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         if (isEmpty)
         {
             UpdateEmptyIllustration();
@@ -339,6 +467,8 @@ public sealed partial class LeaderboardWindow : Window
         bool canReset = _onResetRequested is not null && effectiveTotalDraws > 0;
         ResetButton.IsEnabled = canReset;
         Md3ResetBtn.IsEnabled = canReset;
+        LgResetBtn.Opacity = canReset ? 1.0 : 0.45;
+        LgResetBtn.IsHitTestVisible = canReset;
     }
 
     private void OnLeaderboardRowLoaded(object sender, RoutedEventArgs e)
@@ -445,7 +575,7 @@ public sealed partial class LeaderboardWindow : Window
             if (!_closed && result == ContentDialogResult.Primary)
             {
                 (LeaderboardItem[] refreshedItems, int refreshedTotal) = _onResetRequested();
-                if (UiMotion.IsEnabled && !IsMaterial3Style)
+                if (UiMotion.IsEnabled && !IsMaterial3Style && !IsLiquidGlassStyle)
                 {
                     _animateBarsOnOpen = false;
                     ResetButton.IsEnabled = false;
@@ -501,6 +631,7 @@ public sealed partial class LeaderboardWindow : Window
         {
             WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
             Md3TopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
+            LgTopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.72 : 1.0;
         }
     }
 
@@ -511,6 +642,7 @@ public sealed partial class LeaderboardWindow : Window
             WindowHelper.ApplyTheme(this, RootGrid, theme);
             UpdateEmptyIllustration();
             ApplyMd3Brushes();
+            ApplyLiquidGlassBrushes();
         }
     }
 
@@ -532,6 +664,11 @@ public sealed partial class LeaderboardWindow : Window
         if (!_closed) ApplyMd3Brushes();
     }
 
+    private void OnLiquidGlassRefractionChanged(bool _)
+    {
+        if (!_closed) ApplyLiquidGlassBrushes();
+    }
+
     private void OnEscapeAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (_isResetDialogOpen)
@@ -548,11 +685,13 @@ public sealed partial class LeaderboardWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _closed = true;
+        LgSheetBackdrop.Cleanup();
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;
         app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
         app.UiStyleChanged -= OnUiStyleChanged;
         app.MonetSeedChanged -= OnMonetSeedChanged;
+        app.LiquidGlassDesktopRefractionChanged -= OnLiquidGlassRefractionChanged;
         _tcs.TrySetResult(true);
         try
         {
@@ -571,6 +710,13 @@ public sealed partial class LeaderboardWindow : Window
     {
         AppTitleBar.Opacity = 1.0;
         Md3TopTitle.Opacity = 1.0;
+        LgTopTitle.Opacity = 1.0;
+    }
+
+    internal void SetLiquidGlassPreviewWallpaper(bool enabled)
+    {
+        LgSheetBackdrop.SetPreviewWallpaper(enabled);
+        ApplyLiquidGlassBrushes();
     }
 #endif
 }

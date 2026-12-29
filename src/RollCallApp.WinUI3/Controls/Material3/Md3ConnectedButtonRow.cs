@@ -251,10 +251,13 @@ public sealed class Md3ConnectedButtonRow : UserControl
         _isRendering = false;
     }
 
+    private double _lastPrimaryWeight = -1;
+    private double _lastStrikeWeight = -1;
+
     private void OnSpringTick(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.025);
         _lastTickSec = now;
         _primaryFlexSpring.Step(dt);
         _strikeFlexSpring.Step(dt);
@@ -264,14 +267,23 @@ public sealed class Md3ConnectedButtonRow : UserControl
         {
             _primaryFlexSpring.Snap(_primaryFlexSpring.Target);
             _strikeFlexSpring.Snap(_strikeFlexSpring.Target);
-            ApplyColumnWeights();
+            ApplyColumnWeights(force: true);
             StopSpringLoop();
         }
     }
 
-    private void ApplyColumnWeights()
+    private void ApplyColumnWeights(bool force = false)
     {
-        _primaryCol.Width = new GridLength(Math.Max(0.5, _primaryFlexSpring.Value), GridUnitType.Star);
-        _strikeCol.Width = new GridLength(Math.Max(0.25, _strikeFlexSpring.Value), GridUnitType.Star);
+        double pw = Math.Max(0.5, _primaryFlexSpring.Value);
+        double sw = Math.Max(0.25, _strikeFlexSpring.Value);
+        if (!force && Math.Abs(pw - _lastPrimaryWeight) < 0.0015 && Math.Abs(sw - _lastStrikeWeight) < 0.0015)
+        {
+            return;
+        }
+
+        _lastPrimaryWeight = pw;
+        _lastStrikeWeight = sw;
+        _primaryCol.Width = new GridLength(pw, GridUnitType.Star);
+        _strikeCol.Width = new GridLength(sw, GridUnitType.Star);
     }
 }

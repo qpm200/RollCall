@@ -127,6 +127,29 @@ internal static class UiMotion
         RunDoubleAnimation(owner, key, propertyName, startValue, to, durationMs, delayMs, onCompleted, transform);
     }
 
+    public static void AnimateScale(
+        UIElement element,
+        double from,
+        double to,
+        int durationMs,
+        int delayMs = 0,
+        Action? onCompleted = null)
+    {
+        CompositeTransform transform = EnsureCompositeTransform(element);
+        AnimateTransformProperty(element, transform, "ScaleX", to, durationMs, from: from, delayMs: delayMs);
+        AnimateTransformProperty(element, transform, "ScaleY", to, durationMs, from: from, delayMs: delayMs, onCompleted: onCompleted);
+    }
+
+    public static void AnimateScaleFadeIn(
+        UIElement element,
+        double fromScale = 0.96,
+        int durationMs = 200)
+    {
+        element.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        AnimateOpacity(element, 1.0, durationMs, from: 0.0);
+        AnimateScale(element, from: fromScale, to: 1.0, durationMs: durationMs);
+    }
+
     private static void RunDoubleAnimation(
         DependencyObject owner,
         string key,

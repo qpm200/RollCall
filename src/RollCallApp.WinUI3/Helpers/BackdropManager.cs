@@ -54,6 +54,12 @@ internal static class BackdropManager
         AppBackdropMaterial material,
         bool keepActiveWhenUnfocused)
     {
+        if (style == Styling.AppUiStyle.LiquidGlass)
+        {
+            TransparentWindowHelper.EnsureTransparentBackdrop(window);
+            return;
+        }
+
         if (style == Styling.AppUiStyle.Material3)
         {
             try
