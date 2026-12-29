@@ -387,7 +387,11 @@ internal sealed class RollCallSessionController
         _currentDisplayName = text;
     }
 
-    public RollToggleOutcome ToggleRolling(Func<string, bool> shouldRevealWinnerWithReels)
+    public string? LastStagedWinner { get; private set; }
+
+    public RollToggleOutcome ToggleRolling(
+        Func<string, bool> shouldRevealWinnerWithReels,
+        bool stageWinnerForDial = false)
     {
         if (_isRevealing || _isDeveloperAnimating)
         {
@@ -403,6 +407,7 @@ internal sealed class RollCallSessionController
 
         if (_rollService.IsRolling)
         {
+            LastStagedWinner = null;
             _rollService.StopRolling();
             EnqueueWeightStateSave();
             Interlocked.Increment(ref _drawGeneration);
@@ -447,13 +452,25 @@ internal sealed class RollCallSessionController
         _showingRemainingOnExcludeButton = false;
         _preRollDisplayName = clearedDevShow ? InitialDisplayText : _currentDisplayName;
         Interlocked.Increment(ref _drawGeneration);
-        _rollService.StartRolling();
+        if (stageWinnerForDial && _rollService is IPreDrawRollCallService preDrawService)
+        {
+            LastStagedWinner = preDrawService.StartRollingWithStagedWinner();
+        }
+        else
+        {
+            LastStagedWinner = null;
+            _rollService.StartRolling();
+        }
+
         return new RollToggleOutcome(RollToggleOutcomeKind.StartRolling, _currentDisplayName, clearedDevShow, ComputeUiState());
     }
+
+    public bool CanFastForwardReveal => _isRevealing && !_isDeveloperAnimating;
 
     public RollCallUiState CompleteReveal()
     {
         _isRevealing = false;
+        LastStagedWinner = null;
         if (DrawAndExcludeMode)
         {
             _showingRemainingOnExcludeButton = true;

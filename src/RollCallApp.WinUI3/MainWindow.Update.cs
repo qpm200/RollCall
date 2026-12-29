@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window
                 _availableUpdate = result.Release;
                 UpdateBadgeDot.Visibility = Visibility.Visible;
                 ToolTipService.SetToolTip(MoreButton, $"更多选项 · 发现新版本 {result.Release.TagName}");
+                SyncMd3UpdateBadge(true, result.Release.TagName);
             });
         }
         catch (OperationCanceledException)
@@ -230,6 +231,7 @@ public sealed partial class MainWindow : Window
             _availableUpdate = null;
             UpdateBadgeDot.Visibility = Visibility.Collapsed;
             ToolTipService.SetToolTip(MoreButton, "更多选项");
+            SyncMd3UpdateBadge(false);
             await ShowSimpleUpdateNoticeAsync(
                 "已是最新版本",
                 $"当前版本 v{InstallerEngine.AppVersion} 已经是最新正式版（最新：{checkResult.Release.TagName}）。",
@@ -240,6 +242,7 @@ public sealed partial class MainWindow : Window
         _availableUpdate = checkResult.Release;
         UpdateBadgeDot.Visibility = Visibility.Visible;
         ToolTipService.SetToolTip(MoreButton, $"更多选项 · 发现新版本 {checkResult.Release.TagName}");
+        SyncMd3UpdateBadge(true, checkResult.Release.TagName);
         await ShowUpdateReleaseDialogAsync(checkResult.Release);
     }
 
@@ -506,6 +509,7 @@ public sealed partial class MainWindow : Window
                 _availableUpdate = null;
                 UpdateBadgeDot.Visibility = Visibility.Collapsed;
                 ToolTipService.SetToolTip(MoreButton, "更多选项");
+                SyncMd3UpdateBadge(false);
             }
         }
         finally

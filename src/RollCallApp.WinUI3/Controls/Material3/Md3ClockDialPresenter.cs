@@ -1,0 +1,624 @@
+#nullable enable
+using System.Diagnostics;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using RollCallApp.WinUI3.Motion;
+using RollCallApp.WinUI3.Styling;
+using Windows.Foundation;
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
+
+namespace RollCallApp.WinUI3.Controls.Material3;
+
+/// <summary>
+/// Android 16 Material 3 Expressive 24-character AOSP dual-ring clock dial presenter:
+/// - Top native TimePicker tonal character tiles (never leaks character count while scanning)
+/// - 252dp flat SurfaceHighest clock face (zero borders, zero concentric lines)
+/// - Monochrome 2dp hands + per-character MaterialShapes morphing pucks (SoftBurst/Cookie7/Clover4) + 12deg tilt
+/// - Rotating morphing center hub (Clover4 -> Cookie7 -> SoftBurst) converging to dot on lock
+/// </summary>
+public sealed class Md3ClockDialPresenter : UserControl
+{
+    private const double DialSize = DualRingDialLayout.DialSizeDip;
+    private const double Center = DualRingDialLayout.CenterDip;
+    private const double FaceDiameter = DualRingDialLayout.FaceRadiusDip * 2.0;
+    private const int MaxHandVisuals = 8;
+
+    private sealed class HandVisual
+    {
+        public Line Shaft { get; } = new()
+        {
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+
+        public XamlPath Puck { get; } = new()
+        {
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+    }
+
+    private readonly StackPanel _rootStack = new()
+    {
+        Orientation = Orientation.Vertical,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Spacing = 10
+    };
+
+    private readonly StackPanel _tilesPanel = new()
+    {
+        Orientation = Orientation.Horizontal,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Height = 46,
+        Spacing = 8
+    };
+
+    private readonly Canvas _dialCanvas = new()
+    {
+        Width = DialSize,
+        Height = DialSize,
+        HorizontalAlignment = HorizontalAlignment.Center
+    };
+
+    private readonly Ellipse _faceCircle = new()
+    {
+        Width = FaceDiameter,
+        Height = FaceDiameter,
+        IsHitTestVisible = false
+    };
+
+    private readonly HandVisual[] _handVisuals = new HandVisual[MaxHandVisuals];
+    private readonly List<Ellipse> _duplicateRings = new();
+    private readonly XamlPath _hubPath = new() { IsHitTestVisible = false };
+    private readonly List<Grid> _charCells = new(DualRingDialLayout.MaxDialCharacters);
+    private readonly List<TextBlock> _charLabels = new(DualRingDialLayout.MaxDialCharacters);
+
+    private readonly DualRingDialPhysics _physics = new();
+    private readonly Stopwatch _clock = new();
+    private double _lastTickSec;
+    private bool _isRendering;
+    private Md3ThemeBrushes? _brushes;
+
+    public DualRingDialPhase Phase => _physics.Phase;
+    public string TargetWinner => _physics.TargetWinner;
+
+    public event Action<DualRingDialPhase>? PhaseChanged;
+    public event Action? ReadyToCollapse;
+
+    public Md3ClockDialPresenter()
+    {
+        Canvas.SetLeft(_faceCircle, Center - DualRingDialLayout.FaceRadiusDip);
+        Canvas.SetTop(_faceCircle, Center - DualRingDialLayout.FaceRadiusDip);
+        _dialCanvas.Children.Add(_faceCircle);
+
+        for (int i = 0; i < MaxHandVisuals; i++)
+        {
+            var hv = new HandVisual();
+            _handVisuals[i] = hv;
+            _dialCanvas.Children.Add(hv.Shaft);
+            _dialCanvas.Children.Add(hv.Puck);
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            var ring = new Ellipse
+            {
+                StrokeThickness = 1.6,
+                Opacity = 0.55,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            _duplicateRings.Add(ring);
+            _dialCanvas.Children.Add(ring);
+        }
+
+        _dialCanvas.Children.Add(_hubPath);
+
+        for (int i = 0; i < DualRingDialLayout.MaxDialCharacters; i++)
+        {
+            var tb = new TextBlock
+            {
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            var cell = new Grid
+            {
+                Width = 34,
+                Height = 34,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            cell.Children.Add(tb);
+            _charCells.Add(cell);
+            _charLabels.Add(tb);
+            _dialCanvas.Children.Add(cell);
+        }
+
+        _rootStack.Children.Add(_tilesPanel);
+        _rootStack.Children.Add(_dialCanvas);
+        Content = _rootStack;
+
+        _physics.TilesChanged += RebuildTiles;
+        _physics.ReadyToCollapse += OnPhysicsReadyToCollapse;
+        Unloaded += (_, _) => StopLoop();
+    }
+
+    public void ApplyTheme(Md3ThemeBrushes brushes)
+    {
+        _brushes = brushes;
+        _faceCircle.Fill = brushes.SurfaceHighest;
+        _hubPath.Fill = brushes.Primary;
+        foreach (Ellipse ring in _duplicateRings)
+        {
+            ring.Stroke = brushes.Primary;
+        }
+
+        RebuildTiles();
+        RenderFrameVisuals();
+    }
+
+    public void ResetToCompact()
+    {
+        StopLoop();
+        _physics.ResetToCompact();
+        _tilesPanel.Children.Clear();
+        HideDynamicVisuals();
+        PhaseChanged?.Invoke(DualRingDialPhase.Compact);
+    }
+
+    public void StartSpinning(IReadOnlyList<string> activePool, string? stagedWinner)
+    {
+        DualRingDialLayout layout = DualRingDialLayout.Build(activePool, stagedWinner);
+        PopulateStaticCharacterNodes(layout);
+        double startAngle = -Math.PI * 0.5 + Random.Shared.NextDouble() * 0.8;
+        _physics.StartSpinning(layout, startAngle);
+        PhaseChanged?.Invoke(DualRingDialPhase.Spinning);
+        RebuildTiles();
+        RenderFrameVisuals();
+        StartLoop();
+    }
+
+    public void BeginLocking(string winnerName)
+    {
+        if (_physics.Layout is null)
+        {
+            DualRingDialLayout fallback = DualRingDialLayout.Build([winnerName], winnerName);
+            PopulateStaticCharacterNodes(fallback);
+            _physics.StartSpinning(fallback);
+        }
+
+        _physics.BeginLocking(winnerName);
+        PhaseChanged?.Invoke(DualRingDialPhase.Locking);
+        RebuildTiles();
+        RenderFrameVisuals();
+        StartLoop();
+    }
+
+    public void FastForwardLockAll()
+    {
+        if (_physics.Phase == DualRingDialPhase.Locking)
+        {
+            _physics.FastForwardLockAll(holdSeconds: 0.30);
+            PhaseChanged?.Invoke(DualRingDialPhase.Celebrating);
+            RebuildTiles();
+            RenderFrameVisuals();
+        }
+    }
+
+    public void SnapPreviewSpinning(IReadOnlyList<string> roster, string sampleWinner)
+    {
+        StopLoop();
+        DualRingDialLayout layout = DualRingDialLayout.Build(roster, sampleWinner, deterministicSeed: 42);
+        PopulateStaticCharacterNodes(layout);
+        _physics.StartSpinning(layout, initialAngleRad: -Math.PI * 0.18);
+        for (int i = 0; i < 24; i++)
+        {
+            _physics.Step(1.0 / 60.0);
+        }
+
+        RebuildTiles();
+        RenderFrameVisuals();
+    }
+
+    public void SnapPreviewLocked(IReadOnlyList<string> roster, string sampleWinner)
+    {
+        StopLoop();
+        DualRingDialLayout layout = DualRingDialLayout.Build(roster, sampleWinner, deterministicSeed: 42);
+        PopulateStaticCharacterNodes(layout);
+        _physics.SnapToLockedPreview(layout, sampleWinner);
+        RebuildTiles();
+        RenderFrameVisuals();
+    }
+
+    private void OnPhysicsReadyToCollapse()
+    {
+        StopLoop();
+        PhaseChanged?.Invoke(DualRingDialPhase.Collapsing);
+        ReadyToCollapse?.Invoke();
+    }
+
+    private void StartLoop()
+    {
+        if (_isRendering)
+        {
+            return;
+        }
+
+        _clock.Restart();
+        _lastTickSec = 0.0;
+        _isRendering = true;
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void StopLoop()
+    {
+        if (!_isRendering)
+        {
+            return;
+        }
+
+        CompositionTarget.Rendering -= OnRendering;
+        _isRendering = false;
+    }
+
+    private void OnRendering(object? sender, object e)
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        double dt = Math.Clamp(now - _lastTickSec, 0.001, 0.04);
+        _lastTickSec = now;
+
+        DualRingDialPhase prevPhase = _physics.Phase;
+        _physics.Step(dt);
+        if (_physics.Phase != prevPhase)
+        {
+            PhaseChanged?.Invoke(_physics.Phase);
+            RebuildTiles();
+        }
+
+        RenderFrameVisuals();
+    }
+
+    private void PopulateStaticCharacterNodes(DualRingDialLayout layout)
+    {
+        for (int i = 0; i < _charLabels.Count; i++)
+        {
+            Grid cell = _charCells[i];
+            TextBlock tb = _charLabels[i];
+            if (i < layout.Nodes.Count)
+            {
+                DialCharNode node = layout.Nodes[i];
+                tb.Text = node.Character.ToString();
+                tb.FontSize = node.FontSizeDip;
+                Canvas.SetLeft(cell, node.X - cell.Width * 0.5);
+                Canvas.SetTop(cell, node.Y - cell.Height * 0.5);
+                cell.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                cell.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void HideDynamicVisuals()
+    {
+        foreach (HandVisual hv in _handVisuals)
+        {
+            hv.Shaft.Visibility = Visibility.Collapsed;
+            hv.Puck.Visibility = Visibility.Collapsed;
+        }
+
+        foreach (Ellipse ring in _duplicateRings)
+        {
+            ring.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RebuildTiles()
+    {
+        _tilesPanel.Children.Clear();
+        if (_brushes is null || _physics.Phase == DualRingDialPhase.Compact)
+        {
+            return;
+        }
+
+        if (_physics.Phase == DualRingDialPhase.Spinning)
+        {
+            char? hover = _physics.Hands.Count > 0 ? _physics.Hands[0].HoverChar : null;
+            _tilesPanel.Children.Add(CreateTile(
+                hover.HasValue ? hover.Value.ToString() : "…",
+                _brushes.SurfaceHigh,
+                _brushes.OnSurface,
+                new CornerRadius(14),
+                tiltDeg: 0.0,
+                opacity: 1.0));
+            return;
+        }
+
+        int latestLockedIdx = -1;
+        for (int k = _physics.Hands.Count - 1; k >= 0; k--)
+        {
+            if (_physics.Hands[k].IsLocked)
+            {
+                latestLockedIdx = k;
+                break;
+            }
+        }
+
+        IReadOnlyList<char> targetChars = _physics.TargetChars;
+        for (int i = 0; i < targetChars.Count; i++)
+        {
+            DialHandState? hand = i < _physics.Hands.Count ? _physics.Hands[i] : null;
+            if (_physics.Phase is DualRingDialPhase.Celebrating or DualRingDialPhase.Collapsing)
+            {
+                _tilesPanel.Children.Add(CreateTile(
+                    targetChars[i].ToString(),
+                    _brushes.PrimaryContainer,
+                    _brushes.OnPrimaryContainer,
+                    new CornerRadius(17),
+                    tiltDeg: 0.0,
+                    opacity: 1.0));
+            }
+            else if (hand is not null && hand.IsLocked)
+            {
+                bool isNewest = i == latestLockedIdx;
+                _tilesPanel.Children.Add(CreateTile(
+                    targetChars[i].ToString(),
+                    isNewest ? _brushes.Primary : _brushes.PrimaryContainer,
+                    isNewest ? _brushes.OnPrimary : _brushes.OnPrimaryContainer,
+                    isNewest ? new CornerRadius(18, 10, 18, 10) : new CornerRadius(16),
+                    tiltDeg: isNewest ? -4.0 : 0.0,
+                    opacity: 1.0));
+            }
+            else if (i == _physics.ActiveHandIndex && hand is not null)
+            {
+                _tilesPanel.Children.Add(CreateTile(
+                    hand.HoverChar.HasValue ? hand.HoverChar.Value.ToString() : "·",
+                    _brushes.SurfaceHigh,
+                    _brushes.OnSurface,
+                    new CornerRadius(12),
+                    tiltDeg: 0.0,
+                    opacity: 1.0));
+            }
+            else
+            {
+                _tilesPanel.Children.Add(CreateTile(
+                    string.Empty,
+                    _brushes.SurfaceHighest,
+                    _brushes.OnSurfaceVariant,
+                    new CornerRadius(12),
+                    tiltDeg: 0.0,
+                    opacity: 0.34));
+            }
+        }
+    }
+
+    private static Border CreateTile(
+        string text,
+        Brush background,
+        Brush foreground,
+        CornerRadius radius,
+        double tiltDeg,
+        double opacity)
+    {
+        var border = new Border
+        {
+            Width = 44,
+            Height = 44,
+            CornerRadius = radius,
+            Background = background,
+            Opacity = opacity,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = foreground,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+
+        if (Math.Abs(tiltDeg) > 0.01)
+        {
+            border.RenderTransform = new CompositeTransform { Rotation = tiltDeg, ScaleX = 1.05, ScaleY = 1.05 };
+        }
+
+        return border;
+    }
+
+    private void RenderFrameVisuals()
+    {
+        if (_brushes is null || _physics.Layout is null)
+        {
+            return;
+        }
+
+        DualRingDialLayout layout = _physics.Layout;
+        IReadOnlyList<DialHandState> hands = _physics.Hands;
+
+        // Track locked hands per character for duplicate halo and text contrast
+        var lockedMinSoften = new Dictionary<char, double>();
+        var lockedNodes = new Dictionary<char, (DialCharNode Node, int Count)>();
+        DialHandState? scanningHand = null;
+
+        for (int i = 0; i < hands.Count; i++)
+        {
+            DialHandState h = hands[i];
+            if (!h.IsLocked)
+            {
+                scanningHand = h;
+            }
+            else if (h.TargetNode is not null)
+            {
+                char ch = h.TargetNode.Character;
+                lockedMinSoften[ch] = lockedMinSoften.TryGetValue(ch, out double existing)
+                    ? Math.Min(existing, h.SoftenFactor)
+                    : h.SoftenFactor;
+
+                if (lockedNodes.TryGetValue(ch, out var tuple))
+                {
+                    lockedNodes[ch] = (tuple.Node, tuple.Count + 1);
+                }
+                else
+                {
+                    lockedNodes[ch] = (h.TargetNode, 1);
+                }
+            }
+        }
+
+        DialCharNode? hoverNode = scanningHand is not null
+            ? layout.FindNearestNode(scanningHand.AngleRad, scanningHand.RadiusDip)
+            : null;
+
+        // 1. Update monochrome hands and morphing selector pucks
+        for (int i = 0; i < _handVisuals.Length; i++)
+        {
+            HandVisual hv = _handVisuals[i];
+            if (i >= hands.Count)
+            {
+                hv.Shaft.Visibility = Visibility.Collapsed;
+                hv.Puck.Visibility = Visibility.Collapsed;
+                continue;
+            }
+
+            DialHandState h = hands[i];
+            double effR = h.EffectiveRadiusDip;
+            double tipX = Center + Math.Cos(h.AngleRad) * effR;
+            double tipY = Center + Math.Sin(h.AngleRad) * effR;
+            double basePuckR = h.TargetNode?.PuckRadiusDip ?? (h.RadiusDip > 80.0 ? DualRingDialLayout.OuterPuckRadiusDip : DualRingDialLayout.InnerPuckRadiusDip);
+            double shaftLen = Math.Max(0.0, effR - basePuckR + 1.0);
+            bool isSoft = h.SoftenFactor > 0.35;
+
+            hv.Shaft.X1 = Center;
+            hv.Shaft.Y1 = Center;
+            hv.Shaft.X2 = Center + Math.Cos(h.AngleRad) * shaftLen;
+            hv.Shaft.Y2 = Center + Math.Sin(h.AngleRad) * shaftLen;
+            hv.Shaft.Stroke = _brushes.Primary;
+            hv.Shaft.StrokeThickness = isSoft ? 1.5 : 2.0;
+            hv.Shaft.Opacity = h.IsLocked ? (1.0 - h.SoftenFactor * 0.66) : 0.78;
+            hv.Shaft.Visibility = Visibility.Visible;
+
+            double morph = h.IsLocked ? Math.Clamp(h.ShapeMorphSpring.Value, 0.0, 1.15) : 0.0;
+            double puckScale = h.IsLocked ? (morph > 1.0 ? 1.06 : 1.0) : 1.04;
+            ShapePoint[] puckPts = MaterialShapes.BuildInterpolatedPolygon(
+                MaterialShapeKind.Circle,
+                h.LockShape,
+                morph,
+                h.IsLocked ? h.TiltRad : 0.0,
+                tipX,
+                tipY,
+                basePuckR * puckScale,
+                pointCount: 72);
+
+            hv.Puck.Data = BuildPathGeometry(puckPts);
+            if (h.IsLocked)
+            {
+                hv.Puck.Fill = isSoft ? _brushes.PrimaryContainer : _brushes.Primary;
+                hv.Puck.Opacity = 1.0;
+            }
+            else
+            {
+                hv.Puck.Fill = _brushes.PrimaryContainer;
+                hv.Puck.Opacity = 0.86;
+            }
+
+            hv.Puck.Visibility = Visibility.Visible;
+        }
+
+        // 2. Duplicate-character outer rings (e.g. 张明明)
+        int ringIdx = 0;
+        foreach (var pair in lockedNodes)
+        {
+            if (pair.Value.Count >= 2 && ringIdx < _duplicateRings.Count)
+            {
+                DialCharNode node = pair.Value.Node;
+                double d = (node.PuckRadiusDip + 5.0) * 2.0;
+                Ellipse ring = _duplicateRings[ringIdx++];
+                ring.Width = d;
+                ring.Height = d;
+                Canvas.SetLeft(ring, node.X - d * 0.5);
+                Canvas.SetTop(ring, node.Y - d * 0.5);
+                ring.Visibility = Visibility.Visible;
+            }
+        }
+
+        for (int i = ringIdx; i < _duplicateRings.Count; i++)
+        {
+            _duplicateRings[i].Visibility = Visibility.Collapsed;
+        }
+
+        // 3. Center rotating morph hub
+        DialHubVisualState hub = _physics.GetHubVisualState();
+        ShapePoint[] hubPts = MaterialShapes.BuildInterpolatedPolygon(
+            hub.FromShape,
+            hub.ToShape,
+            hub.MorphT,
+            hub.RotationRad,
+            Center,
+            Center,
+            hub.RadiusDip,
+            pointCount: 64);
+        _hubPath.Data = BuildPathGeometry(hubPts);
+        _hubPath.Fill = _brushes.Primary;
+
+        // 4. Crisp character contrast updates
+        for (int i = 0; i < layout.Nodes.Count && i < _charLabels.Count; i++)
+        {
+            DialCharNode node = layout.Nodes[i];
+            TextBlock tb = _charLabels[i];
+
+            if (lockedMinSoften.TryGetValue(node.Character, out double minSoft))
+            {
+                bool isSoft = minSoft > 0.35;
+                tb.FontWeight = FontWeights.SemiBold;
+                tb.Foreground = isSoft ? _brushes.OnPrimaryContainer : _brushes.OnPrimary;
+                tb.Opacity = 1.0;
+            }
+            else if (hoverNode is not null && hoverNode.Character == node.Character)
+            {
+                tb.FontWeight = FontWeights.SemiBold;
+                tb.Foreground = _brushes.OnPrimaryContainer;
+                tb.Opacity = 1.0;
+            }
+            else
+            {
+                tb.FontWeight = FontWeights.Normal;
+                tb.Foreground = node.RingIndex == 0 ? _brushes.OnSurface : _brushes.OnSurfaceVariant;
+                tb.Opacity = _physics.Phase == DualRingDialPhase.Celebrating
+                    ? 0.45
+                    : (node.RingIndex == 0 ? 0.92 : 0.80);
+            }
+        }
+    }
+
+    private static PathGeometry BuildPathGeometry(ShapePoint[] pts)
+    {
+        var segment = new PolyLineSegment();
+        for (int i = 1; i < pts.Length; i++)
+        {
+            segment.Points.Add(new Point(pts[i].X, pts[i].Y));
+        }
+
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(pts[0].X, pts[0].Y),
+            IsClosed = true,
+            IsFilled = true
+        };
+        figure.Segments.Add(segment);
+
+        var geom = new PathGeometry();
+        geom.Figures.Add(figure);
+        return geom;
+    }
+}

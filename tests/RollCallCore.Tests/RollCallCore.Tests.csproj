@@ -38,6 +38,13 @@
     <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\RosterSourceLoader.cs" Link="Linked\RosterSourceLoader.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\Setup\InstallerTransactionService.cs" Link="Linked\InstallerTransactionService.cs" />
     <Compile Include="..\..\src\RollCallApp.WinUI3\ViewModels\RollCallSessionController.cs" Link="Linked\RollCallSessionController.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Styling\AppUiStyle.cs" Link="Linked\AppUiStyle.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Styling\MaterialMonetPalette.cs" Link="Linked\MaterialMonetPalette.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\Md3ExpressiveSprings.cs" Link="Linked\Md3ExpressiveSprings.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\MaterialShapes.cs" Link="Linked\MaterialShapes.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\WavyCurveMath.cs" Link="Linked\WavyCurveMath.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\DualRingDialLayout.cs" Link="Linked\DualRingDialLayout.cs" />
+    <Compile Include="..\..\src\RollCallApp.WinUI3\Motion\DualRingDialPhysics.cs" Link="Linked\DualRingDialPhysics.cs" />
     <Compile Include="..\..\src\RollCallSetupBootstrapper\SfxOverlay.cs" Link="Linked\SfxOverlay.cs" />
   </ItemGroup>
 

@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
         TempExcludeButton.Content = state.TempExcludeButtonText;
         TempExcludeButton.IsEnabled = state.CanTempExclude;
         TempResetButton.IsEnabled = state.CanTempReset;
+        SyncMd3UiState(state, syncDisplay);
     }
 
     private void UpdateActionButtonVisual(SessionActionButtonState state)
@@ -59,6 +60,7 @@ public sealed partial class MainWindow : Window
     private void ShowStaticDisplay(string text, bool isEmptyState = false)
     {
         _session.SetStaticDisplayState(text);
+        ShowMd3CompactDisplay(text, isEmptyState);
         DisplayNameText.Text = text;
         DisplayNameText.FontSize = string.Equals(text, RollCallSessionController.DeveloperEasterEggDisplayText, StringComparison.Ordinal) ? 27 : 35;
 
@@ -105,6 +107,7 @@ public sealed partial class MainWindow : Window
         DisplayNameText.Opacity = 1.0;
         TempStrikeLine.Opacity = 0.0;
         UiMotion.EnsureCompositeTransform(TempStrikeLine).ScaleX = 0.0;
+        CancelMd3StrikeoutVisuals();
     }
 
     private async void OnTempExcludeClick(object sender, RoutedEventArgs e)
@@ -123,7 +126,14 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            await RunTempStrikeoutAnimationAsync(outcome.NextDisplayText);
+            if (IsMaterial3Style)
+            {
+                await RunMd3StrikeoutAnimationAsync(outcome.NextDisplayText);
+            }
+            else
+            {
+                await RunTempStrikeoutAnimationAsync(outcome.NextDisplayText);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -266,7 +276,9 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key == VirtualKey.Space && e.OriginalSource is not Button)
         {
-            if (!_session.IsRevealing && !_session.IsDeveloperAnimating)
+            bool canSpaceAct = !_session.IsDeveloperAnimating &&
+                               (!_session.IsRevealing || (IsMaterial3Style && Md3DialPresenter.Phase == DualRingDialPhase.Locking));
+            if (canSpaceAct)
             {
                 ToggleRolling();
             }
@@ -277,6 +289,12 @@ public sealed partial class MainWindow : Window
 
     private void ToggleRolling()
     {
+        if (IsMaterial3Style)
+        {
+            ToggleRollingForMaterial3();
+            return;
+        }
+
         CancelTempStrikeoutAnimation();
 
         bool canUseReelsForWinner(string winner) =>
@@ -345,17 +363,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void CancelActiveAnimationAndFinalize()
+    private void CancelActiveAnimationAndFinalize(bool immediateMd3Collapse = false)
     {
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
 
-        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy;
+        bool dialActive = _isMd3DialExpanded || Md3DialPresenter.Phase != DualRingDialPhase.Compact;
+        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy || dialActive;
         (bool hadDev, bool abortedSpin, bool wasRevealing, RollCallUiState ui) = _session.CancelActiveDrawAndSettle(presenterBusy);
 
         if (hadDev || abortedSpin)
         {
             ReelPresenter.ForceCompleteTo(string.Empty);
+        }
+
+        if (dialActive)
+        {
+            CollapseMd3Dial(animate: !immediateMd3Collapse);
         }
 
         ApplyUiState(ui, syncDisplay: hadDev || abortedSpin || wasRevealing);

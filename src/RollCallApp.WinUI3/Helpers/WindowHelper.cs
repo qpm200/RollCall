@@ -53,6 +53,7 @@ internal static class WindowHelper
     private static extern bool SetForegroundWindow(nint hWnd);
 
     private const int SwRestore = 9;
+    private const int SwMinimize = 6;
 
     public static void TryApplySystemBackdrop(
         Window window,
@@ -60,6 +61,79 @@ internal static class WindowHelper
         bool keepActiveWhenUnfocused = false)
     {
         BackdropManager.ApplyToWindow(window, material, keepActiveWhenUnfocused);
+    }
+
+    public static void TryApplyBackdropForStyle(
+        Window window,
+        Styling.AppUiStyle style,
+        AppBackdropMaterial material,
+        bool keepActiveWhenUnfocused = false)
+    {
+        BackdropManager.ApplyForStyle(window, style, material, keepActiveWhenUnfocused);
+    }
+
+    public static void MinimizeWindow(Window window)
+    {
+        try
+        {
+            nint hwnd = WindowNative.GetWindowHandle(window);
+            if (hwnd != 0)
+            {
+                ShowWindow(hwnd, SwMinimize);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("WindowHelper", "Failed minimizing window.", ex);
+        }
+    }
+
+    public static void ApplyWindowChromeForStyle(
+        Window window,
+        Styling.AppUiStyle style,
+        UIElement? winUiTitleBar,
+        bool resizable,
+        bool minimizable,
+        bool tallTitleBar)
+    {
+        try
+        {
+            AppWindow appWindow = window.AppWindow;
+            if (appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.IsResizable = resizable;
+                presenter.IsMaximizable = false;
+                presenter.IsMinimizable = minimizable;
+                if (style == Styling.AppUiStyle.Material3)
+                {
+                    presenter.SetBorderAndTitleBar(true, false);
+                }
+                else
+                {
+                    presenter.SetBorderAndTitleBar(true, true);
+                }
+            }
+
+            if (style == Styling.AppUiStyle.Material3)
+            {
+                window.ExtendsContentIntoTitleBar = true;
+                window.SetTitleBar(null);
+            }
+            else
+            {
+                window.ExtendsContentIntoTitleBar = true;
+                if (winUiTitleBar is not null)
+                {
+                    window.SetTitleBar(winUiTitleBar);
+                }
+
+                SetPreferredTitleBarHeight(appWindow, tallTitleBar);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("WindowHelper", $"Failed applying window chrome for style '{style}'.", ex);
+        }
     }
 
     public static double GetScaleFactor(Window window)

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Setup;
+using RollCallApp.WinUI3.Styling;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3;
@@ -20,6 +21,10 @@ public partial class App : Application
 
     public AppBackdropMaterial CurrentBackdropMaterial { get; private set; } = AppBackdropMaterial.Mica;
 
+    public AppUiStyle CurrentUiStyle { get; private set; } = AppUiStyle.WinUI;
+
+    public MonetSeedPreset CurrentMonetSeed { get; private set; } = MonetSeedPreset.System;
+
     public bool AnimationsUserPreference { get; private set; } = true;
 
     public bool IsAnimationsEnabled =>
@@ -27,6 +32,8 @@ public partial class App : Application
 
     public event Action<ElementTheme>? ThemeChanged;
     public event Action<AppBackdropMaterial>? BackdropMaterialChanged;
+    public event Action<AppUiStyle>? UiStyleChanged;
+    public event Action<MonetSeedPreset>? MonetSeedChanged;
 
     public App()
     {
@@ -47,6 +54,33 @@ public partial class App : Application
         Settings.SetBackdropMaterial(material);
         BackdropMaterialChanged?.Invoke(material);
     }
+
+    public void SetUiStyle(AppUiStyle style)
+    {
+        if (CurrentUiStyle == style)
+        {
+            return;
+        }
+
+        CurrentUiStyle = style;
+        Settings.SetUiStyle(style);
+        UiStyleChanged?.Invoke(style);
+    }
+
+    public void SetMonetSeed(MonetSeedPreset preset)
+    {
+        if (CurrentMonetSeed == preset)
+        {
+            return;
+        }
+
+        CurrentMonetSeed = preset;
+        Settings.SetMonetSeed(preset);
+        MonetSeedChanged?.Invoke(preset);
+    }
+
+    public Md3ThemeBrushes CreateMd3Brushes(bool isDark) =>
+        Md3ThemeBrushes.Create(CurrentMonetSeed, isDark);
 
     public void SetAnimationsUserPreference(bool enabled)
     {
@@ -122,6 +156,8 @@ public partial class App : Application
         SettingsPath = settingsPath;
         CurrentTheme = loadedSettings.ResolveElementTheme();
         CurrentBackdropMaterial = loadedSettings.ResolveBackdropMaterial();
+        CurrentUiStyle = loadedSettings.ResolveUiStyle();
+        CurrentMonetSeed = loadedSettings.ResolveMonetSeed();
         AnimationsUserPreference = loadedSettings.AnimationsEnabled;
 
         _mainWindow = new MainWindow(_rollService, _rosterStore, initialRosterPath: launch.RosterPath, initialSettings: loadedSettings);

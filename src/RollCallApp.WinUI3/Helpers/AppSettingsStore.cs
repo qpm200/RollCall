@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using RollCallApp.WinUI3.Styling;
 
 namespace RollCallApp.WinUI3.Helpers;
 
@@ -11,6 +12,8 @@ internal sealed class AppSettings
     public int Version { get; set; } = 1;
     public string Theme { get; set; } = "Default";
     public string BackdropMaterial { get; set; } = "Mica";
+    public string UiStyle { get; set; } = "WinUI";
+    public string MonetSeed { get; set; } = "System";
     public bool AlwaysOnTop { get; set; } = true;
     public bool EdgeAutoHideEnabled { get; set; } = true;
     public bool AnimationsEnabled { get; set; } = true;
@@ -24,6 +27,16 @@ internal sealed class AppSettings
 
     public void SetBackdropMaterial(AppBackdropMaterial material) =>
         BackdropMaterial = BackdropManager.ToSettingValue(material);
+
+    public AppUiStyle ResolveUiStyle() => UiStyleHelper.ParseStyle(UiStyle);
+
+    public void SetUiStyle(AppUiStyle style) =>
+        UiStyle = UiStyleHelper.ToSettingValue(style);
+
+    public MonetSeedPreset ResolveMonetSeed() => UiStyleHelper.ParseMonetSeed(MonetSeed);
+
+    public void SetMonetSeed(MonetSeedPreset preset) =>
+        MonetSeed = UiStyleHelper.ToSettingValue(preset);
 
     public ElementTheme ResolveElementTheme()
     {

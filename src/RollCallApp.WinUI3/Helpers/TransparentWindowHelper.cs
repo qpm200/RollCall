@@ -437,7 +437,11 @@ internal static class TransparentWindowHelper
         {
             if (current is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase
                 or Microsoft.UI.Xaml.Controls.TextBox
-                or Microsoft.UI.Xaml.Controls.ToggleSwitch)
+                or Microsoft.UI.Xaml.Controls.ToggleSwitch
+                or Controls.Material3.Md3RippleButton
+                or Controls.Material3.Md3CookieResetButton
+                or Controls.Material3.Md3FilterChip
+                or Controls.Material3.Md3Switch)
             {
                 return true;
             }

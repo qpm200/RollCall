@@ -48,6 +48,29 @@ internal static class BackdropManager
     public static bool IsAcrylicMaterial(AppBackdropMaterial material) =>
         material is AppBackdropMaterial.Acrylic or AppBackdropMaterial.AcrylicThin;
 
+    public static void ApplyForStyle(
+        Window window,
+        Styling.AppUiStyle style,
+        AppBackdropMaterial material,
+        bool keepActiveWhenUnfocused)
+    {
+        if (style == Styling.AppUiStyle.Material3)
+        {
+            try
+            {
+                window.SystemBackdrop = null;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("BackdropManager", "Failed clearing system backdrop for Material3 style.", ex);
+            }
+
+            return;
+        }
+
+        ApplyToWindow(window, material, keepActiveWhenUnfocused);
+    }
+
     public static void ApplyToWindow(
         Window window,
         AppBackdropMaterial material,

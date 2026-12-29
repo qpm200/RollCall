@@ -1,20 +1,27 @@
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
+using RollCallApp.WinUI3.Styling;
 using Windows.System;
 
 namespace RollCallApp.WinUI3;
 
 public sealed partial class ChangeTitleWindow : Window
 {
-    private const int WindowWidthDip = 420;
-    private const int WindowHeightDip = 248;
+    private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
 
     private readonly Window _owner;
     private readonly string _defaultTitle;
     private readonly TaskCompletionSource<string?> _tcs = new();
+    private AppUiStyle _activeStyle = AppUiStyle.WinUI;
     private bool _resultSet;
+
+    private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
+    private TextBox ActiveTitleBox => IsMaterial3Style ? Md3TitleTextBox : TitleTextBox;
 
     public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
     {
@@ -22,36 +29,50 @@ public sealed partial class ChangeTitleWindow : Window
         _defaultTitle = defaultTitle;
 
         InitializeComponent();
+        TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+        Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
+        Md3CloseBtn.Click += (_, _) => Cancel();
+        Md3CancelBtn.Click += (_, _) => Cancel();
+        Md3ConfirmBtn.Click += (_, _) => Confirm();
+        Md3ResetDefaultBtn.Click += (_, _) => ResetToDefaultTitle();
 
         var app = (App)Application.Current;
-        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        _activeStyle = app.CurrentUiStyle;
+        WindowSizeDip size = UiStyleWindowMetrics.GetChangeTitleWindowSize(_activeStyle);
+        WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
             this,
             owner,
             AppTitleBar,
-            WindowWidthDip,
-            WindowHeightDip,
+            size.Width,
+            size.Height,
             resizable: false,
             modal: true,
             tallTitleBar: false);
 
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        ApplyStyleChromeAndBrushes(_activeStyle);
 
         TitleTextBox.Text = currentTitle;
+        Md3TitleTextBox.Text = currentTitle;
         RootGrid.Loaded += (_, _) =>
         {
-            TitleTextBox.Focus(FocusState.Programmatic);
-            TitleTextBox.SelectAll();
+            TextBox box = ActiveTitleBox;
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
         };
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnBackdropMaterialChanged;
+        app.UiStyleChanged += OnUiStyleChanged;
+        app.MonetSeedChanged += OnMonetSeedChanged;
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_resultSet)
             {
                 WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                ApplyMd3Brushes();
             }
         };
         Activated += OnWindowActivated;
@@ -65,22 +86,81 @@ public sealed partial class ChangeTitleWindow : Window
         return _tcs.Task;
     }
 
+    private void ApplyStyleChromeAndBrushes(AppUiStyle style)
+    {
+        _activeStyle = style;
+        bool isMd3 = style == AppUiStyle.Material3;
+        WinUiRootContainer.Visibility = isMd3 ? Visibility.Collapsed : Visibility.Visible;
+        Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
+
+        var app = (App)Application.Current;
+        WindowHelper.ApplyWindowChromeForStyle(this, style, AppTitleBar, resizable: false, minimizable: false, tallTitleBar: false);
+        WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        ApplyMd3Brushes();
+    }
+
+    private void ApplyMd3Brushes()
+    {
+        var app = (App)Application.Current;
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
+        Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
+
+        Md3RootContainer.Background = brushes.SurfaceLow;
+        RootGrid.Background = IsMaterial3Style ? brushes.SurfaceLow : null;
+
+        Md3HeaderShape.ShapeFill = brushes.TertiaryContainer;
+        Md3HeaderIcon.Foreground = brushes.OnTertiaryContainer;
+        Md3TopTitle.Foreground = brushes.OnSurface;
+        Md3CloseBtn.ApplyColors(s_transparentBrush, brushes.OnSurfaceVariant, brushes.SubtleHover);
+        Md3CloseIcon.Foreground = brushes.OnSurfaceVariant;
+
+        Md3FieldLabel.Foreground = brushes.OnSurfaceVariant;
+        Md3InputCard.Background = brushes.SurfaceContainer;
+        Md3TitleTextBox.Foreground = brushes.OnSurface;
+        Md3HintLabel.Foreground = brushes.OnSurfaceVariant;
+
+        Md3ResetDefaultBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover);
+        Md3ResetDefaultText.Foreground = brushes.OnSecondaryContainer;
+
+        Md3CancelBtn.ApplyColors(brushes.SurfaceHighest, brushes.OnSurfaceVariant, brushes.SubtleHover);
+        Md3CancelText.Foreground = brushes.OnSurfaceVariant;
+
+        Md3ConfirmBtn.ApplyColors(brushes.Primary, brushes.OnPrimary, brushes.SubtleHover);
+        Md3ConfirmText.Foreground = brushes.OnPrimary;
+    }
+
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
         WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
+        Md3TopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
     {
         WindowHelper.ApplyTheme(this, RootGrid, theme);
+        ApplyMd3Brushes();
     }
 
     private void OnBackdropMaterialChanged(AppBackdropMaterial material)
     {
         if (!_resultSet)
         {
-            WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: false);
+            WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, material, keepActiveWhenUnfocused: false);
         }
+    }
+
+    private void OnUiStyleChanged(AppUiStyle style)
+    {
+        if (_resultSet) return;
+        string current = ActiveTitleBox.Text;
+        ApplyStyleChromeAndBrushes(style);
+        TitleTextBox.Text = current;
+        Md3TitleTextBox.Text = current;
+    }
+
+    private void OnMonetSeedChanged(MonetSeedPreset _)
+    {
+        if (!_resultSet) ApplyMd3Brushes();
     }
 
     private void OnTitleTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
@@ -97,16 +177,20 @@ public sealed partial class ChangeTitleWindow : Window
         }
     }
 
-    private void OnResetDefaultClick(object sender, RoutedEventArgs e)
+    private void OnResetDefaultClick(object sender, RoutedEventArgs e) => ResetToDefaultTitle();
+
+    private void ResetToDefaultTitle()
     {
-        bool changed = !string.Equals(TitleTextBox.Text, _defaultTitle, StringComparison.Ordinal);
+        TextBox box = ActiveTitleBox;
+        bool changed = !string.Equals(box.Text, _defaultTitle, StringComparison.Ordinal);
         TitleTextBox.Text = _defaultTitle;
-        TitleTextBox.Focus(FocusState.Programmatic);
-        TitleTextBox.SelectAll();
+        Md3TitleTextBox.Text = _defaultTitle;
+        box.Focus(FocusState.Programmatic);
+        box.SelectAll();
 
         if (changed && UiMotion.IsEnabled)
         {
-            UiMotion.AnimateOpacity(TitleTextBox, 1.0, UiMotion.ResetDefaultFadeDurationMs, from: 0.45);
+            UiMotion.AnimateOpacity(box, 1.0, UiMotion.ResetDefaultFadeDurationMs, from: 0.45);
         }
     }
 
@@ -116,7 +200,7 @@ public sealed partial class ChangeTitleWindow : Window
 
     private void Confirm()
     {
-        Complete(TitleTextBox.Text);
+        Complete(ActiveTitleBox.Text);
         Close();
     }
 
@@ -131,6 +215,8 @@ public sealed partial class ChangeTitleWindow : Window
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;
         app.BackdropMaterialChanged -= OnBackdropMaterialChanged;
+        app.UiStyleChanged -= OnUiStyleChanged;
+        app.MonetSeedChanged -= OnMonetSeedChanged;
         Complete(null);
         try
         {
@@ -156,6 +242,10 @@ public sealed partial class ChangeTitleWindow : Window
 #if INCLUDE_CI_TOOLS
     internal Microsoft.UI.Xaml.Controls.Grid RootElement => RootGrid;
 
-    internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+    internal void EnsureActiveChromeForCapture()
+    {
+        AppTitleBar.Opacity = 1.0;
+        Md3TopTitle.Opacity = 1.0;
+    }
 #endif
 }

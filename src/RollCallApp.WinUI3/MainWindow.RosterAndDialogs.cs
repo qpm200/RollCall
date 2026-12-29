@@ -336,6 +336,7 @@ public sealed partial class MainWindow : Window
                 string trimmed = string.IsNullOrWhiteSpace(newTitle) ? AppSettings.DefaultWindowTitle : newTitle.Trim();
                 Title = trimmed;
                 AppTitleBar.Title = trimmed;
+                SyncMd3Title(trimmed);
                 SaveAppSettings();
             }
         }

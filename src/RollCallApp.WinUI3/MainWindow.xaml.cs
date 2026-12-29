@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using RollCallApp.WinUI3.Setup;
+using RollCallApp.WinUI3.Styling;
 using RollCallApp.WinUI3.ViewModels;
 using RollCallCore;
 using Windows.Graphics;
@@ -16,8 +17,6 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
-    private const int WindowWidthDip = 532;
-    private const int WindowHeightDip = 184;
     private const string HomepageUrl = "https://github.com/qpm200";
     internal const string EmptyPoolDisplayText = RollCallSessionController.EmptyPoolDisplayText;
 
@@ -84,7 +83,8 @@ public sealed partial class MainWindow : Window
         }
 
         InitializeComponent();
-        WindowHelper.TryApplySystemBackdrop(this, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: true);
+        InitializeMaterial3View();
+        WindowHelper.TryApplyBackdropForStyle(this, app.CurrentUiStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: true);
 
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         _rollingButtonForeground = new SolidColorBrush(Colors.White);
@@ -95,13 +95,15 @@ public sealed partial class MainWindow : Window
         Title = initialTitle;
         AppTitleBar.Title = initialTitle;
         AppTitleBar.Subtitle = string.Empty;
+        SyncMd3Title(initialTitle);
 
         LoadTitleBarIcon();
+        WindowSizeDip startupSize = UiStyleWindowMetrics.GetMainWindowSize(app.CurrentUiStyle, expanded: false);
         WindowHelper.ConfigurePrimaryWindow(
             this,
             AppTitleBar,
-            WindowWidthDip,
-            WindowHeightDip,
+            startupSize.Width,
+            startupSize.Height,
             alwaysOnTop: _alwaysOnTop,
             tallTitleBar: true,
             savedLeftPx: initialSettings?.WindowLeftPx,
@@ -128,6 +130,8 @@ public sealed partial class MainWindow : Window
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnAppBackdropMaterialChanged;
+        app.UiStyleChanged += OnAppUiStyleChanged;
+        app.MonetSeedChanged += OnAppMonetSeedChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
         UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
@@ -147,6 +151,7 @@ public sealed partial class MainWindow : Window
         // Timetable easter egg and lesson lifecycle stay synchronized quietly every 30s.
         StartChenEasterEggScheduleTimer();
 
+        ApplyActiveUiStyle(app.CurrentUiStyle, animate: false);
         ApplyUiState(init.UiState, syncDisplay: true);
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
@@ -226,6 +231,8 @@ public sealed partial class MainWindow : Window
         app.Settings.CustomTitle = string.IsNullOrWhiteSpace(Title) ? AppSettings.DefaultWindowTitle : Title.Trim();
         app.Settings.SetElementTheme(app.CurrentTheme);
         app.Settings.SetBackdropMaterial(app.CurrentBackdropMaterial);
+        app.Settings.SetUiStyle(app.CurrentUiStyle);
+        app.Settings.SetMonetSeed(app.CurrentMonetSeed);
 
         if (includeWindowPosition)
         {
@@ -286,13 +293,15 @@ public sealed partial class MainWindow : Window
             OnSetReelAnimationEnabled = OnReelAnimationToggled,
             OnSelectTheme = OnThemeMenuItemClick,
             OnSelectBackdropMaterial = OnBackdropMaterialMenuItemClick,
+            OnSelectUiStyle = OnUiStyleSelectedFromMenu,
+            OnSelectMonetSeed = OnMonetSeedSelectedFromMenu,
             OnNewUpdateBanner = OnNewUpdateBannerClick,
             OnCheckUpdate = OnCheckUpdateClick,
             OnHomepage = OnHomepageClick,
             OnMenuOpening = () => _edgeAutoHide.Pause(),
             OnMenuClosed = () =>
             {
-                if (!_isSecondaryWindowOpen && !_isClosed)
+                if (!_isSecondaryWindowOpen && !_isClosed && !_isMd3DialExpanded)
                 {
                     _edgeAutoHide.Resume();
                 }
@@ -303,7 +312,10 @@ public sealed partial class MainWindow : Window
             IsEdgeAutoHideEnabled = () => _edgeAutoHide.IsEnabled,
             IsReelAnimationEnabled = () => _reelAnimationEnabled,
             GetCurrentTheme = () => ((App)Application.Current).CurrentTheme,
-            GetCurrentBackdropMaterial = () => ((App)Application.Current).CurrentBackdropMaterial
+            GetCurrentBackdropMaterial = () => ((App)Application.Current).CurrentBackdropMaterial,
+            GetCurrentUiStyle = () => ((App)Application.Current).CurrentUiStyle,
+            GetCurrentMonetSeed = () => ((App)Application.Current).CurrentMonetSeed,
+            GetCurrentMd3Brushes = () => _md3Brushes
         });
     }
 
@@ -312,6 +324,17 @@ public sealed partial class MainWindow : Window
         _reelAnimationEnabled = enabled;
         ((App)Application.Current).SetAnimationsUserPreference(_reelAnimationEnabled);
         SaveAppSettings();
+
+        if (IsMaterial3Style)
+        {
+            if (_isMd3DialExpanded && !ShouldUseReelAnimation)
+            {
+                CollapseMd3Dial(animate: false);
+            }
+
+            return;
+        }
+
         if (_session.IsRolling)
         {
             if (ShouldUseReelAnimation)
@@ -349,6 +372,7 @@ public sealed partial class MainWindow : Window
         if (!_isClosed)
         {
             WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
+            Md3TitleText.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
         }
     }
 
@@ -368,7 +392,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        WindowHelper.TryApplySystemBackdrop(this, material, keepActiveWhenUnfocused: true);
+        WindowHelper.TryApplyBackdropForStyle(this, _activeUiStyle, material, keepActiveWhenUnfocused: true);
         ApplyBackdropSurfaceStyling();
     }
 
@@ -391,6 +415,7 @@ public sealed partial class MainWindow : Window
         }
 
         ApplyBackdropSurfaceStyling();
+        ApplyMd3ThemeBrushes();
         UpdateAutoExcludeModeVisual();
     }
 
@@ -462,6 +487,7 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(
             AutoExcludeModeButton,
             enabled ? "抽一个划掉一个（已开启）" : "抽一个划掉一个（当前已关闭）");
+        SyncMd3TopBarToggles();
     }
 
     private void OnPinButtonClick(object sender, RoutedEventArgs e) => ToggleAlwaysOnTop();
@@ -514,6 +540,7 @@ public sealed partial class MainWindow : Window
 
         string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
         ToolTipService.SetToolTip(PinButton, tip);
+        SyncMd3TopBarToggles();
     }
 
     private void StartChenEasterEggScheduleTimer()
@@ -565,6 +592,7 @@ public sealed partial class MainWindow : Window
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         StopChenEasterEggScheduleTimer();
+        CleanupMaterial3View();
         ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
         ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
         ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
@@ -576,6 +604,8 @@ public sealed partial class MainWindow : Window
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;
         app.BackdropMaterialChanged -= OnAppBackdropMaterialChanged;
+        app.UiStyleChanged -= OnAppUiStyleChanged;
+        app.MonetSeedChanged -= OnAppMonetSeedChanged;
         _rollService.CancelRolling();
     }
 
@@ -584,7 +614,11 @@ public sealed partial class MainWindow : Window
 
     internal void PauseEdgeAutoHide() => _edgeAutoHide.Pause();
 
-    internal void EnsureActiveChromeForCapture() => AppTitleBar.Opacity = 1.0;
+    internal void EnsureActiveChromeForCapture()
+    {
+        AppTitleBar.Opacity = 1.0;
+        Md3TitleText.Opacity = 1.0;
+    }
 
     internal void SetPreviewState(
         string displayName,

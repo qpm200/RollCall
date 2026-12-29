@@ -99,6 +99,25 @@ namespace RollCallCore
             return _scenarioRecognizer.ExportState();
         }
 
+        internal DynamicWeightEngine Clone()
+        {
+            var copy = new DynamicWeightEngine(_sessionSalt, _config);
+            copy.ImportSnapshot(ExportSnapshot());
+            copy.SetReducedWeightNames(_reducedWeightNames);
+            copy._knownRosterTotalCount = _knownRosterTotalCount;
+            copy._activeSubsetSignature = _activeSubsetSignature;
+            foreach (KeyValuePair<string, int> kv in _subsetCycleCounts)
+            {
+                copy._subsetCycleCounts[kv.Key] = kv.Value;
+            }
+
+            copy._burstRecentDraws.Clear();
+            copy._burstRecentDraws.AddRange(_burstRecentDraws);
+            copy._strictCoverageTriggerCount = _strictCoverageTriggerCount;
+            copy._strictCoverageFairnessBlockedCount = _strictCoverageFairnessBlockedCount;
+            return copy;
+        }
+
         public void SetReducedWeightNames(IEnumerable<string> names)
         {
             _reducedWeightNames.Clear();

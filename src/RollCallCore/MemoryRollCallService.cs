@@ -10,7 +10,7 @@ using System.Timers;
 
 namespace RollCallCore
 {
-    public class MemoryRollCallService : IRollCallService, IRollCallStatsProvider
+    public class MemoryRollCallService : IRollCallService, IRollCallStatsProvider, IPreDrawRollCallService
     {
 #if NET9_0_OR_GREATER
         private readonly Lock _syncLock = new();
@@ -35,6 +35,9 @@ namespace RollCallCore
         private string _currentName = string.Empty;
         private bool _isRolling;
         private bool _disposed;
+        private long _stagedSessionId;
+        private string _stagedWinner;
+        private DynamicWeightSnapshot _stagedPostSnapshot;
 
         public MemoryRollCallService() : this(null, null)
         {
@@ -451,6 +454,7 @@ namespace RollCallCore
             _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
             _weightEngine.SyncRosterStudents(activeNames);
             _weightEngine.UpdateRosterContext(activeNames.Count, visible.Count);
+            ClearStagedDrawLocked();
         }
 
         private int CountRemainingPoolLocked()
@@ -505,6 +509,7 @@ namespace RollCallCore
         {
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 _weightEngine.ImportSnapshot(snapshot);
                 _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
                 _weightEngine.SyncRosterStudents(_names);
@@ -516,6 +521,7 @@ namespace RollCallCore
         {
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 _weightEngine.Reset();
                 _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
                 _weightEngine.SyncRosterStudents(_names);
@@ -613,6 +619,7 @@ namespace RollCallCore
             {
                 if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return;
 
+                ClearStagedDrawLocked();
                 long sessionId = Interlocked.Increment(ref _sessionId);
                 var session = new RollingSession();
                 _rollingSession = session;
@@ -624,11 +631,67 @@ namespace RollCallCore
             {
                 if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return;
 
+                ClearStagedDrawLocked();
                 Interlocked.Increment(ref _sessionId);
                 _timer = new System.Timers.Timer(50) { AutoReset = true };
                 _timer.Elapsed += OnTick;
                 _isRolling = true;
                 _timer.Start();
+            }
+#endif
+        }
+
+        public string StartRollingWithStagedWinner()
+        {
+#if NET9_0_OR_GREATER
+            lock (_syncLock)
+            {
+                if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return null;
+
+                ClearStagedDrawLocked();
+                IList<string> candidates = GetRemainingCandidatesLocked();
+                if (candidates.Count == 0) return null;
+
+                bool suppressScenarioLearning = _temporarilyExcluded.Count > 0 || _drawAndExcludeMode;
+                DynamicWeightEngine stagedEngine = _weightEngine.Clone();
+                string stagedWinner = stagedEngine.SelectNext(candidates, _random, _utcNowProvider(), suppressScenarioLearning);
+                if (string.IsNullOrEmpty(stagedWinner)) return null;
+
+                long sessionId = Interlocked.Increment(ref _sessionId);
+                _stagedSessionId = sessionId;
+                _stagedWinner = stagedWinner;
+                _stagedPostSnapshot = stagedEngine.ExportSnapshot();
+
+                var session = new RollingSession();
+                _rollingSession = session;
+                _isRolling = true;
+                _ = RunPeriodicLoopAsync(session, sessionId);
+                return stagedWinner;
+            }
+#else
+            lock (_syncLock)
+            {
+                if (_disposed || _isRolling || CountRemainingPoolLocked() == 0) return null;
+
+                ClearStagedDrawLocked();
+                IList<string> candidates = GetRemainingCandidatesLocked();
+                if (candidates.Count == 0) return null;
+
+                bool suppressScenarioLearning = _temporarilyExcluded.Count > 0 || _drawAndExcludeMode;
+                DynamicWeightEngine stagedEngine = _weightEngine.Clone();
+                string stagedWinner = stagedEngine.SelectNext(candidates, _random, _utcNowProvider(), suppressScenarioLearning);
+                if (string.IsNullOrEmpty(stagedWinner)) return null;
+
+                long sessionId = Interlocked.Increment(ref _sessionId);
+                _stagedSessionId = sessionId;
+                _stagedWinner = stagedWinner;
+                _stagedPostSnapshot = stagedEngine.ExportSnapshot();
+
+                _timer = new System.Timers.Timer(50) { AutoReset = true };
+                _timer.Elapsed += OnTick;
+                _isRolling = true;
+                _timer.Start();
+                return stagedWinner;
             }
 #endif
         }
@@ -641,11 +704,12 @@ namespace RollCallCore
             lock (_syncLock)
             {
                 if (!_isRolling) return;
+                long finishedSessionId = Volatile.Read(ref _sessionId);
                 _isRolling = false;
                 Interlocked.Increment(ref _sessionId);
                 sessionToCancel = _rollingSession;
                 _rollingSession = null;
-                selected = SelectFinalNameLocked();
+                selected = SelectFinalNameLocked(finishedSessionId);
             }
 
             sessionToCancel?.Cancel();
@@ -653,10 +717,11 @@ namespace RollCallCore
             lock (_syncLock)
             {
                 if (!_isRolling) return;
+                long finishedSessionId = Interlocked.Read(ref _sessionId);
                 _isRolling = false;
                 Interlocked.Increment(ref _sessionId);
                 DisposeTimerLocked();
-                selected = SelectFinalNameLocked();
+                selected = SelectFinalNameLocked(finishedSessionId);
             }
 #endif
 
@@ -675,6 +740,7 @@ namespace RollCallCore
             RollingSession sessionToCancel;
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 if (!_isRolling) return;
                 _isRolling = false;
                 Interlocked.Increment(ref _sessionId);
@@ -686,6 +752,7 @@ namespace RollCallCore
 #else
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 if (!_isRolling) return;
                 _isRolling = false;
                 Interlocked.Increment(ref _sessionId);
@@ -700,6 +767,7 @@ namespace RollCallCore
             RollingSession sessionToCancel;
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 if (_disposed) return;
                 _disposed = true;
                 _isRolling = false;
@@ -712,6 +780,7 @@ namespace RollCallCore
 #else
             lock (_syncLock)
             {
+                ClearStagedDrawLocked();
                 if (_disposed) return;
                 _disposed = true;
                 _isRolling = false;
@@ -721,37 +790,67 @@ namespace RollCallCore
 #endif
         }
 
-        private string SelectFinalNameLocked()
+        private void ClearStagedDrawLocked()
         {
-            if (_names.Count == 0) return null;
+            _stagedSessionId = 0;
+            _stagedWinner = null;
+            _stagedPostSnapshot = null;
+        }
 
-            IList<string> candidates;
+        private IList<string> GetRemainingCandidatesLocked()
+        {
+            if (_names.Count == 0)
+            {
+                return new string[0];
+            }
+
             if (_temporarilyExcluded.Count == 0)
             {
-                candidates = _names;
+                return _names;
             }
-            else
+
+            var remaining = new List<string>(_names.Count);
+            for (int i = 0; i < _names.Count; i++)
             {
-                var remaining = new List<string>(_names.Count);
-                for (int i = 0; i < _names.Count; i++)
+                string name = _names[i];
+                if (!_temporarilyExcluded.Contains(name))
                 {
-                    string name = _names[i];
-                    if (!_temporarilyExcluded.Contains(name))
-                    {
-                        remaining.Add(name);
-                    }
+                    remaining.Add(name);
                 }
-
-                candidates = remaining;
             }
 
+            return remaining;
+        }
+
+        private string SelectFinalNameLocked(long finishedSessionId)
+        {
+            IList<string> candidates = GetRemainingCandidatesLocked();
             if (candidates.Count == 0)
             {
+                ClearStagedDrawLocked();
                 return null;
             }
 
-            bool suppressScenarioLearning = _temporarilyExcluded.Count > 0 || _drawAndExcludeMode;
-            string selected = _weightEngine.SelectNext(candidates, _random, _utcNowProvider(), suppressScenarioLearning);
+            string selected;
+            if (_stagedWinner != null &&
+                _stagedPostSnapshot != null &&
+                _stagedSessionId == finishedSessionId &&
+                candidates.Contains(_stagedWinner))
+            {
+                _weightEngine.ImportSnapshot(_stagedPostSnapshot);
+                _weightEngine.SetReducedWeightNames(_fontFilter != null ? _fontFilter.ReducedWeightNames : null);
+                _weightEngine.SyncRosterStudents(_names);
+                _weightEngine.UpdateRosterContext(_names.Count, _roster.Count);
+                selected = _stagedWinner;
+            }
+            else
+            {
+                bool suppressScenarioLearning = _temporarilyExcluded.Count > 0 || _drawAndExcludeMode;
+                selected = _weightEngine.SelectNext(candidates, _random, _utcNowProvider(), suppressScenarioLearning);
+            }
+
+            ClearStagedDrawLocked();
+
             if (selected != null)
             {
                 _currentName = selected;

@@ -20,6 +20,8 @@ public sealed class LeaderboardRowItem
     public string CountText { get; }
     public bool IsExcluded { get; }
     public double BarWidth { get; }
+    public double BarRatio { get; }
+    public double WavePhaseOffset { get; }
     public Visibility BarVisibility { get; }
     public Visibility MedalVisibility { get; }
     public Visibility PlainRankVisibility { get; }
@@ -35,6 +37,7 @@ public sealed class LeaderboardRowItem
         DrawCount = item.DrawCount;
         CountText = $"{item.DrawCount} 次";
         IsExcluded = item.IsExcluded;
+        WavePhaseOffset = (item.Rank - 1) * 0.65;
 
         bool hasMedal = item.DrawCount > 0 && item.Rank is >= 1 and <= 3;
         MedalVisibility = hasMedal ? Visibility.Visible : Visibility.Collapsed;
@@ -57,11 +60,13 @@ public sealed class LeaderboardRowItem
         if (item.DrawCount > 0 && maxDrawCount > 0)
         {
             double ratio = Math.Clamp((double)item.DrawCount / maxDrawCount, 0.0, 1.0);
+            BarRatio = ratio;
             BarWidth = Math.Max(6.0, Math.Round(MaxBarWidthDip * ratio, 1));
             BarVisibility = Visibility.Visible;
         }
         else
         {
+            BarRatio = 0.0;
             BarWidth = 0.0;
             BarVisibility = Visibility.Collapsed;
         }

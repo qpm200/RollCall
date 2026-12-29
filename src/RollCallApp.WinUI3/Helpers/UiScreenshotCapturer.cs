@@ -142,6 +142,95 @@ internal static class UiScreenshotCapturer
             titleWindow.Close();
             createdWindows.Remove(titleWindow);
 
+            // =====================================================================
+            // Android 16 Material 3 Expressive real WinUI 3 XAML captures (8 views)
+            // =====================================================================
+            stage = "md3_setup";
+            app.SetMonetSeed(Styling.MonetSeedPreset.PixelBlue);
+            app.SetUiStyle(Styling.AppUiStyle.Material3);
+            mainWindow.Activate();
+            mainWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_md3_main_light_compact";
+            mainWindow.SetMd3PreviewCompact("苏玉婷", showEmptyState: false);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_main_light_compact.png"));
+
+            stage = "capture_md3_main_light_dial_locked";
+            mainWindow.SetMd3PreviewDialLocked("张明明");
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_main_light_dial_locked.png"));
+
+            stage = "capture_md3_main_dark_dial_spinning";
+            app.SetMonetSeed(Styling.MonetSeedPreset.Sage);
+            mainWindow.SetMd3PreviewDialSpinning("苏玉婷");
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_md3_main_dark_dial_spinning.png"));
+
+            app.SetMonetSeed(Styling.MonetSeedPreset.PixelBlue);
+            mainWindow.SetMd3PreviewCompact("准备点名", showEmptyState: false);
+
+            stage = "create_md3_roster_window";
+            var md3RosterWindow = new RosterManagerWindow(mainWindow, sampleRoster, RosterPathResolver.GetExecutableDirectoryFilePath(), fileExists: true);
+            createdWindows.Add(md3RosterWindow);
+            md3RosterWindow.Activate();
+            md3RosterWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_md3_roster_light";
+            md3RosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, md3RosterWindow, md3RosterWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_roster_light.png"));
+
+            stage = "capture_md3_roster_dark";
+            md3RosterWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, md3RosterWindow, md3RosterWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_md3_roster_dark.png"));
+
+            md3RosterWindow.Close();
+            createdWindows.Remove(md3RosterWindow);
+
+            stage = "create_md3_leaderboard_window";
+            var md3LeaderboardWindow = new LeaderboardWindow(
+                mainWindow,
+                service.GetLeaderboard(),
+                service.TotalDrawCount,
+                onResetRequested: () => (service.GetLeaderboard(), service.TotalDrawCount));
+            createdWindows.Add(md3LeaderboardWindow);
+            md3LeaderboardWindow.Activate();
+            md3LeaderboardWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_md3_leaderboard_light";
+            md3LeaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, md3LeaderboardWindow, md3LeaderboardWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_leaderboard_light.png"));
+
+            stage = "capture_md3_leaderboard_dark";
+            md3LeaderboardWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, md3LeaderboardWindow, md3LeaderboardWindow.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_md3_leaderboard_dark.png"));
+
+            md3LeaderboardWindow.Close();
+            createdWindows.Remove(md3LeaderboardWindow);
+
+            stage = "create_md3_change_title_window";
+            var md3TitleWindow = new ChangeTitleWindow(mainWindow, AppSettings.DefaultWindowTitle);
+            createdWindows.Add(md3TitleWindow);
+            md3TitleWindow.Activate();
+            md3TitleWindow.EnsureActiveChromeForCapture();
+
+            stage = "capture_md3_change_title_light";
+            md3TitleWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, md3TitleWindow, md3TitleWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_change_title_light.png"));
+
+            md3TitleWindow.Close();
+            createdWindows.Remove(md3TitleWindow);
+
+            app.SetUiStyle(Styling.AppUiStyle.WinUI);
+
             // Create and activate InstallerWindow BEFORE closing MainWindow so the WinUI 3
             // message loop never sees zero open windows and shuts down prematurely.
             stage = "create_installer_window";
@@ -257,11 +346,15 @@ internal static class UiScreenshotCapturer
         app.SetTheme(theme);
         WindowHelper.ApplyTheme(window, rootGrid, theme);
 
-        Color backdropColor = theme == ElementTheme.Dark
-            ? Color.FromArgb(255, 32, 32, 32)
-            : Color.FromArgb(255, 243, 243, 243);
+        bool preserveExistingBackground = app.CurrentUiStyle == Styling.AppUiStyle.Material3 && rootGrid.Background is not null;
         Brush? previousBackground = rootGrid.Background;
-        rootGrid.Background = new SolidColorBrush(backdropColor);
+        if (!preserveExistingBackground)
+        {
+            Color backdropColor = theme == ElementTheme.Dark
+                ? Color.FromArgb(255, 32, 32, 32)
+                : Color.FromArgb(255, 243, 243, 243);
+            rootGrid.Background = new SolidColorBrush(backdropColor);
+        }
 
         try
         {
@@ -269,14 +362,17 @@ internal static class UiScreenshotCapturer
         }
         finally
         {
-            rootGrid.Background = previousBackground;
+            if (!preserveExistingBackground)
+            {
+                rootGrid.Background = previousBackground;
+            }
         }
     }
 
     private static async Task CaptureElementAsync(Window window, FrameworkElement rootElement, string filePath)
     {
         rootElement.UpdateLayout();
-        await Task.Delay(320);
+        await Task.Delay(240);
         rootElement.UpdateLayout();
 
         var renderTarget = new RenderTargetBitmap();

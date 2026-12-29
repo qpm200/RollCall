@@ -3,67 +3,190 @@
     x:Class="RollCallApp.WinUI3.ChangeTitleWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
     Title="修改标题">
 
     <Grid x:Name="RootGrid">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        <!-- Style 1: Windows 11 Fluent -->
+        <Grid x:Name="WinUiRootContainer">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-        <TitleBar
-            x:Name="AppTitleBar"
-            Grid.Row="0"
-            Title="修改标题">
-            <TitleBar.IconSource>
-                <FontIconSource Glyph="&#xE70F;" />
-            </TitleBar.IconSource>
-        </TitleBar>
+            <TitleBar
+                x:Name="AppTitleBar"
+                Grid.Row="0"
+                Title="修改标题">
+                <TitleBar.IconSource>
+                    <FontIconSource Glyph="&#xE70F;" />
+                </TitleBar.IconSource>
+            </TitleBar>
 
-        <StackPanel Grid.Row="1" Padding="24,8,24,18" Spacing="10">
-            <TextBox
-                x:Name="TitleTextBox"
-                Header="窗口标题"
-                PlaceholderText="请输入自定义窗口标题..."
-                KeyDown="OnTitleTextBoxKeyDown" />
+            <StackPanel Grid.Row="1" Padding="24,8,24,18" Spacing="10">
+                <TextBox
+                    x:Name="TitleTextBox"
+                    Header="窗口标题"
+                    PlaceholderText="请输入自定义窗口标题..."
+                    KeyDown="OnTitleTextBoxKeyDown" />
 
-            <Grid>
-                <TextBlock
-                    Text="修改后将同步显示在顶部标题栏和任务栏中"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    VerticalAlignment="Center" />
-                <HyperlinkButton
-                    Content="恢复默认"
-                    Padding="4,2"
-                    FontSize="12"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Click="OnResetDefaultClick" />
-            </Grid>
-        </StackPanel>
+                <Grid>
+                    <TextBlock
+                        Text="修改后将同步显示在顶部标题栏和任务栏中"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center" />
+                    <HyperlinkButton
+                        Content="恢复默认"
+                        Padding="4,2"
+                        FontSize="12"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Click="OnResetDefaultClick" />
+                </Grid>
+            </StackPanel>
 
-        <!-- Native ContentDialog-style footer strip -->
-        <Border Grid.Row="2" Style="{StaticResource DialogFooterStyle}" Padding="24,16">
-            <Grid ColumnSpacing="8">
+            <!-- Native ContentDialog-style footer strip -->
+            <Border Grid.Row="2" Style="{StaticResource DialogFooterStyle}" Padding="24,16">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button
+                        Grid.Column="0"
+                        Content="确定"
+                        HorizontalAlignment="Stretch"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        Click="OnConfirmClick" />
+                    <Button
+                        Grid.Column="1"
+                        Content="取消"
+                        HorizontalAlignment="Stretch"
+                        Click="OnCancelClick" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Style 2: Android 16 Material 3 Expressive -->
+        <Grid x:Name="Md3RootContainer" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid
+                x:Name="Md3TopBar"
+                Grid.Row="0"
+                Height="50"
+                Padding="18,10,10,4"
+                Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Button
-                    Grid.Column="0"
-                    Content="确定"
-                    HorizontalAlignment="Stretch"
-                    Style="{ThemeResource AccentButtonStyle}"
-                    Click="OnConfirmClick" />
-                <Button
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Grid Width="32" Height="32">
+                        <md3:Md3ShapeHost x:Name="Md3HeaderShape" Width="32" Height="32" RadiusRatio="0.44" />
+                        <FontIcon x:Name="Md3HeaderIcon" Glyph="&#xE70F;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock
+                        x:Name="Md3TopTitle"
+                        Text="修改标题"
+                        FontFamily="{StaticResource DisplayFontFamily}"
+                        FontSize="17"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                </StackPanel>
+
+                <md3:Md3RippleButton
+                    x:Name="Md3CloseBtn"
                     Grid.Column="1"
-                    Content="取消"
-                    HorizontalAlignment="Stretch"
-                    Click="OnCancelClick" />
+                    Width="32"
+                    Height="32"
+                    RestingCornerRadius="16"
+                    PressedCornerRadius="10"
+                    ToolTipService.ToolTip="取消 (Esc)">
+                    <md3:Md3RippleButton.ButtonContent>
+                        <FontIcon x:Name="Md3CloseIcon" Glyph="&#xE8BB;" FontSize="11.5" />
+                    </md3:Md3RippleButton.ButtonContent>
+                </md3:Md3RippleButton>
             </Grid>
-        </Border>
+
+            <StackPanel Grid.Row="1" Padding="20,8,20,10" Spacing="10">
+                <TextBlock
+                    x:Name="Md3FieldLabel"
+                    Text="窗口标题"
+                    FontSize="12"
+                    FontWeight="Medium" />
+
+                <Border
+                    x:Name="Md3InputCard"
+                    CornerRadius="16"
+                    Padding="10,4">
+                    <TextBox
+                        x:Name="Md3TitleTextBox"
+                        BorderThickness="0"
+                        Background="Transparent"
+                        PlaceholderText="请输入自定义窗口标题..."
+                        FontSize="14.5"
+                        KeyDown="OnTitleTextBoxKeyDown" />
+                </Border>
+
+                <Grid>
+                    <TextBlock
+                        x:Name="Md3HintLabel"
+                        Text="将同步显示在顶部标题栏与任务栏中"
+                        FontSize="11.5"
+                        VerticalAlignment="Center" />
+                    <md3:Md3RippleButton
+                        x:Name="Md3ResetDefaultBtn"
+                        Height="28"
+                        RestingCornerRadius="14"
+                        PressedCornerRadius="9"
+                        ButtonPadding="12,0,12,0"
+                        HorizontalAlignment="Right">
+                        <md3:Md3RippleButton.ButtonContent>
+                            <TextBlock x:Name="Md3ResetDefaultText" Text="恢复默认" FontSize="12" FontWeight="Medium" />
+                        </md3:Md3RippleButton.ButtonContent>
+                    </md3:Md3RippleButton>
+                </Grid>
+            </StackPanel>
+
+            <StackPanel
+                Grid.Row="2"
+                Orientation="Horizontal"
+                Spacing="8"
+                HorizontalAlignment="Right"
+                Padding="20,6,20,18">
+                <md3:Md3RippleButton
+                    x:Name="Md3CancelBtn"
+                    Height="40"
+                    MinWidth="84"
+                    RestingCornerRadius="20"
+                    PressedCornerRadius="12"
+                    ButtonPadding="18,0,18,0">
+                    <md3:Md3RippleButton.ButtonContent>
+                        <TextBlock x:Name="Md3CancelText" Text="取消" FontSize="13.5" FontWeight="Medium" />
+                    </md3:Md3RippleButton.ButtonContent>
+                </md3:Md3RippleButton>
+
+                <md3:Md3RippleButton
+                    x:Name="Md3ConfirmBtn"
+                    Height="40"
+                    MinWidth="96"
+                    RestingCornerRadius="20"
+                    PressedCornerRadius="12"
+                    ButtonPadding="20,0,20,0">
+                    <md3:Md3RippleButton.ButtonContent>
+                        <TextBlock x:Name="Md3ConfirmText" Text="确定" FontSize="13.5" FontWeight="SemiBold" />
+                    </md3:Md3RippleButton.ButtonContent>
+                </md3:Md3RippleButton>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
