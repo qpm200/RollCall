@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
         _boundsAnimator = new WindowBoundsAnimator(this);
         TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
 
-        Md3IdleShapeHost.SetStaticShape(MaterialShapes.IdleBadgeCycle[0]);
+        Md3IdleShapeHost.SetStaticShape(MaterialShapes.InteractiveBadgeCycle[0]);
         Md3IdleShapeHost.AmbientSpinRadPerSec = 0.22;
         Md3EmptyShapeHost.SetStaticShape(MaterialShapeKind.Cookie7Sided);
 
@@ -60,8 +60,8 @@ public sealed partial class MainWindow : Window
 
     private void OnMd3IdleBadgeTapped(object sender, TappedRoutedEventArgs e)
     {
-        _md3IdleBadgeIndex = (_md3IdleBadgeIndex + 1) % MaterialShapes.IdleBadgeCycle.Length;
-        Md3IdleShapeHost.MorphToShape(MaterialShapes.IdleBadgeCycle[_md3IdleBadgeIndex], animate: UiMotion.IsEnabled);
+        _md3IdleBadgeIndex = (_md3IdleBadgeIndex + 1) % MaterialShapes.InteractiveBadgeCycle.Length;
+        Md3IdleShapeHost.MorphToShape(MaterialShapes.InteractiveBadgeCycle[_md3IdleBadgeIndex], animate: UiMotion.IsEnabled);
         e.Handled = true;
     }
 
