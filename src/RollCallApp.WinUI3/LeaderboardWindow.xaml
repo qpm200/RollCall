@@ -514,8 +514,8 @@
                 <Grid
                     x:Name="LgTopBar"
                     Grid.Row="0"
-                    Height="52"
-                    Padding="20,10,14,4"
+                    Height="56"
+                    Padding="22,14,18,4"
                     Background="Transparent">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />

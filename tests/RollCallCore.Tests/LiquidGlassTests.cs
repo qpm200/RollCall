@@ -218,8 +218,9 @@ public class LiquidGlassTests
         Assert.True(layouts[0].DimOverlayAlpha > 0.05);
         Assert.Equal(Math.PI * 0.5, layouts[0].ChevronTurnRad, precision: 4);
 
-        // Child unfolds horizontally by 1.12x and stays clamped within viewport
+        // Child unfolds horizontally by 1.12x, stays clamped within viewport, and NEVER overlaps parent card
         Assert.Equal(Math.Round(180.0 * 1.12), layouts[1].Rect.Width, precision: 1);
+        Assert.False(layouts[0].Rect.Intersects(layouts[1].Rect), "Cascading submenu must not overlap receding parent menu");
         Assert.True(layouts[1].Rect.X >= 12.0 - 0.5);
         Assert.True(layouts[1].Rect.Right <= 468.0 - 12.0 + 0.5);
         Assert.True(layouts[1].Rect.Y >= 12.0 - 0.5);

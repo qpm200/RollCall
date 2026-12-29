@@ -249,7 +249,10 @@ public sealed class LiquidGlassMenuPhysics
 
         var layouts = new ComputedMenuCardLayout[_stack.Count];
 
-        // Root card drops directly below [⋮] right-aligned with the marble
+        // Root card drops directly below [⋮] right-aligned with the marble.
+        // When a cascading submenu opens in a compact viewport, smoothly glide the receding
+        // parent rightward proportional to rootDepth so parent and child sit cleanly side-by-side
+        // with a crisp 10dp air gap and zero overlap.
         LiquidGlassMenuCardState root = _stack[0];
         double rootOpen = LiquidGlassSpring.Clamp01(root.OpenSpring.Value);
         double rootDepth = Math.Max(0.0, root.DepthSpring.Value);
@@ -267,6 +270,21 @@ public sealed class LiquidGlassMenuPhysics
         double rootScaledH = rootH * rootScale;
         double rootRectX = rootX + (rootW - rootScaledW) * 0.5;
         double rootRectY = rootY + (rootH - rootScaledH) * 0.5;
+
+        const double cascadeGap = 10.0;
+        if (_stack.Count > 1)
+        {
+            LiquidGlassMenuCardState topChild = _stack[1];
+            double childOpen = LiquidGlassSpring.Clamp01(topChild.OpenSpring.Value);
+            double childUnfoldW = Math.Round(topChild.BaseWidthDip * LiquidGlassSpring.Lerp(0.92, ChildUnfoldWidthMultiplier, childOpen));
+            if (rootRectX - childUnfoldW - cascadeGap < margin)
+            {
+                double pairW = childUnfoldW + cascadeGap + rootScaledW;
+                double targetPairLeft = Math.Max(margin, (viewportWidth - pairW) * 0.5);
+                double targetRootRectX = Math.Min(viewportWidth - margin - rootScaledW, targetPairLeft + childUnfoldW + cascadeGap);
+                rootRectX = LiquidGlassSpring.Lerp(rootRectX, targetRootRectX, Math.Min(1.0, rootDepth));
+            }
+        }
 
         double rootDim = Math.Min(0.24, rootDepth * 0.14);
         double rootChevronRad = Math.Min(1.0, rootDepth) * ChevronOpenRadians;
@@ -293,8 +311,8 @@ public sealed class LiquidGlassMenuPhysics
             double h = card.ComputeHeightDip();
 
             GlassRoundedRect parentRect = layouts[i - 1].Rect;
-            double preferredLeftX = parentRect.X - w - 8.0;
-            double preferredRightX = parentRect.Right + 8.0;
+            double preferredLeftX = parentRect.X - w - cascadeGap;
+            double preferredRightX = parentRect.Right + cascadeGap;
             double x = preferredLeftX >= margin
                 ? preferredLeftX
                 : (preferredRightX + w <= viewportWidth - margin ? preferredRightX : ClampToViewport(preferredLeftX, w, viewportWidth, margin));

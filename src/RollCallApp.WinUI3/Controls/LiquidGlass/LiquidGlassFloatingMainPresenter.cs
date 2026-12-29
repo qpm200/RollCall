@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
@@ -1076,9 +1077,30 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 DrawFloatingIslandsScene(mds, sender, backdrop, frame, dpi, ultra);
             }
 
+            // Gently frost the elevated menu backdrop into the idle _lensCompositeTarget so cascading
+            // menu rows stay effortlessly crisp while curved 18dp glass bevels refract underlying hues.
+            ICanvasImage menuSource = _menuBackdropTarget;
+            if (_lensCompositeTarget is not null)
+            {
+                using (CanvasDrawingSession bds = _lensCompositeTarget.CreateDrawingSession())
+                {
+                    bds.Clear(Colors.Transparent);
+                    using var softBlur = new GaussianBlurEffect
+                    {
+                        Source = _menuBackdropTarget,
+                        BlurAmount = 5.5f,
+                        BorderMode = EffectBorderMode.Hard,
+                        Optimization = EffectOptimization.Speed
+                    };
+                    bds.DrawImage(softBlur);
+                }
+
+                menuSource = _lensCompositeTarget;
+            }
+
             // Copy rendered islands directly to screen (or keep gaps transparent on live desktop)
             DrawFloatingIslandsScene(ds, sender, backdrop, frame, dpi, ultra);
-            DrawCascadingMenu(ds, sender, _menuBackdropTarget, frame, w, h, dpi, ultra);
+            DrawCascadingMenu(ds, sender, menuSource, frame, w, h, dpi, ultra);
         }
         else
         {
@@ -1364,6 +1386,10 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             using (CanvasDrawingSession lds = _lensCompositeTarget.CreateDrawingSession())
             {
                 lds.Clear(Colors.Transparent);
+                if (backdrop is not null)
+                {
+                    lds.DrawImage(backdrop);
+                }
 
                 // Seed the droplet's optical source with the refracted hero glass surface
                 _renderer.DrawGlassElement(lds, creator, backdrop, frame.HeroPill, heroSpec, dpi, _isDark);

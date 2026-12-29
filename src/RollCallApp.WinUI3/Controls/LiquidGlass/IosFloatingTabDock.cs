@@ -377,16 +377,16 @@ public sealed class IosFloatingTabDock : Grid
             ? LiquidGlassMaterialSpec.CreatePressedLens(_isDark, lift)
             : new LiquidGlassMaterialSpec(
                 Mode: LiquidGlassOpticsMode.RaisedTransparentLens,
-                BevelDip: 5.5,
-                RefractionDip: -4.2,
-                DispersionDip: 5.4,
-                Saturation: _isDark ? 1.32 : 1.22,
+                BevelDip: 5.0,
+                RefractionDip: -3.0,
+                DispersionDip: 2.6,
+                Saturation: _isDark ? 1.22 : 1.16,
                 RimFocus: 0.78,
                 TintR: 1.0,
                 TintG: 1.0,
                 TintB: 1.0,
-                TintA: _isDark ? 0.14 : 0.24,
-                RimEdgeFrostStrength: 0.55,
+                TintA: _isDark ? 0.18 : 0.30,
+                RimEdgeFrostStrength: 0.45,
                 DarkHairlineStrength: _isDark ? 0.22 : 0.14,
                 SpecularStrength: _isDark ? 0.40 : 0.46,
                 GlowIntensity: _pointerOver ? 0.16 : 0.0);

@@ -34,13 +34,13 @@ public readonly record struct LiquidGlassMaterialSpec(
         BevelDip: liveRefraction ? 20.0 : 12.0,
         RefractionDip: liveRefraction ? 58.0 : 14.0,
         DispersionDip: liveRefraction ? 4.4 : 1.2,
-        Saturation: liveRefraction ? (isDark ? 2.65 : 2.12) : (isDark ? 1.35 : 1.18),
+        Saturation: liveRefraction ? (isDark ? 1.72 : 1.55) : (isDark ? 1.32 : 1.16),
         RimFocus: 0.72,
         TintR: isDark ? 26.0 / 255.0 : 1.0,
         TintG: isDark ? 30.0 / 255.0 : 1.0,
         TintB: isDark ? 44.0 / 255.0 : 1.0,
-        TintA: isDark ? (liveRefraction ? 0.16 : 0.24) : (liveRefraction ? 0.11 : 0.24),
-        RimEdgeFrostStrength: liveRefraction ? 0.45 : 0.18,
+        TintA: isDark ? (liveRefraction ? 0.18 : 0.24) : (liveRefraction ? 0.15 : 0.24),
+        RimEdgeFrostStrength: liveRefraction ? 0.42 : 0.18,
         DarkHairlineStrength: isDark ? 0.34 : 0.22,
         SpecularStrength: isDark ? 0.36 : 0.42,
         GlowIntensity: 0.0);
@@ -59,40 +59,40 @@ public readonly record struct LiquidGlassMaterialSpec(
         double r = tintR >= 0.0 ? tintR : (isDark ? 26.0 / 255.0 : 1.0);
         double g = tintG >= 0.0 ? tintG : (isDark ? 30.0 / 255.0 : 1.0);
         double b = tintB >= 0.0 ? tintB : (isDark ? 44.0 / 255.0 : 1.0);
-        double a = tintA >= 0.0 ? tintA : (isDark ? (liveRefraction ? 0.16 : 0.24) : (liveRefraction ? 0.11 : 0.24));
+        double a = tintA >= 0.0 ? tintA : (isDark ? (liveRefraction ? 0.18 : 0.24) : (liveRefraction ? 0.15 : 0.24));
 
         return new LiquidGlassMaterialSpec(
             Mode: LiquidGlassOpticsMode.CircularBevelPane,
             BevelDip: liveRefraction ? bevelDip : Math.Min(bevelDip, 10.0),
             RefractionDip: liveRefraction ? refractionDip : 12.0,
             DispersionDip: liveRefraction ? dispersionDip : 0.8,
-            Saturation: liveRefraction ? (isDark ? 2.65 : 2.12) : (isDark ? 1.32 : 1.16),
+            Saturation: liveRefraction ? (isDark ? 1.72 : 1.55) : (isDark ? 1.32 : 1.16),
             RimFocus: 0.68,
             TintR: r,
             TintG: g,
             TintB: b,
             TintA: a,
-            RimEdgeFrostStrength: liveRefraction ? 0.42 : 0.16,
+            RimEdgeFrostStrength: liveRefraction ? 0.40 : 0.16,
             DarkHairlineStrength: isDark ? 0.34 : 0.22,
             SpecularStrength: isDark ? 0.36 : 0.42,
             GlowIntensity: 0.0);
     }
 
     /// <summary>
-    /// Pure transparent LensContent convex water droplet (zero milky tint, outward -6.2dp bevel, 8.2dp lip RGB dispersion).
+    /// Pure transparent LensContent convex water droplet (zero milky tint, outward -6.2dp bevel, 6.0dp lip RGB dispersion).
     /// </summary>
     public static LiquidGlassMaterialSpec CreateSpotlightDroplet(bool isDark) => new(
         Mode: LiquidGlassOpticsMode.RaisedTransparentLens,
-        BevelDip: 7.5,
+        BevelDip: 8.0,
         RefractionDip: -6.2,
-        DispersionDip: 8.2,
-        Saturation: isDark ? 1.35 : 1.25,
+        DispersionDip: 6.0,
+        Saturation: isDark ? 1.28 : 1.20,
         RimFocus: 0.85,
         TintR: 1.0,
         TintG: 1.0,
         TintB: 1.0,
         TintA: 0.0,
-        RimEdgeFrostStrength: 0.85,
+        RimEdgeFrostStrength: 0.78,
         DarkHairlineStrength: isDark ? 0.26 : 0.16,
         SpecularStrength: isDark ? 0.44 : 0.48,
         GlowIntensity: 0.0);
@@ -107,14 +107,14 @@ public readonly record struct LiquidGlassMaterialSpec(
             Mode: LiquidGlassOpticsMode.RaisedTransparentLens,
             BevelDip: 6.2,
             RefractionDip: -5.6 * clampedLift,
-            DispersionDip: 7.8 * clampedLift,
-            Saturation: isDark ? 1.28 : 1.18,
+            DispersionDip: 5.6 * clampedLift,
+            Saturation: isDark ? 1.25 : 1.18,
             RimFocus: 0.82,
             TintR: 1.0,
             TintG: 1.0,
             TintB: 1.0,
             TintA: 0.0,
-            RimEdgeFrostStrength: 0.78 * clampedLift,
+            RimEdgeFrostStrength: 0.72 * clampedLift,
             DarkHairlineStrength: isDark ? 0.24 : 0.15,
             SpecularStrength: isDark ? 0.42 : 0.46,
             GlowIntensity: 0.24 * clampedLift);
@@ -123,15 +123,15 @@ public readonly record struct LiquidGlassMaterialSpec(
     public static LiquidGlassMaterialSpec CreateMenuCard(bool isDark, bool liveRefraction, double alpha = 1.0) => new(
         Mode: LiquidGlassOpticsMode.CircularBevelPane,
         BevelDip: liveRefraction ? 18.0 : 10.0,
-        RefractionDip: (liveRefraction ? 44.0 : 12.0) * LiquidGlassSpring.Clamp01(alpha),
-        DispersionDip: (liveRefraction ? 3.4 : 0.8) * LiquidGlassSpring.Clamp01(alpha),
-        Saturation: liveRefraction ? (isDark ? 2.25 : 2.0) : 1.2,
+        RefractionDip: (liveRefraction ? 42.0 : 12.0) * LiquidGlassSpring.Clamp01(alpha),
+        DispersionDip: (liveRefraction ? 3.0 : 0.8) * LiquidGlassSpring.Clamp01(alpha),
+        Saturation: liveRefraction ? (isDark ? 1.45 : 1.38) : 1.18,
         RimFocus: 0.70,
-        TintR: isDark ? 22.0 / 255.0 : 1.0,
-        TintG: isDark ? 25.0 / 255.0 : 1.0,
-        TintB: isDark ? 36.0 / 255.0 : 1.0,
-        TintA: isDark ? 0.42 : 0.56,
-        RimEdgeFrostStrength: 0.35,
+        TintR: isDark ? 24.0 / 255.0 : 1.0,
+        TintG: isDark ? 28.0 / 255.0 : 1.0,
+        TintB: isDark ? 40.0 / 255.0 : 1.0,
+        TintA: isDark ? 0.62 : 0.72,
+        RimEdgeFrostStrength: 0.34,
         DarkHairlineStrength: isDark ? 0.36 : 0.22,
         SpecularStrength: isDark ? 0.34 : 0.38,
         GlowIntensity: 0.0);
@@ -140,14 +140,14 @@ public readonly record struct LiquidGlassMaterialSpec(
         Mode: LiquidGlassOpticsMode.CircularBevelPane,
         BevelDip: liveRefraction ? 20.0 : 12.0,
         RefractionDip: liveRefraction ? 52.0 : 14.0,
-        DispersionDip: liveRefraction ? 3.8 : 0.9,
-        Saturation: liveRefraction ? (isDark ? 2.35 : 2.15) : 1.2,
+        DispersionDip: liveRefraction ? 3.6 : 0.9,
+        Saturation: liveRefraction ? (isDark ? 1.55 : 1.48) : 1.18,
         RimFocus: 0.65,
         TintR: isDark ? 20.0 / 255.0 : 1.0,
         TintG: isDark ? 23.0 / 255.0 : 1.0,
         TintB: isDark ? 34.0 / 255.0 : 1.0,
-        TintA: isDark ? 0.48 : 0.58,
-        RimEdgeFrostStrength: 0.34,
+        TintA: isDark ? 0.56 : 0.64,
+        RimEdgeFrostStrength: 0.32,
         DarkHairlineStrength: isDark ? 0.38 : 0.22,
         SpecularStrength: isDark ? 0.32 : 0.38,
         GlowIntensity: 0.0);

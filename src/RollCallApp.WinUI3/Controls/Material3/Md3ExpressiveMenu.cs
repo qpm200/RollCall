@@ -200,7 +200,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
 
         var wrap = new Grid
         {
-            ColumnSpacing = 8,
+            ColumnSpacing = 6,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 40, 0, 0)
@@ -214,8 +214,8 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             BorderThickness = new Thickness(1),
             BorderBrush = brushes.OutlineVariant,
             Background = brushes.SurfaceHigh,
-            Padding = new Thickness(6),
-            Width = 158,
+            Padding = new Thickness(5),
+            Width = 136,
             Margin = new Thickness(0, 124, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
             Child = BuildSubmenuStack(openSubmenuKey, brushes)
@@ -227,7 +227,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             BorderBrush = brushes.OutlineVariant,
             Background = brushes.SurfaceHigh,
             Padding = new Thickness(6),
-            Width = 186,
+            Width = 202,
             VerticalAlignment = VerticalAlignment.Top,
             Child = BuildCompactPreviewRootStack(brushes, openSubmenuKey)
         };
@@ -539,6 +539,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         {
             Height = 36,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            ButtonHorizontalContentAlignment = HorizontalAlignment.Stretch,
             RestingCornerRadius = 14,
             PressedCornerRadius = 10,
             ButtonPadding = new Thickness(10, 0, 10, 0),
@@ -611,6 +612,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         {
             Height = 36,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            ButtonHorizontalContentAlignment = HorizontalAlignment.Stretch,
             RestingCornerRadius = 14,
             PressedCornerRadius = 10,
             ButtonPadding = new Thickness(10, 0, 8, 0),
@@ -631,7 +633,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         double offsetY,
         bool forceHighlighted = false)
     {
-        var grid = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var grid = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Stretch };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -681,9 +683,10 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         {
             Height = 36,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            ButtonHorizontalContentAlignment = HorizontalAlignment.Stretch,
             RestingCornerRadius = 14,
             PressedCornerRadius = 10,
-            ButtonPadding = new Thickness(10, 0, 8, 0),
+            ButtonPadding = new Thickness(9, 0, 7, 0),
             ButtonContent = grid
         };
         btn.ApplyColors(
@@ -758,6 +761,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         {
             Height = 36,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            ButtonHorizontalContentAlignment = HorizontalAlignment.Stretch,
             RestingCornerRadius = 14,
             PressedCornerRadius = 10,
             ButtonPadding = new Thickness(10, 0, 10, 0),

@@ -128,10 +128,19 @@ D2D_PS_ENTRY(main)
     float2 baseOffsetPx = shiftDip * dpiScale;
     float2 dispOffsetPx = partDip * dpiScale;
 
+    // Use explicit D2DGetInputCoordinate(0) + D2DSampleInput instead of D2DSampleInputAtOffset:
+    // Windows SDK d2d1effecthelpers.hlsli defines D2DSampleInputAtOffset(n, off) without parentheses
+    // around `off`, so compound expressions like `baseOffsetPx + dispOffsetPx` suffer operator-precedence
+    // corruption (treating baseOffsetPx as raw normalized UV instead of pixels).
+    float4 coord0 = D2DGetInputCoordinate(0);
+    float2 uvG = coord0.xy + baseOffsetPx * coord0.zw;
+    float2 uvR = coord0.xy + (baseOffsetPx + dispOffsetPx) * coord0.zw;
+    float2 uvB = coord0.xy + (baseOffsetPx - dispOffsetPx) * coord0.zw;
+
     // Sample unconditionally outside varying control flow to keep D2D1 mipmap gradients clean (zero fxc X4121 warnings)
-    float4 sampG = D2DSampleInputAtOffset(0, baseOffsetPx);
-    float4 sampR = D2DSampleInputAtOffset(0, baseOffsetPx + dispOffsetPx);
-    float4 sampB = D2DSampleInputAtOffset(0, baseOffsetPx - dispOffsetPx);
+    float4 sampG = D2DSampleInput(0, uvG);
+    float4 sampR = D2DSampleInput(0, uvR);
+    float4 sampB = D2DSampleInput(0, uvB);
     float3 refractedRgb = float3(
         Unpremultiply(sampR).r,
         Unpremultiply(sampG).g,

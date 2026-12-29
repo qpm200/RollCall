@@ -58,6 +58,12 @@ public sealed class Md3RippleButton : UserControl
         set => _presenter.Margin = value;
     }
 
+    public HorizontalAlignment ButtonHorizontalContentAlignment
+    {
+        get => _presenter.HorizontalAlignment;
+        set => _presenter.HorizontalAlignment = value;
+    }
+
     public Brush? SurfaceFill
     {
         get => _enabledBackground ?? _chrome.Background;
