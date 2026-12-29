@@ -71,9 +71,9 @@ if (-not $includeUm) {
 $fxlibPath = [System.IO.Path]::ChangeExtension($OutputBin, '.fxlib')
 
 # Pass 1: Compile D2D1 export shader function library
-& $fxcPath $inFile /nologo /T lib_4_0_ps_only /D D2D_FUNCTION /D D2D_ENTRY=main /Fl $fxlibPath /I $includeUm
+& $fxcPath $inFile /nologo /T lib_4_0 /D D2D_FUNCTION /D D2D_ENTRY=main /Fl $fxlibPath /I $includeUm
 if ($LASTEXITCODE -ne 0) {
-    throw "fxc pass 1 (lib_4_0_ps_only) failed with exit code $LASTEXITCODE."
+    throw "fxc pass 1 (lib_4_0) failed with exit code $LASTEXITCODE."
 }
 
 # Pass 2: Compile full ps_4_0 shader and embed the linked export library in private data
