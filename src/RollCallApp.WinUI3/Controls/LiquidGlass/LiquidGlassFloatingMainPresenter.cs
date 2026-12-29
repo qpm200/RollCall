@@ -242,7 +242,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         InvalidateCanvas();
     }
 
-    public void SyncUiState(RollCallUiState state, bool syncDisplay)
+    internal void SyncUiState(RollCallUiState state, bool syncDisplay)
     {
         if (syncDisplay)
         {
