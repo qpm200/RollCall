@@ -5,7 +5,7 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
-using Microsoft.Graphics.DirectX;
+using Windows.Graphics.DirectX;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using Windows.Foundation;

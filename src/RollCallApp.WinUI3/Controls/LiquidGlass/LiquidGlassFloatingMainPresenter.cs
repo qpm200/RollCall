@@ -399,7 +399,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _canvas.RemoveFromVisualTree();
     }
 
-#if INCLUDE_CI_TOOLS
     public void SetPreviewWallpaper(bool enabled)
     {
         _showPreviewWallpaper = enabled;
@@ -411,6 +410,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         InvalidateCanvas();
     }
 
+#if INCLUDE_CI_TOOLS
     public void SnapPreviewIdle(string displayName, bool isDark, bool autoExclude = false, bool pinned = true)
     {
         _isDark = isDark;
@@ -653,7 +653,9 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
             _hostWindow is not null)
         {
-            double dist = Math.Hypot(pt.X - _pressOrigin.X, pt.Y - _pressOrigin.Y);
+            double dx = pt.X - _pressOrigin.X;
+            double dy = pt.Y - _pressOrigin.Y;
+            double dist = Math.Sqrt(dx * dx + dy * dy);
             if (dist >= 4.0)
             {
                 _heroDragMoved = true;

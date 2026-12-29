@@ -20,7 +20,9 @@ public sealed partial class MainWindow : Window
     private AppUiStyle _activeUiStyle = AppUiStyle.WinUI;
     private Md3ThemeBrushes? _md3Brushes;
     private Md3ExpressiveMenu? _md3Menu;
+#if INCLUDE_CI_TOOLS
     private FrameworkElement? _md3PreviewMenuOverlay;
+#endif
     private bool _isMd3DialExpanded;
     private int _md3IdleBadgeIndex;
 
