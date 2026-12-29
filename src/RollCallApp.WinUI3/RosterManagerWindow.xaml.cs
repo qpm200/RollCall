@@ -216,6 +216,7 @@ public sealed partial class RosterManagerWindow : Window
         Md3ExcludedCountText.Foreground = brushes.Error;
 
         Md3SearchHost.Background = brushes.SurfaceHighest;
+        Md3SearchHost.BorderBrush = Md3SearchBox.FocusState != FocusState.Unfocused ? brushes.Primary : s_transparentBrush;
         Md3SearchIcon.Foreground = brushes.OnSurfaceVariant;
         Md3SearchBox.Foreground = brushes.OnSurface;
         Md3ChipAll.ApplyTheme(brushes);
@@ -223,6 +224,7 @@ public sealed partial class RosterManagerWindow : Window
 
         Md3ListCard.Background = brushes.SurfaceContainer;
         Md3AddBar.Background = brushes.SurfaceHigh;
+        Md3AddBar.BorderBrush = Md3AddStudentTextBox.FocusState != FocusState.Unfocused ? brushes.Primary : s_transparentBrush;
         Md3AddStudentTextBox.Foreground = brushes.OnSurface;
         Md3AddStudentBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover);
         Md3AddStudentText.Foreground = brushes.OnSecondaryContainer;
@@ -307,6 +309,32 @@ public sealed partial class RosterManagerWindow : Window
         SearchBox.Text = Md3SearchBox.Text;
         _suppressFilterSync = false;
         ApplyFilter();
+    }
+
+    private void OnMd3SearchGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (_md3Brushes is not null)
+        {
+            Md3SearchHost.BorderBrush = _md3Brushes.Primary;
+        }
+    }
+
+    private void OnMd3SearchLostFocus(object sender, RoutedEventArgs e)
+    {
+        Md3SearchHost.BorderBrush = s_transparentBrush;
+    }
+
+    private void OnMd3AddGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (_md3Brushes is not null)
+        {
+            Md3AddBar.BorderBrush = _md3Brushes.Primary;
+        }
+    }
+
+    private void OnMd3AddLostFocus(object sender, RoutedEventArgs e)
+    {
+        Md3AddBar.BorderBrush = s_transparentBrush;
     }
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)

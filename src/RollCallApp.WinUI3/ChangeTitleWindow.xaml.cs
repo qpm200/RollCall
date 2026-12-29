@@ -18,6 +18,7 @@ public sealed partial class ChangeTitleWindow : Window
     private readonly string _defaultTitle;
     private readonly TaskCompletionSource<string?> _tcs = new();
     private AppUiStyle _activeStyle = AppUiStyle.WinUI;
+    private Md3ThemeBrushes? _md3Brushes;
     private bool _resultSet;
 
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
@@ -104,6 +105,7 @@ public sealed partial class ChangeTitleWindow : Window
         var app = (App)Application.Current;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
         Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
+        _md3Brushes = brushes;
 
         Md3RootContainer.Background = brushes.SurfaceLow;
         RootGrid.Background = IsMaterial3Style ? brushes.SurfaceLow : null;
@@ -116,6 +118,7 @@ public sealed partial class ChangeTitleWindow : Window
 
         Md3FieldLabel.Foreground = brushes.OnSurfaceVariant;
         Md3InputCard.Background = brushes.SurfaceContainer;
+        Md3InputCard.BorderBrush = Md3TitleTextBox.FocusState != FocusState.Unfocused ? brushes.Primary : s_transparentBrush;
         Md3TitleTextBox.Foreground = brushes.OnSurface;
         Md3HintLabel.Foreground = brushes.OnSurfaceVariant;
 
@@ -127,6 +130,19 @@ public sealed partial class ChangeTitleWindow : Window
 
         Md3ConfirmBtn.ApplyColors(brushes.Primary, brushes.OnPrimary, brushes.SubtleHover);
         Md3ConfirmText.Foreground = brushes.OnPrimary;
+    }
+
+    private void OnMd3TitleGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (_md3Brushes is not null)
+        {
+            Md3InputCard.BorderBrush = _md3Brushes.Primary;
+        }
+    }
+
+    private void OnMd3TitleLostFocus(object sender, RoutedEventArgs e)
+    {
+        Md3InputCard.BorderBrush = s_transparentBrush;
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)

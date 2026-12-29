@@ -190,7 +190,7 @@ public sealed class Md3ClockDialPresenter : UserControl
     {
         if (_physics.Layout is null)
         {
-            DualRingDialLayout fallback = DualRingDialLayout.Build([winnerName], winnerName);
+            DualRingDialLayout fallback = DualRingDialLayout.Build(new[] { winnerName }, winnerName);
             PopulateStaticCharacterNodes(fallback);
             _physics.StartSpinning(fallback);
         }

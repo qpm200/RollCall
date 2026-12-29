@@ -159,7 +159,7 @@ public sealed class Md3ConnectedButtonRow : UserControl
     {
         _brushes = brushes;
         UpdatePrimaryAppearance();
-        _strikeBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover);
+        _strikeBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover, brushes.SurfaceContainer);
         _strikeText.Foreground = brushes.OnSecondaryContainer;
         _resetBtn.ApplyTheme(brushes);
     }
@@ -207,20 +207,20 @@ public sealed class Md3ConnectedButtonRow : UserControl
         switch (_visualState)
         {
             case Md3PrimaryActionVisual.Stop:
-                _primaryBtn.ApplyColors(_brushes.PrimaryContainer, _brushes.OnPrimaryContainer, _brushes.SubtleHover);
+                _primaryBtn.ApplyColors(_brushes.PrimaryContainer, _brushes.OnPrimaryContainer, _brushes.SubtleHover, _brushes.SurfaceContainer);
                 _primaryIcon.Foreground = _brushes.OnPrimaryContainer;
                 _primaryText.Foreground = _brushes.OnPrimaryContainer;
                 break;
 
             case Md3PrimaryActionVisual.Skip:
             case Md3PrimaryActionVisual.Done:
-                _primaryBtn.ApplyColors(_brushes.SurfaceHighest, _brushes.OnSurface, _brushes.SubtleHover);
+                _primaryBtn.ApplyColors(_brushes.SurfaceHighest, _brushes.OnSurface, _brushes.SubtleHover, _brushes.SurfaceContainer);
                 _primaryIcon.Foreground = _brushes.OnSurface;
                 _primaryText.Foreground = _brushes.OnSurface;
                 break;
 
             default:
-                _primaryBtn.ApplyColors(_brushes.Primary, _brushes.OnPrimary, _brushes.SubtleHover);
+                _primaryBtn.ApplyColors(_brushes.Primary, _brushes.OnPrimary, _brushes.SubtleHover, _brushes.SurfaceContainer);
                 _primaryIcon.Foreground = _brushes.OnPrimary;
                 _primaryText.Foreground = _brushes.OnPrimary;
                 break;

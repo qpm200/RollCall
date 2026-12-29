@@ -127,14 +127,32 @@
                 <Border
                     x:Name="Md3InputCard"
                     CornerRadius="16"
-                    Padding="10,4">
+                    Padding="10,4"
+                    BorderThickness="1.5"
+                    BorderBrush="Transparent">
                     <TextBox
                         x:Name="Md3TitleTextBox"
                         BorderThickness="0"
                         Background="Transparent"
+                        FocusVisualPrimaryThickness="0"
+                        FocusVisualSecondaryThickness="0"
+                        Padding="2,6,4,6"
                         PlaceholderText="请输入自定义窗口标题..."
                         FontSize="14.5"
-                        KeyDown="OnTitleTextBoxKeyDown" />
+                        KeyDown="OnTitleTextBoxKeyDown"
+                        GotFocus="OnMd3TitleGotFocus"
+                        LostFocus="OnMd3TitleLostFocus">
+                        <TextBox.Resources>
+                            <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                        </TextBox.Resources>
+                    </TextBox>
                 </Border>
 
                 <Grid>

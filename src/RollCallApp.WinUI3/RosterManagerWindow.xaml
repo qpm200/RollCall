@@ -543,7 +543,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border x:Name="Md3SearchHost" Grid.Column="0" CornerRadius="20" Height="38" Padding="12,0,8,0">
+                    <Border x:Name="Md3SearchHost" Grid.Column="0" CornerRadius="20" Height="38" Padding="12,0,8,0" BorderThickness="1.5" BorderBrush="Transparent">
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -555,10 +555,26 @@
                                 Grid.Column="1"
                                 BorderThickness="0"
                                 Background="Transparent"
+                                FocusVisualPrimaryThickness="0"
+                                FocusVisualSecondaryThickness="0"
+                                Padding="2,6,4,6"
                                 PlaceholderText="搜索姓名或序号..."
                                 VerticalAlignment="Center"
                                 FontSize="13.5"
-                                TextChanged="OnMd3SearchTextChanged" />
+                                TextChanged="OnMd3SearchTextChanged"
+                                GotFocus="OnMd3SearchGotFocus"
+                                LostFocus="OnMd3SearchLostFocus">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                                </TextBox.Resources>
+                            </TextBox>
                         </Grid>
                     </Border>
 
@@ -576,7 +592,7 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Border x:Name="Md3AddBar" Grid.Row="0" CornerRadius="16" Padding="10,4,6,4" Margin="2,0,2,6">
+                        <Border x:Name="Md3AddBar" Grid.Row="0" CornerRadius="16" Padding="10,4,6,4" Margin="2,0,2,6" BorderThickness="1.5" BorderBrush="Transparent">
                             <Grid ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -587,9 +603,25 @@
                                     Grid.Column="0"
                                     BorderThickness="0"
                                     Background="Transparent"
+                                    FocusVisualPrimaryThickness="0"
+                                    FocusVisualSecondaryThickness="0"
+                                    Padding="2,6,4,6"
                                     PlaceholderText="+ 添加学生（回车确认，支持粘贴）"
                                     FontSize="13"
-                                    KeyDown="OnAddStudentKeyDown" />
+                                    KeyDown="OnAddStudentKeyDown"
+                                    GotFocus="OnMd3AddGotFocus"
+                                    LostFocus="OnMd3AddLostFocus">
+                                    <TextBox.Resources>
+                                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
+                                    </TextBox.Resources>
+                                </TextBox>
                                 <md3:Md3RippleButton
                                     x:Name="Md3AddStudentBtn"
                                     Grid.Column="1"

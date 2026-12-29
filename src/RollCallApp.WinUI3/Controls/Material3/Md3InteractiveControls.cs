@@ -39,6 +39,8 @@ public sealed class Md3RippleButton : UserControl
     private bool _isPressed;
     private double _restingCornerRadius = 22.0;
     private double _pressedCornerRadius = 13.0;
+    private Brush? _enabledBackground;
+    private Brush? _disabledBackground;
     private Brush? _rippleBrush;
 
     public event EventHandler? Click;
@@ -52,14 +54,18 @@ public sealed class Md3RippleButton : UserControl
 
     public Thickness ButtonPadding
     {
-        get => _chrome.Padding;
-        set => _chrome.Padding = value;
+        get => _presenter.Margin;
+        set => _presenter.Margin = value;
     }
 
     public Brush? SurfaceFill
     {
-        get => _chrome.Background;
-        set => _chrome.Background = value;
+        get => _enabledBackground ?? _chrome.Background;
+        set
+        {
+            _enabledBackground = value;
+            UpdateVisualOpacity();
+        }
     }
 
     public double RestingCornerRadius
@@ -110,9 +116,10 @@ public sealed class Md3RippleButton : UserControl
         Unloaded += (_, _) => StopSpringLoop();
     }
 
-    public void ApplyColors(Brush background, Brush rippleInk, Brush stateTint)
+    public void ApplyColors(Brush background, Brush rippleInk, Brush stateTint, Brush? disabledBackground = null)
     {
-        _chrome.Background = background;
+        _enabledBackground = background;
+        _disabledBackground = disabledBackground;
         _rippleBrush = rippleInk;
         _stateOverlay.Background = stateTint;
         UpdateVisualOpacity();
@@ -120,9 +127,29 @@ public sealed class Md3RippleButton : UserControl
 
     private void UpdateVisualOpacity()
     {
-        Opacity = IsEnabled ? 1.0 : 0.36;
-        if (!IsEnabled)
+        if (IsEnabled)
         {
+            Opacity = 1.0;
+            _presenter.Opacity = 1.0;
+            if (_enabledBackground is not null)
+            {
+                _chrome.Background = _enabledBackground;
+            }
+        }
+        else
+        {
+            if (_disabledBackground is not null)
+            {
+                Opacity = 1.0;
+                _chrome.Background = _disabledBackground;
+                _presenter.Opacity = 0.42;
+            }
+            else
+            {
+                Opacity = 0.38;
+                _presenter.Opacity = 1.0;
+            }
+
             SetPressed(false);
             _isPointerOver = false;
             _stateOverlay.Opacity = 0.0;
