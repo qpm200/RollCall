@@ -30,5 +30,7 @@ public sealed class RosterManagerWindow : Window
     internal void EnsureActiveChromeForCapture() => _view.EnsureActiveChromeForCapture();
 
     internal void SetFilterForCapture(string keyword, bool onlyExcluded) => _view.SetFilterForCapture(keyword, onlyExcluded);
+
+    internal void SetLiquidGlassPreviewWallpaper(bool enabled) => _view.SetLiquidGlassPreviewWallpaper(enabled);
 #endif
 }

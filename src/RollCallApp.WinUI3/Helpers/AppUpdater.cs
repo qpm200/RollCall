@@ -51,10 +51,11 @@ internal static class AppUpdater
     public const string Sha256SumsAssetName = "SHA256SUMS.txt";
 
     private const int MaxRedirects = 6;
+    private const int DefaultDownloadConcurrency = 6;
     private const long MaxDownloadBytes = 260L * 1024 * 1024;
 
     private static readonly HttpClient ApiHttp = CreateClient(TimeSpan.FromSeconds(8));
-    private static readonly HttpClient DownloadHttp = CreateClient(TimeSpan.FromMinutes(10));
+    private static readonly HttpClient DownloadHttp = CreateDownloadClient(TimeSpan.FromMinutes(10));
 
     private static HttpClient CreateClient(TimeSpan timeout)
     {
@@ -70,6 +71,26 @@ internal static class AppUpdater
         client.DefaultRequestHeaders.TryAddWithoutValidation(
             "Accept",
             "application/vnd.github+json");
+        return client;
+    }
+
+    private static HttpClient CreateDownloadClient(TimeSpan timeout)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            MaxConnectionsPerServer = 12,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        client.DefaultRequestHeaders.TryAddWithoutValidation(
+            "User-Agent",
+            $"RollCall-WinUI3/{InstallerEngine.AppVersion}");
+        client.DefaultRequestHeaders.TryAddWithoutValidation(
+            "Accept",
+            "*/*");
         return client;
     }
 
@@ -548,63 +569,34 @@ internal static class AppUpdater
         IProgress<(double Fraction, string Status)>? progress,
         CancellationToken ct)
     {
-        using HttpResponseMessage? response = await SendTrustedGetAsync(DownloadHttp, url, ct).ConfigureAwait(false);
-        if (response is null)
+        var sw = Stopwatch.StartNew();
+        var options = new ParallelDownloadOptions
         {
-            return (false, "重定向被安全策略拦截或次数过多");
+            MaxConcurrency = DefaultDownloadConcurrency,
+            MaxDownloadBytes = MaxDownloadBytes,
+            MaxRedirects = MaxRedirects
+        };
+
+        ParallelDownloadResult result = await ParallelRangeDownloader.DownloadAsync(
+                DownloadHttp,
+                url,
+                destinationPath,
+                UpdateVersionHelper.IsTrustedUpdateDownloadUrl,
+                progress,
+                options,
+                ct)
+            .ConfigureAwait(false);
+
+        if (result.Ok)
+        {
+            double elapsedSec = Math.Max(0.05, sw.Elapsed.TotalSeconds);
+            double mbPerSec = (result.BytesDownloaded / (1024.0 * 1024.0)) / elapsedSec;
+            AppLogger.Info(
+                "AppUpdater",
+                $"Downloaded {result.BytesDownloaded} bytes in {elapsedSec:0.2}s ({mbPerSec:0.1} MB/s), threads={result.ThreadsUsed}, parallelRange={result.UsedParallelRange}.");
         }
 
-        if (!response.IsSuccessStatusCode)
-        {
-            return (false, $"下载失败 (HTTP {(int)response.StatusCode})");
-        }
-
-        long? contentLength = response.Content.Headers.ContentLength;
-        if (contentLength.HasValue && contentLength.Value > MaxDownloadBytes)
-        {
-            return (false, "更新包体积超出安全限制");
-        }
-
-        await using Stream netStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var fileStream = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 32768, useAsync: true);
-
-        byte[] buffer = new byte[32768];
-        long totalRead = 0;
-        int read;
-        var reportWatch = Stopwatch.StartNew();
-
-        while ((read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-        {
-            totalRead += read;
-            if (totalRead > MaxDownloadBytes)
-            {
-                return (false, "更新包体积超出安全限制");
-            }
-
-            await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-
-            if (reportWatch.ElapsedMilliseconds >= 80)
-            {
-                reportWatch.Restart();
-                double mbRead = totalRead / (1024.0 * 1024.0);
-                if (contentLength.HasValue && contentLength.Value > 0)
-                {
-                    double rawFrac = Math.Clamp((double)totalRead / contentLength.Value, 0.0, 1.0);
-                    double mbTotal = contentLength.Value / (1024.0 * 1024.0);
-                    progress?.Report((
-                        0.05 + rawFrac * 0.85,
-                        $"正在下载更新 {rawFrac * 100:0}% ({mbRead:0.1} / {mbTotal:0.1} MB)"));
-                }
-                else
-                {
-                    progress?.Report((0.45, $"正在下载更新 ({mbRead:0.1} MB)…"));
-                }
-            }
-        }
-
-        await fileStream.FlushAsync(ct).ConfigureAwait(false);
-        progress?.Report((0.90, "下载完成"));
-        return (true, null);
+        return (result.Ok, result.Error);
     }
 
     private static async Task<HttpResponseMessage?> SendTrustedGetAsync(

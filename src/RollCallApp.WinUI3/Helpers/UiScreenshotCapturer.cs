@@ -197,7 +197,7 @@ internal static class UiScreenshotCapturer
                 overrideDark: false);
             createdWindows.Add(md3UpdateDialog);
             md3UpdateDialog.Activate();
-            md3UpdateDialog.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            md3UpdateDialog.SnapPreviewProgress(0.62, "正在多线程下载 (6 线程) 62% · 18.2 / 29.4 MB · 11.4 MB/s");
             await CaptureRootAsync(app, md3UpdateDialog, md3UpdateDialog.RootElement, ElementTheme.Light,
                 Path.Combine(outputDirectory, "winui3_md3_dialog_update_light.png"));
             md3UpdateDialog.Close();
@@ -321,7 +321,7 @@ internal static class UiScreenshotCapturer
             createdWindows.Add(lgUpdateDialogLight);
             lgUpdateDialogLight.Activate();
             lgUpdateDialogLight.SetPreviewWallpaper(true);
-            lgUpdateDialogLight.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            lgUpdateDialogLight.SnapPreviewProgress(0.62, "正在多线程下载 (6 线程) 62% · 18.2 / 29.4 MB · 11.4 MB/s");
             await CaptureRootAsync(app, lgUpdateDialogLight, lgUpdateDialogLight.RootElement, ElementTheme.Light,
                 Path.Combine(outputDirectory, "winui3_lg_dialog_update_light.png"));
             lgUpdateDialogLight.Close();
@@ -336,7 +336,7 @@ internal static class UiScreenshotCapturer
             createdWindows.Add(lgUpdateDialogDark);
             lgUpdateDialogDark.Activate();
             lgUpdateDialogDark.SetPreviewWallpaper(true);
-            lgUpdateDialogDark.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            lgUpdateDialogDark.SnapPreviewProgress(0.62, "正在多线程下载 (6 线程) 62% · 18.2 / 29.4 MB · 11.4 MB/s");
             await CaptureRootAsync(app, lgUpdateDialogDark, lgUpdateDialogDark.RootElement, ElementTheme.Dark,
                 Path.Combine(outputDirectory, "winui3_lg_dialog_update_dark.png"));
             lgUpdateDialogDark.Close();

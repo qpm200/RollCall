@@ -286,5 +286,204 @@ namespace RollCallCore
 
             return true;
         }
+
+        /// <summary>
+        /// Parses an HTTP 206 <c>Content-Range</c> header in the form <c>bytes start-end/total</c>.
+        /// Rejects unknown totals (<c>*</c>) and out-of-bounds intervals.
+        /// </summary>
+        public static bool TryParseContentRange(
+            string headerValue,
+            out long start,
+            out long end,
+            out long totalLength)
+        {
+            start = 0;
+            end = 0;
+            totalLength = 0;
+
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                return false;
+            }
+
+            string trimmed = headerValue.Trim();
+            if (!trimmed.StartsWith("bytes", StringComparison.OrdinalIgnoreCase) || trimmed.Length <= 6)
+            {
+                return false;
+            }
+
+            if (!char.IsWhiteSpace(trimmed[5]))
+            {
+                return false;
+            }
+
+            string spec = trimmed.Substring(6).Trim();
+            int slashIdx = spec.IndexOf('/');
+            if (slashIdx <= 0 || slashIdx >= spec.Length - 1)
+            {
+                return false;
+            }
+
+            string rangePart = spec.Substring(0, slashIdx).Trim();
+            string totalPart = spec.Substring(slashIdx + 1).Trim();
+            if (totalPart == "*")
+            {
+                return false;
+            }
+
+            int dashIdx = rangePart.IndexOf('-');
+            if (dashIdx <= 0 || dashIdx >= rangePart.Length - 1)
+            {
+                return false;
+            }
+
+            string startPart = rangePart.Substring(0, dashIdx).Trim();
+            string endPart = rangePart.Substring(dashIdx + 1).Trim();
+
+            if (!long.TryParse(startPart, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedStart) ||
+                !long.TryParse(endPart, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedEnd) ||
+                !long.TryParse(totalPart, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedTotal))
+            {
+                return false;
+            }
+
+            if (parsedStart < 0 || parsedEnd < parsedStart || parsedTotal <= parsedEnd)
+            {
+                return false;
+            }
+
+            start = parsedStart;
+            end = parsedEnd;
+            totalLength = parsedTotal;
+            return true;
+        }
+
+        /// <summary>
+        /// Selects how many HTTP Range worker connections to use for a file of <paramref name="totalBytes"/>.
+        /// Small files stay single-stream to avoid extra TCP/TLS handshakes.
+        /// </summary>
+        public static int SelectHttpChunkConcurrency(
+            long totalBytes,
+            int maxConcurrency = 6,
+            long minParallelBytes = 2L * 1024L * 1024L)
+        {
+            if (totalBytes <= 0 || maxConcurrency <= 1 || totalBytes < minParallelBytes)
+            {
+                return 1;
+            }
+
+            long perWorkerFloor = Math.Max(32L * 1024L, minParallelBytes / 4L);
+            long needed = Math.Max(1L, (totalBytes + perWorkerFloor - 1L) / perWorkerFloor);
+            return (int)Math.Min((long)maxConcurrency, needed);
+        }
+
+        /// <summary>
+        /// Partitions the inclusive byte interval [<paramref name="rangeStart"/> .. <paramref name="rangeEnd"/>]
+        /// into contiguous work-stealing chunks with zero gaps or overlaps.
+        /// </summary>
+        public static List<DownloadChunkPlan> BuildDownloadChunkPlans(
+            long rangeStart,
+            long rangeEnd,
+            int maxWorkers = 6,
+            long minChunkBytes = 1024L * 1024L,
+            long maxChunkBytes = 4L * 1024L * 1024L)
+        {
+            var chunks = new List<DownloadChunkPlan>();
+            if (rangeStart < 0 || rangeEnd < rangeStart)
+            {
+                return chunks;
+            }
+
+            long effectiveMin = Math.Max(1L, minChunkBytes);
+            long effectiveMax = Math.Max(effectiveMin, maxChunkBytes);
+            int targetSlices = Math.Max(1, Math.Max(1, maxWorkers) * 3);
+
+            long span = rangeEnd - rangeStart + 1L;
+            long rawSlice = (span + targetSlices - 1L) / targetSlices;
+            long chunkBytes = Math.Max(effectiveMin, Math.Min(effectiveMax, rawSlice));
+
+            long cursor = rangeStart;
+            int index = 0;
+            while (cursor <= rangeEnd)
+            {
+                long end = Math.Min(rangeEnd, cursor + chunkBytes - 1L);
+                chunks.Add(new DownloadChunkPlan(index++, cursor, end));
+                if (end >= rangeEnd)
+                {
+                    break;
+                }
+
+                cursor = end + 1L;
+            }
+
+            return chunks;
+        }
+
+        public static string FormatDownloadProgressStatus(
+            int threadCount,
+            long downloadedBytes,
+            long? totalBytes,
+            double bytesPerSecond)
+        {
+            long safeBytes = Math.Max(0L, downloadedBytes);
+            double mbRead = safeBytes / (1024.0 * 1024.0);
+            string speedSuffix = string.Empty;
+            if (bytesPerSecond >= 1024.0 * 1024.0)
+            {
+                speedSuffix = string.Format(
+                    CultureInfo.InvariantCulture,
+                    " · {0:0.1} MB/s",
+                    bytesPerSecond / (1024.0 * 1024.0));
+            }
+            else if (bytesPerSecond >= 1024.0)
+            {
+                speedSuffix = string.Format(
+                    CultureInfo.InvariantCulture,
+                    " · {0:0} KB/s",
+                    bytesPerSecond / 1024.0);
+            }
+
+            if (totalBytes.HasValue && totalBytes.Value > 0)
+            {
+                double fraction = (double)safeBytes / totalBytes.Value;
+                if (fraction < 0.0) fraction = 0.0;
+                if (fraction > 1.0) fraction = 1.0;
+
+                double mbTotal = totalBytes.Value / (1024.0 * 1024.0);
+                string prefix = threadCount > 1
+                    ? string.Format(CultureInfo.InvariantCulture, "正在多线程下载 ({0} 线程)", threadCount)
+                    : "正在下载更新";
+
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} {1:0}% · {2:0.1} / {3:0.1} MB{4}",
+                    prefix,
+                    fraction * 100.0,
+                    mbRead,
+                    mbTotal,
+                    speedSuffix);
+            }
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "正在下载更新 ({0:0.1} MB{1})…",
+                mbRead,
+                speedSuffix);
+        }
+    }
+
+    public struct DownloadChunkPlan
+    {
+        public DownloadChunkPlan(int index, long start, long end)
+        {
+            Index = index;
+            Start = start;
+            End = end;
+        }
+
+        public int Index { get; private set; }
+        public long Start { get; private set; }
+        public long End { get; private set; }
+        public long Length { get { return End - Start + 1L; } }
     }
 }
