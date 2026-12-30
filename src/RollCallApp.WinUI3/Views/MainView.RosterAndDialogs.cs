@@ -160,11 +160,12 @@ public sealed partial class MainView : UserControl
         if (_activeUiStyle == AppUiStyle.Material3)
         {
             Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
-            DropHintOverlay.Margin = new Thickness(10);
-            DropHintOverlay.CornerRadius = new CornerRadius(24);
+            DropHintOverlay.Margin = new Thickness(4);
+            DropHintOverlay.CornerRadius = new CornerRadius(22);
             DropHintOverlay.Background = brushes.SurfaceHigh;
             DropHintOverlay.BorderBrush = brushes.Primary;
             DropHintOverlay.BorderThickness = new Thickness(2);
+            DropHintOverlay.Opacity = 0.98;
             if (DropHintIcon is not null) DropHintIcon.Foreground = brushes.Primary;
             if (DropHintText is not null) DropHintText.Foreground = brushes.OnSurface;
         }
@@ -178,6 +179,7 @@ public sealed partial class MainView : UserControl
             DropHintOverlay.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
                 isDark ? Windows.UI.Color.FromArgb(215, 64, 156, 255) : Windows.UI.Color.FromArgb(215, 0, 122, 255));
             DropHintOverlay.BorderThickness = new Thickness(1.6);
+            DropHintOverlay.Opacity = 0.96;
             if (DropHintIcon is not null)
             {
                 DropHintIcon.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
@@ -197,6 +199,7 @@ public sealed partial class MainView : UserControl
             DropHintOverlay.ClearValue(Border.BackgroundProperty);
             DropHintOverlay.ClearValue(Border.BorderBrushProperty);
             DropHintOverlay.BorderThickness = new Thickness(2);
+            DropHintOverlay.Opacity = 0.94;
             if (DropHintIcon is not null) DropHintIcon.ClearValue(IconElement.ForegroundProperty);
             if (DropHintText is not null) DropHintText.ClearValue(TextBlock.ForegroundProperty);
         }

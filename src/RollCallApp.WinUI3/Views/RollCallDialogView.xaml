@@ -71,8 +71,8 @@
                 x:Name="Md3DialogSurface"
                 CornerRadius="28"
                 BorderThickness="1"
-                Padding="22,20,22,18">
-                <Grid RowSpacing="12">
+                Padding="20,16,20,16">
+                <Grid RowSpacing="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -114,9 +114,9 @@
 
                     <ScrollViewer
                         Grid.Row="1"
-                        VerticalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Hidden"
                         HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="12">
+                        <StackPanel Spacing="10">
                             <StackPanel x:Name="Md3BusyPanel" Spacing="8" Visibility="Collapsed">
                                 <TextBlock x:Name="Md3BusyText" FontSize="13.5" TextWrapping="Wrap" />
                                 <md3:Md3WavyTrack x:Name="Md3BusyWave" Height="16" />
@@ -125,7 +125,7 @@
                             <TextBlock x:Name="Md3MessageText" FontSize="13.5" LineHeight="20" TextWrapping="Wrap" Visibility="Collapsed" />
 
                             <Border x:Name="Md3NotesCard" CornerRadius="18" Padding="14,10" Visibility="Collapsed">
-                                <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto">
+                                <ScrollViewer MaxHeight="122" VerticalScrollBarVisibility="Auto">
                                     <TextBlock x:Name="Md3NotesText" FontSize="12.5" LineHeight="19" TextWrapping="Wrap" />
                                 </ScrollViewer>
                             </Border>
@@ -218,7 +218,7 @@
 
                 <ScrollViewer
                     Grid.Row="1"
-                    VerticalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Hidden"
                     HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="10">
                         <StackPanel x:Name="LgBusyPanel" Orientation="Horizontal" Spacing="10" Visibility="Collapsed">
@@ -229,7 +229,7 @@
                         <TextBlock x:Name="LgMessageText" FontSize="13.5" LineHeight="20" TextWrapping="Wrap" Visibility="Collapsed" />
 
                         <Border x:Name="LgNotesCard" CornerRadius="16" BorderThickness="1" Padding="12,9" Visibility="Collapsed">
-                            <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
                                 <TextBlock x:Name="LgNotesText" FontSize="12.5" LineHeight="19" TextWrapping="Wrap" />
                             </ScrollViewer>
                         </Border>

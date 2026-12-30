@@ -349,7 +349,7 @@ public sealed partial class MainView : UserControl
                 CloseButtonText = "稍后再说",
                 PreferStandaloneOnWinUI = true,
                 WidthDip = 436,
-                HeightDip = 372,
+                HeightDip = 396,
                 OnPrimaryIntercept = controller =>
                 {
                     if (isDownloading || dialogClosed)

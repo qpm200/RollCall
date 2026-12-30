@@ -655,7 +655,7 @@ internal static class UiScreenshotCapturer
         CloseButtonText = "稍后再说",
         PreferStandaloneOnWinUI = true,
         WidthDip = 436,
-        HeightDip = 372
+        HeightDip = 396
     };
 
     private sealed class InMemoryWeightStateStore : IWeightStateStore
