@@ -189,7 +189,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _ = FindName(nameof(WinUiRootContainer));
+        _ = RootGrid.FindName(nameof(WinUiRootContainer));
         _winUiRealized = true;
 
         AppTitleBar.Title = Title;

@@ -126,12 +126,12 @@ public sealed partial class LeaderboardWindow : Window
     {
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            FindName(nameof(WinUiRootContainer));
+            RootGrid.FindName(nameof(WinUiRootContainer));
             _winUiRealized = true;
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            FindName(nameof(Md3RootContainer));
+            RootGrid.FindName(nameof(Md3RootContainer));
             _md3Realized = true;
             TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
             Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
@@ -142,7 +142,7 @@ public sealed partial class LeaderboardWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            FindName(nameof(LiquidGlassRootContainer));
+            RootGrid.FindName(nameof(LiquidGlassRootContainer));
             _lgRealized = true;
             LgSheetBackdrop.AttachWindow(this);
             TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());

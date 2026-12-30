@@ -411,7 +411,7 @@ public sealed class IosGlassPillButton : Grid
         };
         PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            if (!_isEnabled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
                 return;
             }
@@ -435,7 +435,7 @@ public sealed class IosGlassPillButton : Grid
             UpdateVisualBrushes();
 
             Point pt = e.GetCurrentPoint(this).Position;
-            if (pt.X >= -4 && pt.X <= ActualWidth + 4 && pt.Y >= -4 && pt.Y <= ActualHeight + 4)
+            if (_isEnabled && pt.X >= -4 && pt.X <= ActualWidth + 4 && pt.Y >= -4 && pt.Y <= ActualHeight + 4)
             {
                 Click?.Invoke(this, new RoutedEventArgs());
             }
@@ -450,7 +450,7 @@ public sealed class IosGlassPillButton : Grid
         };
         KeyDown += (_, e) =>
         {
-            if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
+            if (_isEnabled && e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
             {
                 PlayPressPulse();
                 Click?.Invoke(this, new RoutedEventArgs());
@@ -464,14 +464,40 @@ public sealed class IosGlassPillButton : Grid
         UpdateVisualBrushes();
     }
 
+    private bool _isEnabled = true;
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set
+        {
+            if (_isEnabled == value)
+            {
+                return;
+            }
+
+            _isEnabled = value;
+            IsHitTestVisible = value;
+            IsTabStop = value;
+            Opacity = value ? 1.0 : 0.44;
+            if (!value)
+            {
+                _isPressed = false;
+                _isPointerOver = false;
+                TriggerSwell(0.0);
+                UpdateVisualBrushes();
+            }
+        }
+    }
+
     public void PlayPressPulse()
     {
-        if (!UiMotion.IsEnabled)
+        if (!_isEnabled || !UiMotion.IsEnabled)
         {
             return;
         }
 
-        _swellSpring.Impulse(5.5);
+        _swellSpring.AddImpulse(5.5);
         TriggerSwell(0.0);
     }
 

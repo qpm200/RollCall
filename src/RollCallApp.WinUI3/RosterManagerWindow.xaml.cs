@@ -158,7 +158,7 @@ public sealed partial class RosterManagerWindow : Window
 
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            FindName(nameof(WinUiRootContainer));
+            RootGrid.FindName(nameof(WinUiRootContainer));
             _winUiRealized = true;
             AppTitleBar.Subtitle = fileName;
             ToolTipService.SetToolTip(OpenFolderButton, folderTip);
@@ -170,7 +170,7 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            FindName(nameof(Md3RootContainer));
+            RootGrid.FindName(nameof(Md3RootContainer));
             _md3Realized = true;
             Md3SubtitleText.Text = fileName;
             ToolTipService.SetToolTip(Md3OpenFolderBtn, folderTip);
@@ -180,7 +180,7 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            FindName(nameof(LiquidGlassRootContainer));
+            RootGrid.FindName(nameof(LiquidGlassRootContainer));
             _lgRealized = true;
             LgSubtitleText.Text = fileName;
             ToolTipService.SetToolTip(LgOpenFolderBtn, folderTip);

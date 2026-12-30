@@ -39,6 +39,25 @@ public sealed class IosLiquidSwitch : Grid
         set => SetValue(IsOnProperty, value);
     }
 
+    private bool _isEnabled = true;
+
+    public bool IsEnabled
+    {
+        get => _isEnabled;
+        set
+        {
+            if (_isEnabled == value)
+            {
+                return;
+            }
+
+            _isEnabled = value;
+            IsHitTestVisible = value;
+            IsTabStop = value;
+            Opacity = value ? 1.0 : 0.44;
+        }
+    }
+
     public event EventHandler<bool>? Toggled;
 
     private readonly Border _track;

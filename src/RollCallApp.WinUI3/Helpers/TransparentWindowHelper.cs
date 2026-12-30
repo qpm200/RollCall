@@ -490,9 +490,9 @@ internal static class TransparentWindowHelper
         if (!hitIsland && state.HostWindow is not null)
         {
             SetClickThroughFlag(state.HostWindow, state, enable: true);
-            if (state.ClickThroughTimer is not null && !state.ClickThroughTimer.IsRunning)
+            if (state.ClickThroughTimer is DispatcherTimer timer && !timer.IsEnabled)
             {
-                state.ClickThroughTimer.Start();
+                timer.Start();
             }
 
             return true;

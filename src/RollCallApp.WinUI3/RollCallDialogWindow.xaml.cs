@@ -278,7 +278,7 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (_style == AppUiStyle.Material3)
         {
-            FindName(nameof(Md3DialogRoot));
+            RootGrid.FindName(nameof(Md3DialogRoot));
             Md3ThemeBrushes brushes = app.CreateMd3Brushes(_isDark);
             RootGrid.Background = brushes.SurfaceLow;
 
@@ -306,7 +306,7 @@ public sealed partial class RollCallDialogWindow : Window
                 Md3BusyText.Text = _request.BusyText ?? "请稍候…";
                 Md3BusyText.Foreground = brushes.OnSurfaceVariant;
                 Md3BusyWave.ApplyTheme(brushes);
-                Md3BusyWave.IsActive = true;
+                Md3BusyWave.SetDialState(DualRingDialPhase.Spinning);
                 Md3BusyWave.SetAnimationActive(true);
             }
 
@@ -375,7 +375,7 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (_style == AppUiStyle.LiquidGlass)
         {
-            FindName(nameof(LiquidGlassDialogRoot));
+            RootGrid.FindName(nameof(LiquidGlassDialogRoot));
             RootGrid.Background = new SolidColorBrush(Colors.Transparent);
 
             LgDialogBackdrop.AttachWindow(this);
@@ -466,7 +466,7 @@ public sealed partial class RollCallDialogWindow : Window
         }
 
         // WinUI Fluent standalone layout
-        FindName(nameof(WinUiDialogRoot));
+        RootGrid.FindName(nameof(WinUiDialogRoot));
         WinUiTitleText.Text = _request.Title;
 
         if (_request.IsBusyIndeterminate)

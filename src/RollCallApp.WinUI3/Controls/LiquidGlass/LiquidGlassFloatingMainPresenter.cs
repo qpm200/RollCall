@@ -37,7 +37,7 @@ namespace RollCallApp.WinUI3.Controls.LiquidGlass;
 public sealed class LiquidGlassFloatingMainPresenter : Grid
 {
     private readonly record struct MenuSceneCacheKey(
-        int BackdropGen,
+        long BackdropGen,
         int ExpandBucket,
         bool IsDark,
         bool Ultra,
@@ -667,7 +667,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 w,
                 dipPoint.X,
                 dipPoint.Y,
-                topMarginDip: UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
+                topOriginOffsetY: UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
         }
 
         LiquidGlassIslandFrame frame = LiquidGlassIslandLayout.Compute(
@@ -1740,7 +1740,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         else if (_liveRefraction && _sampler is not null)
         {
             // During active motion/drag use 32ms sync refresh; when stationary rely on cached async frame (0 blocking BitBlt on UI thread!)
-            bool hasFrame = (_isRendering || _isDraggingWindow || !_sampler.HasValidFrame)
+            bool hasFrame = (_isRendering || _isDraggingWindow || !_sampler.HasValidCapture)
                 ? _sampler.TryRefresh(highFrequency: _isRendering || _isDraggingWindow)
                 : true;
             if (hasFrame)
@@ -1879,7 +1879,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     {
         GlassRoundedRect targetRect = LiquidGlassIslandLayout.ComputeDockedDynamicIslandRect(
             w,
-            topMarginDip: UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
+            topOriginOffsetY: UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
 
         double scale = 0.86 + 0.14 * dockT;
         double sw = targetRect.Width * scale;
@@ -1895,7 +1895,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         bool allowShadowCache = dockT >= 0.995;
         _renderer.DrawCachedCutoutShadow(ds, creator, islandRect, blurDip: 18f, offsetYDip: 6f, dpi, _isDark, opacityScale: alpha, allowCache: allowShadowCache);
 
-        LiquidGlassMaterialSpec spec = LiquidGlassMaterialSpec.CreateFloatingPill(_isDark, ultra, bevel: 14, refraction: 44, dispersion: 3.8);
+        LiquidGlassMaterialSpec spec = LiquidGlassMaterialSpec.CreateFloatingPill(_isDark, ultra, bevelDip: 14, refractionDip: 44, dispersionDip: 3.8);
         if (_pointerInside && islandRect.ContainsPoint(_pointerX, _pointerY))
         {
             spec = spec with { GlowIntensity = 0.28 };
