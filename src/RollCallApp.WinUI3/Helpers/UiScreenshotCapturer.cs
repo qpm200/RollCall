@@ -645,11 +645,11 @@ internal static class UiScreenshotCapturer
 
     private static RollCallDialogRequest BuildSampleUpdateDialogRequest() => new()
     {
-        Title = "发现新版本 v3.10.0",
-        Subtitle = $"当前 v{InstallerEngine.AppVersion}  →  最新 v3.10.0（绿色版原地更新）",
+        Title = "发现新版本 v4.1.0",
+        Subtitle = $"当前 v{InstallerEngine.AppVersion}  →  最新 v4.1.0（绿色版原地更新）",
         NotesText = "• 三风格统一弹窗、顶部灵动岛自动贴边隐藏与抗闪烁风格切换\n• 全面优化 Win2D 折射 GPU 管线、x:Load 延迟视觉树与 0Hz 静止节能\n• 完整支持键盘导航、空格直出与全风格滚动数字动效",
         IconGlyph = "\uE896",
-        ToggleLabel = "忽略 v3.10.0，下次不再提醒",
+        ToggleLabel = "忽略 v4.1.0，下次不再提醒",
         PrimaryButtonText = "立即更新",
         SecondaryButtonText = "浏览器下载",
         CloseButtonText = "稍后再说",

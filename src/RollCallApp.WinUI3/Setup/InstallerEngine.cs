@@ -94,7 +94,7 @@ internal static class InstallerEngine
         string? infoVersion = assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion;
-        return UpdateVersionHelper.ResolveDisplayVersion(infoVersion, assembly.GetName().Version, fallback: "3.9.0");
+        return UpdateVersionHelper.ResolveDisplayVersion(infoVersion, assembly.GetName().Version, fallback: "4.0.0");
     }
 
     private static void LogDiagnostic(string context, string message, Exception? ex)

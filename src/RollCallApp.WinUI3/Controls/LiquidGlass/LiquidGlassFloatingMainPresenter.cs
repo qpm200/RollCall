@@ -894,7 +894,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         list.Add(new LiquidGlassMenuEntry("autohide", "贴边自动隐藏", IsChecked: _menuBindings?.IsEdgeAutoHideEnabled() ?? true));
         list.Add(new LiquidGlassMenuEntry("anim", "抽取动效", IsChecked: _menuBindings?.IsReelAnimationEnabled() ?? true));
         list.Add(new LiquidGlassMenuEntry("sep4", string.Empty, IsSeparator: true));
-        list.Add(new LiquidGlassMenuEntry("check_update", $"检查更新... (v{_menuBindings?.AppVersion ?? "3.9.0"})"));
+        list.Add(new LiquidGlassMenuEntry("check_update", $"检查更新... (v{_menuBindings?.AppVersion ?? "4.0.0"})"));
         list.Add(new LiquidGlassMenuEntry("homepage", "作者 GitHub"));
         return list.ToArray();
     }
