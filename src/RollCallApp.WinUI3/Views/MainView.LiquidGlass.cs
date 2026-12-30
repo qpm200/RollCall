@@ -1,6 +1,7 @@
 #nullable enable
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using RollCallApp.WinUI3.Controls.LiquidGlass;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
@@ -10,7 +11,7 @@ using Windows.Graphics;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private bool _lgRealized;
     private bool _isLiquidGlassExpanded;
@@ -26,19 +27,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        IsLiquidGlassLoaded = true;
-        Bindings?.Initialize();
-        Bindings?.Update();
+        FindName(nameof(LiquidGlassRootContainer));
         _lgRealized = true;
 
-        LiquidGlassRootContainer.AttachHost(this, CreateMenuBindings());
+        LiquidGlassRootContainer.AttachHost(_hostWindow, CreateMenuBindings());
         LiquidGlassRootContainer.PrimaryClicked += ToggleRolling;
         LiquidGlassRootContainer.StrikeClicked += () => OnTempExcludeClick(LiquidGlassRootContainer, new RoutedEventArgs());
         LiquidGlassRootContainer.ResetClicked += () => OnTempResetClick(LiquidGlassRootContainer, new RoutedEventArgs());
         LiquidGlassRootContainer.AutoExcludeClicked += () => SetAutoExcludeMode(!_session.DrawAndExcludeMode);
         LiquidGlassRootContainer.PinClicked += ToggleAlwaysOnTop;
-        LiquidGlassRootContainer.MinimizeClicked += () => WindowHelper.MinimizeWindow(this);
-        LiquidGlassRootContainer.CloseClicked += Close;
+        LiquidGlassRootContainer.MinimizeClicked += () => WindowHelper.MinimizeWindow(_hostWindow);
+        LiquidGlassRootContainer.CloseClicked += () => _hostWindow.Close();
         LiquidGlassRootContainer.HeroTapped += OnLiquidGlassHeroTapped;
         LiquidGlassRootContainer.RevealSettled += OnLiquidGlassRevealSettled;
         LiquidGlassRootContainer.MenuOpenChanged += OnLiquidGlassMenuOpenChanged;
@@ -53,7 +52,7 @@ public sealed partial class MainWindow : Window
 
     private void CleanupLiquidGlassView()
     {
-        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         if (_lgRealized)
         {
             LiquidGlassRootContainer.DynamicIslandInteractionRequested -= OnLiquidGlassDynamicIslandInteractionRequested;
@@ -140,7 +139,7 @@ public sealed partial class MainWindow : Window
         var app = (App)Application.Current;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
         LiquidGlassRootContainer.ApplyTheme(isDark, app.CurrentLiquidGlassDesktopRefraction);
-        LiquidGlassRootContainer.SetTitle(Title);
+        LiquidGlassRootContainer.SetTitle(_hostWindow.Title);
         LiquidGlassRootContainer.SetTopBarState(_session.DrawAndExcludeMode, _alwaysOnTop, _availableUpdate is not null);
     }
 
@@ -341,12 +340,12 @@ public sealed partial class MainWindow : Window
         }
 
         _isLiquidGlassMenuExpanded = open;
-        double scale = WindowHelper.GetScaleFactor(this);
+        double scale = WindowHelper.GetScaleFactor(_hostWindow);
 
         if (open)
         {
             _edgeAutoHide.Pause();
-            PointInt32 currentPos = AppWindow.Position;
+            PointInt32 currentPos = _hostWindow.AppWindow.Position;
             _lgPreMenuPos = currentPos;
 
             WindowSizeDip menuSize = UiStyleWindowMetrics.MainLiquidGlassMenuOpen;
@@ -355,7 +354,7 @@ public sealed partial class MainWindow : Window
 
             int targetX = currentPos.X;
             int targetY = currentPos.Y;
-            DisplayArea? display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            DisplayArea? display = DisplayArea.GetFromWindowId(_hostWindow.AppWindow.Id, DisplayAreaFallback.Primary);
             if (display is not null)
             {
                 RectInt32 wa = display.WorkArea;
@@ -375,11 +374,11 @@ public sealed partial class MainWindow : Window
 
             if (targetX != currentPos.X || targetY != currentPos.Y)
             {
-                AppWindow.MoveAndResize(new RectInt32(targetX, targetY, wPx, hPx));
+                _hostWindow.AppWindow.MoveAndResize(new RectInt32(targetX, targetY, wPx, hPx));
             }
             else
             {
-                AppWindow.Resize(new SizeInt32(wPx, hPx));
+                _hostWindow.AppWindow.Resize(new SizeInt32(wPx, hPx));
             }
 
             RootGrid.Focus(FocusState.Programmatic);
@@ -394,13 +393,13 @@ public sealed partial class MainWindow : Window
             int hPx = Math.Max(1, (int)Math.Round(target.Height * scale));
 
             if (_lgPreMenuPos is PointInt32 savedPos &&
-                (savedPos.X != AppWindow.Position.X || savedPos.Y != AppWindow.Position.Y))
+                (savedPos.X != _hostWindow.AppWindow.Position.X || savedPos.Y != _hostWindow.AppWindow.Position.Y))
             {
-                AppWindow.MoveAndResize(new RectInt32(savedPos.X, savedPos.Y, wPx, hPx));
+                _hostWindow.AppWindow.MoveAndResize(new RectInt32(savedPos.X, savedPos.Y, wPx, hPx));
             }
             else
             {
-                AppWindow.Resize(new SizeInt32(wPx, hPx));
+                _hostWindow.AppWindow.Resize(new SizeInt32(wPx, hPx));
             }
 
             _lgPreMenuPos = null;

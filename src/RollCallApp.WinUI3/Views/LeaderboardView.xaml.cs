@@ -16,12 +16,13 @@ using Windows.UI;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class LeaderboardWindow : Window
+public sealed partial class LeaderboardView : UserControl
 {
     private const int MinWindowWidthDip = 380;
     private const int MinWindowHeightDip = 440;
     private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
 
+    private readonly LeaderboardWindow _hostWindow;
     private readonly Window _owner;
     private readonly Func<(LeaderboardItem[] Items, int TotalDraws)>? _onResetRequested;
     private readonly ObservableCollection<LeaderboardRowItem> _rows = [];
@@ -58,30 +59,30 @@ public sealed partial class LeaderboardWindow : Window
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
     private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
 
-    public bool IsWinUiLoaded { get; private set; }
-    public bool IsMd3Loaded { get; private set; }
-    public bool IsLiquidGlassLoaded { get; private set; }
-
-    public LeaderboardWindow(
+    internal LeaderboardView(
+        LeaderboardWindow hostWindow,
         Window owner,
         IEnumerable<LeaderboardItem> items,
         int totalDraws,
         Func<(LeaderboardItem[] Items, int TotalDraws)>? onResetRequested = null)
     {
+        _hostWindow = hostWindow;
         _owner = owner;
+        _hostWindow.Title = "点名排行榜";
         _onResetRequested = onResetRequested;
 
         InitializeComponent();
+        _hostWindow.Content = this;
 
         var app = (App)Application.Current;
         _activeStyle = app.CurrentUiStyle;
         EnsureStyleSubtreeRealized(_activeStyle);
 
         WindowSizeDip size = UiStyleWindowMetrics.GetLeaderboardWindowSize(_activeStyle);
-        WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
-            this,
+            _hostWindow,
             owner,
             _winUiRealized ? AppTitleBar : null,
             size.Width,
@@ -92,8 +93,8 @@ public sealed partial class LeaderboardWindow : Window
             minWidthDip: MinWindowWidthDip,
             minHeightDip: MinWindowHeightDip);
 
-        _boundsAnimator = new WindowBoundsAnimator(this);
-        WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        _boundsAnimator = new WindowBoundsAnimator(_hostWindow);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, app.CurrentTheme);
         ApplyStyleChromeAndBrushes(_activeStyle, animateResize: false);
 
         WindowMotionHelper.PrepareWindowEntrance(RootGrid, _activeStyle);
@@ -107,22 +108,22 @@ public sealed partial class LeaderboardWindow : Window
         {
             if (!_closed)
             {
-                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                WindowHelper.ApplyTheme(_hostWindow, RootGrid, ((App)Application.Current).CurrentTheme);
                 UpdateEmptyIllustrationIfVisible();
                 ApplyActiveStyleBrushes();
             }
         };
         RootGrid.Loaded += OnRootGridLoaded;
-        Activated += OnWindowActivated;
-        Closed += OnWindowClosed;
+        _hostWindow.Activated += OnWindowActivated;
+        _hostWindow.Closed += OnWindowClosed;
 
         BindData(items, totalDraws, animateOpen: UiMotion.IsEnabled);
     }
 
     public Task ShowAndWaitAsync()
     {
-        AppWindow.Show();
-        Activate();
+        _hostWindow.AppWindow.Show();
+        _hostWindow.Activate();
         return _tcs.Task;
     }
 
@@ -130,18 +131,14 @@ public sealed partial class LeaderboardWindow : Window
     {
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            IsWinUiLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(WinUiRootContainer));
             _winUiRealized = true;
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            IsMd3Loaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(Md3RootContainer));
             _md3Realized = true;
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, Md3TopBar);
             Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
             Md3EmptyShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
             Md3CloseBtn.Click += (_, _) => _ = CloseGracefullyAsync();
@@ -150,12 +147,10 @@ public sealed partial class LeaderboardWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            IsLiquidGlassLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(LiquidGlassRootContainer));
             _lgRealized = true;
-            LgSheetBackdrop.AttachWindow(this);
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
+            LgSheetBackdrop.AttachWindow(_hostWindow);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
             LgCloseBtn.Click += (_, _) => _ = CloseGracefullyAsync();
             LgDoneBtn.Click += (_, _) => _ = CloseGracefullyAsync();
             LgResetBtn.Click += (_, _) => OnResetClick(LgResetBtn, new RoutedEventArgs());
@@ -193,16 +188,16 @@ public sealed partial class LeaderboardWindow : Window
 
         if (isLiquid && _lgRealized)
         {
-            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LgSheetBackdrop.HitTestSheet);
+            TransparentWindowHelper.EnableDynamicGapClickThrough(_hostWindow, LgSheetBackdrop.HitTestSheet);
         }
         else
         {
-            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+            TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         }
 
         var app = (App)Application.Current;
-        WindowHelper.ApplyWindowChromeForStyle(this, style, _winUiRealized ? AppTitleBar : null, resizable: true, minimizable: false, tallTitleBar: true);
-        WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.ApplyWindowChromeForStyle(_hostWindow, style, _winUiRealized ? AppTitleBar : null, resizable: true, minimizable: false, tallTitleBar: true);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         if (animateResize)
         {
@@ -796,12 +791,12 @@ public sealed partial class LeaderboardWindow : Window
         _isResetDialogOpen = true;
         if (IsLiquidGlassStyle)
         {
-            TransparentWindowHelper.PushClickThroughBlock(this);
+            TransparentWindowHelper.PushClickThroughBlock(_hostWindow);
         }
 
         try
         {
-            RollCallDialogResult result = await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
+            RollCallDialogResult result = await RollCallDialogWindow.ShowStyledAsync(_hostWindow, RootGrid, new RollCallDialogRequest
             {
                 Title = "清空点名记录",
                 IconGlyph = "\uE74D",
@@ -872,7 +867,7 @@ public sealed partial class LeaderboardWindow : Window
         {
             if (IsLiquidGlassStyle)
             {
-                TransparentWindowHelper.PopClickThroughBlock(this);
+                TransparentWindowHelper.PopClickThroughBlock(_hostWindow);
             }
 
             _isResetDialogOpen = false;
@@ -910,7 +905,7 @@ public sealed partial class LeaderboardWindow : Window
     private void OnAppThemeChanged(ElementTheme theme)
     {
         if (_closed) return;
-        WindowHelper.ApplyTheme(this, RootGrid, theme);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, theme);
         UpdateEmptyIllustrationIfVisible();
         ApplyActiveStyleBrushes();
         WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
@@ -920,7 +915,7 @@ public sealed partial class LeaderboardWindow : Window
     {
         if (!_closed)
         {
-            WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, material, keepActiveWhenUnfocused: false);
+            WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, material, keepActiveWhenUnfocused: false);
         }
     }
 
@@ -996,7 +991,7 @@ public sealed partial class LeaderboardWindow : Window
 
         if (!_closed)
         {
-            Close();
+            _hostWindow.Close();
         }
     }
 
@@ -1005,7 +1000,7 @@ public sealed partial class LeaderboardWindow : Window
         _closed = true;
         _boundsAnimator.Dispose();
         SetAllMd3WaveBarsActive(false);
-        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         if (_lgRealized)
         {
             LgSheetBackdrop.SetActive(false);

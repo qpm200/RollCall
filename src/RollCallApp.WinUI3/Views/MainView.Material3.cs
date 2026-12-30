@@ -12,7 +12,7 @@ using RollCallApp.WinUI3.ViewModels;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private static readonly SolidColorBrush s_md3TransparentBrush = new(Colors.Transparent);
 
@@ -41,12 +41,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        IsMd3Loaded = true;
-        Bindings?.Initialize();
-        Bindings?.Update();
+        FindName(nameof(Md3RootContainer));
         _md3Realized = true;
 
-        TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+        TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, Md3TopBar);
 
         Md3IdleShapeHost.SetStaticShape(MaterialShapes.InteractiveBadgeCycle[0]);
         Md3IdleShapeHost.AmbientSpinRadPerSec = 0.22;
@@ -55,8 +53,8 @@ public sealed partial class MainWindow : Window
         Md3AutoExcludeBtn.Click += (_, _) => SetAutoExcludeMode(!_session.DrawAndExcludeMode);
         Md3PinBtn.Click += (_, _) => ToggleAlwaysOnTop();
         Md3MoreBtn.Click += (_, _) => ShowMd3ExpressiveMenu(Md3MoreBtn);
-        Md3MinBtn.Click += (_, _) => WindowHelper.MinimizeWindow(this);
-        Md3CloseBtn.Click += (_, _) => Close();
+        Md3MinBtn.Click += (_, _) => WindowHelper.MinimizeWindow(_hostWindow);
+        Md3CloseBtn.Click += (_, _) => _hostWindow.Close();
         Md3RootContainer.RightTapped += (_, args) =>
         {
             if (IsMaterial3Style)
@@ -70,7 +68,7 @@ public sealed partial class MainWindow : Window
         Md3ActionRow.StrikeClick += (_, _) => OnTempExcludeClick(Md3ActionRow, new RoutedEventArgs());
         Md3ActionRow.ResetClick += (_, _) => OnTempResetClick(Md3ActionRow, new RoutedEventArgs());
 
-        SyncMd3Title(Title);
+        SyncMd3Title(_hostWindow.Title);
         SyncMd3UpdateBadge(_availableUpdate is not null, _availableUpdate?.TagName);
         if (!string.IsNullOrWhiteSpace(_lastStatusNoticeTip))
         {
@@ -88,9 +86,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        IsMd3DialLoaded = true;
-        Bindings?.Initialize();
-        Bindings?.Update();
+        FindName(nameof(Md3DialPresenter));
         _md3DialRealized = true;
         Md3DialPresenter.PhaseChanged += OnMd3DialPhaseChanged;
         Md3DialPresenter.ReadyToCollapse += OnMd3DialReadyToCollapse;
@@ -132,7 +128,7 @@ public sealed partial class MainWindow : Window
         }
 
         _md3Menu ??= new Md3ExpressiveMenu(CreateMenuBindings());
-        _md3Menu.ShowAt(anchor, _md3Brushes, this);
+        _md3Menu.ShowAt(anchor, _md3Brushes, _hostWindow);
     }
 
     private void CleanupMaterial3View()
@@ -296,14 +292,14 @@ public sealed partial class MainWindow : Window
 
         var app = (App)Application.Current;
         WindowHelper.ApplyWindowChromeForStyle(
-            this,
+            _hostWindow,
             style,
             _winUiRealized ? AppTitleBar : null,
             resizable: false,
             minimizable: true,
             tallTitleBar: true);
         WindowHelper.TryApplyBackdropForStyle(
-            this,
+            _hostWindow,
             style,
             app.CurrentBackdropMaterial,
             keepActiveWhenUnfocused: true);
@@ -311,11 +307,11 @@ public sealed partial class MainWindow : Window
         if (isLiquid && _lgRealized)
         {
             RootGrid.Background = s_md3TransparentBrush;
-            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LiquidGlassRootContainer.HitTestInteractive);
+            TransparentWindowHelper.EnableDynamicGapClickThrough(_hostWindow, LiquidGlassRootContainer.HitTestInteractive);
         }
         else
         {
-            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+            TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         }
 
         // Configure EdgeAutoHide: Liquid Glass uses Top-Edge-Only Dynamic Island pill (accounting for 24dp shadow inset).
@@ -326,7 +322,7 @@ public sealed partial class MainWindow : Window
         UpdateThemeAwareVisuals();
         UpdatePinVisual(animate: false);
         UpdateAutoExcludeModeVisual();
-        SyncMd3Title(Title);
+        SyncMd3Title(_hostWindow.Title);
         SyncAllStylesUpdateBadge(_availableUpdate is not null, _availableUpdate?.TagName);
         SyncIdleAnimationGating();
 
@@ -368,9 +364,7 @@ public sealed partial class MainWindow : Window
             {
                 if (!_styleMorphPulseRealized)
                 {
-                    IsStyleMorphPulseLoaded = true;
-                    Bindings?.Initialize();
-                    Bindings?.Update();
+                    FindName(nameof(StyleMorphPulseHost));
                     _styleMorphPulseRealized = true;
                 }
 

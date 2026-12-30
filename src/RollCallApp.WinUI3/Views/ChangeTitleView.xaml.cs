@@ -12,10 +12,11 @@ using Windows.UI;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class ChangeTitleWindow : Window
+public sealed partial class ChangeTitleView : UserControl
 {
     private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
 
+    private readonly ChangeTitleWindow _hostWindow;
     private readonly Window _owner;
     private readonly string _defaultTitle;
     private readonly TaskCompletionSource<string?> _tcs = new();
@@ -37,27 +38,26 @@ public sealed partial class ChangeTitleWindow : Window
     private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
     private TextBox? ActiveTitleBox => IsLiquidGlassStyle ? LgTitleTextBox : (IsMaterial3Style ? Md3TitleTextBox : TitleTextBox);
 
-    public bool IsWinUiLoaded { get; private set; }
-    public bool IsMd3Loaded { get; private set; }
-    public bool IsLiquidGlassLoaded { get; private set; }
-
-    public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
+    internal ChangeTitleView(ChangeTitleWindow hostWindow, Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
     {
+        _hostWindow = hostWindow;
         _owner = owner;
         _defaultTitle = defaultTitle;
         _currentTitleText = currentTitle;
 
+        _hostWindow.Title = "修改标题";
         InitializeComponent();
+        _hostWindow.Content = this;
 
         var app = (App)Application.Current;
         _activeStyle = app.CurrentUiStyle;
         EnsureStyleSubtreeRealized(_activeStyle);
 
         WindowSizeDip size = UiStyleWindowMetrics.GetChangeTitleWindowSize(_activeStyle);
-        WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
-            this,
+            _hostWindow,
             owner,
             _winUiRealized ? AppTitleBar : null,
             size.Width,
@@ -66,8 +66,8 @@ public sealed partial class ChangeTitleWindow : Window
             modal: true,
             tallTitleBar: false);
 
-        _boundsAnimator = new WindowBoundsAnimator(this);
-        WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        _boundsAnimator = new WindowBoundsAnimator(_hostWindow);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, app.CurrentTheme);
         ApplyStyleChromeAndBrushes(_activeStyle, animateResize: false);
 
         WindowMotionHelper.PrepareWindowEntrance(RootGrid, _activeStyle);
@@ -102,18 +102,18 @@ public sealed partial class ChangeTitleWindow : Window
         {
             if (!_resultSet)
             {
-                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                WindowHelper.ApplyTheme(_hostWindow, RootGrid, ((App)Application.Current).CurrentTheme);
                 ApplyActiveStyleBrushes();
             }
         };
-        Activated += OnWindowActivated;
-        Closed += OnWindowClosed;
+        _hostWindow.Activated += OnWindowActivated;
+        _hostWindow.Closed += OnWindowClosed;
     }
 
     public Task<string?> ShowAndWaitAsync()
     {
-        AppWindow.Show();
-        Activate();
+        _hostWindow.AppWindow.Show();
+        _hostWindow.Activate();
         return _tcs.Task;
     }
 
@@ -121,19 +121,15 @@ public sealed partial class ChangeTitleWindow : Window
     {
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            IsWinUiLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(WinUiRootContainer));
             _winUiRealized = true;
             TitleTextBox.Text = _currentTitleText;
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            IsMd3Loaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(Md3RootContainer));
             _md3Realized = true;
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, Md3TopBar);
             Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
             Md3CloseBtn.Click += (_, _) => Cancel();
             Md3CancelBtn.Click += (_, _) => Cancel();
@@ -143,12 +139,10 @@ public sealed partial class ChangeTitleWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            IsLiquidGlassLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(LiquidGlassRootContainer));
             _lgRealized = true;
-            LgSheetBackdrop.AttachWindow(this);
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
+            LgSheetBackdrop.AttachWindow(_hostWindow);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
             LgCloseBtn.Click += (_, _) => Cancel();
             LgCancelBtn.Click += (_, _) => Cancel();
             LgConfirmBtn.Click += (_, _) => Confirm();
@@ -176,16 +170,16 @@ public sealed partial class ChangeTitleWindow : Window
 
         if (isLiquid && _lgRealized)
         {
-            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LgSheetBackdrop.HitTestSheet);
+            TransparentWindowHelper.EnableDynamicGapClickThrough(_hostWindow, LgSheetBackdrop.HitTestSheet);
         }
         else
         {
-            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+            TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         }
 
         var app = (App)Application.Current;
-        WindowHelper.ApplyWindowChromeForStyle(this, style, _winUiRealized ? AppTitleBar : null, resizable: false, minimizable: false, tallTitleBar: false);
-        WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.ApplyWindowChromeForStyle(_hostWindow, style, _winUiRealized ? AppTitleBar : null, resizable: false, minimizable: false, tallTitleBar: false);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         if (animateResize)
         {
@@ -338,7 +332,7 @@ public sealed partial class ChangeTitleWindow : Window
     private void OnAppThemeChanged(ElementTheme theme)
     {
         if (_resultSet) return;
-        WindowHelper.ApplyTheme(this, RootGrid, theme);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, theme);
         ApplyActiveStyleBrushes();
         WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
     }
@@ -347,7 +341,7 @@ public sealed partial class ChangeTitleWindow : Window
     {
         if (!_resultSet)
         {
-            WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, material, keepActiveWhenUnfocused: false);
+            WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, material, keepActiveWhenUnfocused: false);
         }
     }
 
@@ -480,13 +474,13 @@ public sealed partial class ChangeTitleWindow : Window
         {
         }
 
-        Close();
+        _hostWindow.Close();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _boundsAnimator.Dispose();
-        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         if (_lgRealized)
         {
             LgSheetBackdrop.SetActive(false);

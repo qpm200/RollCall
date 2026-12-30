@@ -23,13 +23,14 @@ using WinRT.Interop;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class RosterManagerWindow : Window
+public sealed partial class RosterManagerView : UserControl
 {
     private const int MinWindowWidthDip = 460;
     private const int MinWindowHeightDip = 480;
     private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
     private static readonly char[] AddNameDelimiters = ['\r', '\n', ',', '，', '、', ';', '；'];
 
+    private readonly RosterManagerWindow _hostWindow;
     private readonly Window _owner;
     private readonly string _rosterFilePath;
     private readonly bool _rosterFileExists;
@@ -66,22 +67,23 @@ public sealed partial class RosterManagerWindow : Window
 
     public bool UsedExcludeAll => _usedExcludeAll;
     public bool ImportedNewRoster => _importedNewRoster;
-    public bool IsWinUiLoaded { get; private set; }
-    public bool IsMd3Loaded { get; private set; }
-    public bool IsLiquidGlassLoaded { get; private set; }
 
-    public RosterManagerWindow(
+    internal RosterManagerView(
+        RosterManagerWindow hostWindow,
         Window owner,
         IEnumerable<RosterEntry> entries,
         string rosterFilePath,
         bool fileExists,
         string? noticeMessage = null)
     {
+        _hostWindow = hostWindow;
         _owner = owner;
+        _hostWindow.Title = "名册管理";
         _rosterFilePath = rosterFilePath;
         _rosterFileExists = fileExists;
 
         InitializeComponent();
+        _hostWindow.Content = this;
 
         _allItems = entries
             .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Name))
@@ -100,10 +102,10 @@ public sealed partial class RosterManagerWindow : Window
         EnsureStyleSubtreeRealized(_activeStyle);
 
         WindowSizeDip size = UiStyleWindowMetrics.GetRosterWindowSize(_activeStyle);
-        WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
-            this,
+            _hostWindow,
             owner,
             _winUiRealized ? AppTitleBar : null,
             size.Width,
@@ -114,8 +116,8 @@ public sealed partial class RosterManagerWindow : Window
             minWidthDip: MinWindowWidthDip,
             minHeightDip: MinWindowHeightDip);
 
-        _boundsAnimator = new WindowBoundsAnimator(this);
-        WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        _boundsAnimator = new WindowBoundsAnimator(_hostWindow);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, app.CurrentTheme);
         ApplyStyleChromeAndBrushes(_activeStyle, animateResize: false);
 
         WindowMotionHelper.PrepareWindowEntrance(RootGrid, _activeStyle);
@@ -142,13 +144,13 @@ public sealed partial class RosterManagerWindow : Window
         {
             if (!_resultSet)
             {
-                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                WindowHelper.ApplyTheme(_hostWindow, RootGrid, ((App)Application.Current).CurrentTheme);
                 UpdateEmptyIllustrationIfVisible();
                 ApplyActiveStyleBrushes();
             }
         };
-        Activated += OnWindowActivated;
-        Closed += OnWindowClosed;
+        _hostWindow.Activated += OnWindowActivated;
+        _hostWindow.Closed += OnWindowClosed;
 
         ApplyFilter();
         UpdateStats(animate: false);
@@ -161,9 +163,7 @@ public sealed partial class RosterManagerWindow : Window
 
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            IsWinUiLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(WinUiRootContainer));
             _winUiRealized = true;
             AppTitleBar.Subtitle = fileName;
             ToolTipService.SetToolTip(OpenFolderButton, folderTip);
@@ -175,9 +175,7 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            IsMd3Loaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(Md3RootContainer));
             _md3Realized = true;
             Md3SubtitleText.Text = fileName;
             ToolTipService.SetToolTip(Md3OpenFolderBtn, folderTip);
@@ -187,9 +185,7 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            IsLiquidGlassLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(LiquidGlassRootContainer));
             _lgRealized = true;
             LgSubtitleText.Text = fileName;
             ToolTipService.SetToolTip(LgOpenFolderBtn, folderTip);
@@ -201,7 +197,7 @@ public sealed partial class RosterManagerWindow : Window
 
     private void InitializeMd3Controls()
     {
-        TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
+        TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, Md3TopBar);
         Md3HeaderShape.SetStaticShape(MaterialShapeKind.Clover4Leaf);
         Md3EmptyShape.SetStaticShape(MaterialShapeKind.SoftBurst);
 
@@ -340,16 +336,16 @@ public sealed partial class RosterManagerWindow : Window
 
         if (isLiquid && _lgRealized)
         {
-            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LgSheetBackdrop.HitTestSheet);
+            TransparentWindowHelper.EnableDynamicGapClickThrough(_hostWindow, LgSheetBackdrop.HitTestSheet);
         }
         else
         {
-            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+            TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         }
 
         var app = (App)Application.Current;
-        WindowHelper.ApplyWindowChromeForStyle(this, style, _winUiRealized ? AppTitleBar : null, resizable: true, minimizable: false, tallTitleBar: true);
-        WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.ApplyWindowChromeForStyle(_hostWindow, style, _winUiRealized ? AppTitleBar : null, resizable: true, minimizable: false, tallTitleBar: true);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         if (animateResize)
         {
@@ -477,8 +473,8 @@ public sealed partial class RosterManagerWindow : Window
 
     public Task<RosterEntry[]?> ShowAndWaitAsync()
     {
-        AppWindow.Show();
-        Activate();
+        _hostWindow.AppWindow.Show();
+        _hostWindow.Activate();
         return _tcs.Task;
     }
 
@@ -492,7 +488,7 @@ public sealed partial class RosterManagerWindow : Window
     private void OnAppThemeChanged(ElementTheme theme)
     {
         if (_resultSet) return;
-        WindowHelper.ApplyTheme(this, RootGrid, theme);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, theme);
         UpdateEmptyIllustrationIfVisible();
         ApplyActiveStyleBrushes();
         WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
@@ -502,7 +498,7 @@ public sealed partial class RosterManagerWindow : Window
     {
         if (!_resultSet)
         {
-            WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, material, keepActiveWhenUnfocused: false);
+            WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeStyle, material, keepActiveWhenUnfocused: false);
         }
     }
 
@@ -718,7 +714,7 @@ public sealed partial class RosterManagerWindow : Window
                 ViewMode = PickerViewMode.List
             };
             picker.FileTypeFilter.Add(".txt");
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_hostWindow));
 
             StorageFile? file = await picker.PickSingleFileAsync();
             if (file is not null && !_resultSet)
@@ -796,7 +792,7 @@ public sealed partial class RosterManagerWindow : Window
             ApplyDropOverlayStyle();
             if (IsLiquidGlassStyle && !_dropOverlayBlockedClickThrough)
             {
-                TransparentWindowHelper.PushClickThroughBlock(this);
+                TransparentWindowHelper.PushClickThroughBlock(_hostWindow);
                 _dropOverlayBlockedClickThrough = true;
             }
 
@@ -816,7 +812,7 @@ public sealed partial class RosterManagerWindow : Window
             DropHintOverlay.Visibility = Visibility.Collapsed;
             if (_dropOverlayBlockedClickThrough)
             {
-                TransparentWindowHelper.PopClickThroughBlock(this);
+                TransparentWindowHelper.PopClickThroughBlock(_hostWindow);
                 _dropOverlayBlockedClickThrough = false;
             }
         }
@@ -1534,13 +1530,13 @@ public sealed partial class RosterManagerWindow : Window
         {
         }
 
-        Close();
+        _hostWindow.Close();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _boundsAnimator.Dispose();
-        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         CleanupLiquidGlassControls();
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;

@@ -14,75 +14,13 @@ using Windows.UI;
 
 namespace RollCallApp.WinUI3;
 
-public enum RollCallDialogOutcome
-{
-    Closed = 0,
-    Primary = 1,
-    Secondary = 2
-}
-
-public sealed class RollCallDialogRequest
-{
-    public required string Title { get; init; }
-    public string? Subtitle { get; init; }
-    public string? Message { get; init; }
-    public string? NotesText { get; init; }
-    public string? IconGlyph { get; init; }
-    public string? PrimaryButtonText { get; init; }
-    public string? SecondaryButtonText { get; init; }
-    public string? CloseButtonText { get; init; } = "关闭";
-    public bool IsPrimaryDestructive { get; init; }
-    public bool IsBusyIndeterminate { get; init; }
-    public string? BusyText { get; init; }
-    public string? ToggleLabel { get; init; }
-    public bool PreferStandaloneOnWinUI { get; init; }
-    public double WidthDip { get; init; } = 400.0;
-    public double HeightDip { get; init; } = 240.0;
-
-    /// <summary>
-    /// Optional intercept handler when Primary button is clicked.
-    /// Return true to keep the dialog open (e.g. during live update download), false to close with Primary outcome.
-    /// </summary>
-    public Func<RollCallDialogController, bool>? OnPrimaryIntercept { get; init; }
-    public Action? OnClosing { get; init; }
-}
-
-public sealed class RollCallDialogResult
-{
-    public RollCallDialogOutcome Outcome { get; init; }
-    public bool IsToggleChecked { get; init; }
-}
-
-/// <summary>
-/// Live UI controller exposed to long-running dialog workflows (such as in-app update download/verify).
-/// </summary>
-public sealed class RollCallDialogController
-{
-    private readonly RollCallDialogWindow _window;
-
-    internal RollCallDialogController(RollCallDialogWindow window)
-    {
-        _window = window;
-    }
-
-    public bool IsToggleChecked => _window.GetToggleChecked();
-
-    public void SetProgress(double fraction01, string statusText) =>
-        _window.SetDownloadProgress(fraction01, statusText);
-
-    public void SetDownloadingState(bool downloading, string? primaryLabel = null, string? closeLabel = null) =>
-        _window.SetDownloadingState(downloading, primaryLabel, closeLabel);
-
-    public void ForceClose(RollCallDialogOutcome outcome = RollCallDialogOutcome.Closed) =>
-        _window.ForceCloseWithOutcome(outcome);
-}
-
 /// <summary>
 /// Unified standalone 3-style modal dialog window covering WinUI Fluent, Android 16 Material 3 Expressive,
 /// and Apple Liquid Glass v5 across all in-app confirmation, notice, busy-check, and update release flows.
 /// </summary>
-public sealed partial class RollCallDialogWindow : Window
+public sealed partial class RollCallDialogView : UserControl
 {
+    private readonly RollCallDialogWindow _hostWindow;
     private readonly Window _owner;
     private readonly RollCallDialogRequest _request;
     private readonly RollCallDialogController _controller;
@@ -95,16 +33,14 @@ public sealed partial class RollCallDialogWindow : Window
     private bool _hasEntered;
     private double _lastProgressFraction;
 
-    public bool IsWinUiLoaded { get; private set; }
-    public bool IsMd3Loaded { get; private set; }
-    public bool IsLiquidGlassLoaded { get; private set; }
-
-    public RollCallDialogWindow(Window owner, RollCallDialogRequest request, AppUiStyle? overrideStyle = null, bool? overrideDark = null)
+    internal RollCallDialogView(RollCallDialogWindow hostWindow, Window owner, RollCallDialogRequest request, AppUiStyle? overrideStyle = null, bool? overrideDark = null)
     {
+        _hostWindow = hostWindow;
         _owner = owner;
         _request = request;
-        _controller = new RollCallDialogController(this);
+        _controller = new RollCallDialogController(_hostWindow);
         InitializeComponent();
+        _hostWindow.Content = this;
 
         var app = (App)Application.Current;
         _style = overrideStyle ?? app.CurrentUiStyle;
@@ -113,13 +49,13 @@ public sealed partial class RollCallDialogWindow : Window
             : app.CurrentTheme;
         _isDark = overrideDark ?? WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
 
-        Title = request.Title;
+        _hostWindow.Title = request.Title;
         int wDip = (int)Math.Ceiling(Math.Max(340.0, request.WidthDip) + (_style == AppUiStyle.LiquidGlass ? 28.0 : 0.0));
         int hDip = (int)Math.Ceiling(Math.Max(188.0, request.HeightDip) + (_style == AppUiStyle.LiquidGlass ? 28.0 : 0.0));
 
-        WindowHelper.TryApplyBackdropForStyle(this, _style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, _style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
         WindowHelper.ConfigureOwnedChildWindow(
-            this,
+            _hostWindow,
             owner,
             titleBarElement: null,
             widthDip: wDip,
@@ -127,62 +63,23 @@ public sealed partial class RollCallDialogWindow : Window
             resizable: false,
             modal: true,
             tallTitleBar: false);
-        WindowHelper.ApplyWindowChromeForStyle(this, _style, winUiTitleBar: null, resizable: false, minimizable: false, tallTitleBar: false);
-        WindowHelper.ApplyTheme(this, RootGrid, effectiveTheme);
+        WindowHelper.ApplyWindowChromeForStyle(_hostWindow, _style, winUiTitleBar: null, resizable: false, minimizable: false, tallTitleBar: false);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, effectiveTheme);
 
         RealizeAndPopulateStyleTree();
         WindowMotionHelper.PrepareWindowEntrance(RootGrid, _style);
 
         RootGrid.Loaded += OnRootLoaded;
         RootGrid.KeyDown += OnRootKeyDown;
-        Closed += OnWindowClosed;
-    }
-
-    public static async Task<RollCallDialogResult> ShowStyledAsync(
-        Window owner,
-        FrameworkElement ownerRoot,
-        RollCallDialogRequest request)
-    {
-        var app = (App)Application.Current;
-        if (app.CurrentUiStyle == AppUiStyle.WinUI &&
-            !request.PreferStandaloneOnWinUI &&
-            !request.IsBusyIndeterminate &&
-            request.OnPrimaryIntercept is null &&
-            ownerRoot.XamlRoot is not null)
-        {
-            var cd = new ContentDialog
-            {
-                Title = request.Title,
-                Content = request.Message ?? string.Empty,
-                PrimaryButtonText = request.PrimaryButtonText ?? string.Empty,
-                SecondaryButtonText = request.SecondaryButtonText ?? string.Empty,
-                CloseButtonText = request.CloseButtonText ?? "知道了",
-                DefaultButton = !string.IsNullOrEmpty(request.PrimaryButtonText)
-                    ? ContentDialogButton.Primary
-                    : ContentDialogButton.Close,
-                RequestedTheme = ownerRoot.ActualTheme,
-                XamlRoot = ownerRoot.XamlRoot
-            };
-            ContentDialogResult r = await cd.ShowAsync();
-            RollCallDialogOutcome outcome = r switch
-            {
-                ContentDialogResult.Primary => RollCallDialogOutcome.Primary,
-                ContentDialogResult.Secondary => RollCallDialogOutcome.Secondary,
-                _ => RollCallDialogOutcome.Closed
-            };
-            return new RollCallDialogResult { Outcome = outcome, IsToggleChecked = false };
-        }
-
-        var dlg = new RollCallDialogWindow(owner, request);
-        return await dlg.ShowAndWaitAsync();
+        _hostWindow.Closed += OnWindowClosed;
     }
 
     public RollCallDialogController Controller => _controller;
 
     public Task<RollCallDialogResult> ShowAndWaitAsync()
     {
-        AppWindow.Show();
-        Activate();
+        _hostWindow.AppWindow.Show();
+        _hostWindow.Activate();
         return _tcs.Task;
     }
 
@@ -282,9 +179,7 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (_style == AppUiStyle.Material3)
         {
-            IsMd3Loaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(Md3DialogRoot));
             Md3ThemeBrushes brushes = app.CreateMd3Brushes(_isDark);
             RootGrid.Background = brushes.SurfaceLow;
 
@@ -375,22 +270,20 @@ public sealed partial class RollCallDialogWindow : Window
                 Md3PrimaryButton.Visibility = Visibility.Visible;
             }
 
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3DialogRoot);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, Md3DialogRoot);
             return;
         }
 
         if (_style == AppUiStyle.LiquidGlass)
         {
-            IsLiquidGlassLoaded = true;
-            Bindings?.Initialize();
-            Bindings?.Update();
+            FindName(nameof(LiquidGlassDialogRoot));
             RootGrid.Background = new SolidColorBrush(Colors.Transparent);
 
-            LgDialogBackdrop.AttachWindow(this);
+            LgDialogBackdrop.AttachWindow(_hostWindow);
             LgDialogBackdrop.SetActive(true);
             LgDialogBackdrop.ApplyTheme(_isDark, app.CurrentLiquidGlassDesktopRefraction);
-            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LgDialogBackdrop.HitTestSheet);
-            TransparentWindowHelper.AttachEmptySpaceDrag(this, LiquidGlassDialogRoot, () => LgDialogBackdrop.RefreshSurface());
+            TransparentWindowHelper.EnableDynamicGapClickThrough(_hostWindow, LgDialogBackdrop.HitTestSheet);
+            TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, LiquidGlassDialogRoot, () => LgDialogBackdrop.RefreshSurface());
 
             var primaryInk = new SolidColorBrush(_isDark ? Color.FromArgb(245, 250, 252, 255) : Color.FromArgb(240, 18, 24, 38));
             var secondaryInk = new SolidColorBrush(_isDark ? Color.FromArgb(190, 215, 224, 242) : Color.FromArgb(185, 50, 60, 82));
@@ -474,9 +367,7 @@ public sealed partial class RollCallDialogWindow : Window
         }
 
         // WinUI Fluent standalone layout
-        IsWinUiLoaded = true;
-        Bindings?.Initialize();
-        Bindings?.Update();
+        FindName(nameof(WinUiDialogRoot));
         WinUiTitleText.Text = _request.Title;
 
         if (_request.IsBusyIndeterminate)
@@ -624,7 +515,7 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (!_isClosed)
         {
-            Close();
+            _hostWindow.Close();
         }
     }
 
@@ -641,7 +532,7 @@ public sealed partial class RollCallDialogWindow : Window
         if (Md3BusyWave is not null) Md3BusyWave.SetAnimationActive(false);
         if (Md3ProgressBar is not null) Md3ProgressBar.SetAnimationActive(false);
 
-        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        TransparentWindowHelper.DisableDynamicGapClickThrough(_hostWindow);
         if (LgDialogBackdrop is not null)
         {
             LgDialogBackdrop.SetActive(false);

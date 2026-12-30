@@ -11,7 +11,7 @@ using Windows.Storage;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private bool _isDropOverlayVisible;
     private bool _dropOverlayBlockedClickThrough;
@@ -121,7 +121,7 @@ public sealed partial class MainWindow : Window
             ApplyDropHintOverlayStyle();
             if (IsLiquidGlassStyle && !_dropOverlayBlockedClickThrough)
             {
-                TransparentWindowHelper.PushClickThroughBlock(this);
+                TransparentWindowHelper.PushClickThroughBlock(_hostWindow);
                 _dropOverlayBlockedClickThrough = true;
             }
 
@@ -146,7 +146,7 @@ public sealed partial class MainWindow : Window
             DropHintOverlay.Visibility = Visibility.Collapsed;
             if (_dropOverlayBlockedClickThrough)
             {
-                TransparentWindowHelper.PopClickThroughBlock(this);
+                TransparentWindowHelper.PopClickThroughBlock(_hostWindow);
                 _dropOverlayBlockedClickThrough = false;
             }
         }
@@ -221,7 +221,7 @@ public sealed partial class MainWindow : Window
         SetLiquidGlassModalBlocked(true);
         try
         {
-            RollCallDialogResult result = await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
+            RollCallDialogResult result = await RollCallDialogWindow.ShowStyledAsync(_hostWindow, RootGrid, new RollCallDialogRequest
             {
                 Title = "导入新名单",
                 IconGlyph = "\uE898",
@@ -309,7 +309,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var managerWindow = new RosterManagerWindow(
-                this,
+                _hostWindow,
                 _session.GetRosterSnapshot(),
                 _session.RosterFilePath,
                 _session.RosterFileExists,
@@ -396,7 +396,7 @@ public sealed partial class MainWindow : Window
         SetLiquidGlassModalBlocked(true);
         try
         {
-            await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
+            await RollCallDialogWindow.ShowStyledAsync(_hostWindow, RootGrid, new RollCallDialogRequest
             {
                 Title = "操作提示",
                 IconGlyph = "\uE7BA",
@@ -458,13 +458,13 @@ public sealed partial class MainWindow : Window
         SetLiquidGlassModalBlocked(true);
         try
         {
-            var dialog = new ChangeTitleWindow(this, Title, AppSettings.DefaultWindowTitle);
+            var dialog = new ChangeTitleWindow(_hostWindow, _hostWindow.Title, AppSettings.DefaultWindowTitle);
             _activeChildWindow = dialog;
             string? newTitle = await dialog.ShowAndWaitAsync();
             if (!_isClosed && newTitle is not null)
             {
                 string trimmed = string.IsNullOrWhiteSpace(newTitle) ? AppSettings.DefaultWindowTitle : newTitle.Trim();
-                Title = trimmed;
+                _hostWindow.Title = trimmed;
                 if (AppTitleBar is not null)
                 {
                     AppTitleBar.Title = trimmed;
@@ -535,7 +535,7 @@ public sealed partial class MainWindow : Window
         {
             (LeaderboardItem[] items, int totalDraws) = _session.GetLeaderboardSnapshot();
             var leaderboardWindow = new LeaderboardWindow(
-                this,
+                _hostWindow,
                 items,
                 totalDraws,
                 onResetRequested: _session.ResetDrawStatistics);

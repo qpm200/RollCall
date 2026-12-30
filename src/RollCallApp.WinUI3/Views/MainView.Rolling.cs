@@ -9,7 +9,7 @@ using Windows.System;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private bool _winUiShowingStrikeCount;
 

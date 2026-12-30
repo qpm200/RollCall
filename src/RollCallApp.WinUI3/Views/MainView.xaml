@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="RollCallApp.WinUI3.MainWindow"
+<UserControl
+    x:Class="RollCallApp.WinUI3.MainView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:RollCallApp.WinUI3.Controls"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
-    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass"
-    Title="随机点名助手">
+    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass">
 
     <Grid
         x:Name="RootGrid"
@@ -26,7 +25,7 @@
         <!-- =============================================================== -->
         <!-- Style 1: Windows 11 Fluent Design (Default, 100% Preserved)     -->
         <!-- =============================================================== -->
-        <Grid x:Name="WinUiRootContainer" x:Load="{x:Bind IsWinUiLoaded, Mode=OneWay}">
+        <Grid x:Name="WinUiRootContainer" x:Load="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -318,7 +317,7 @@
         <!-- =============================================================== -->
         <!-- Style 2: Android 16 Material 3 Expressive                       -->
         <!-- =============================================================== -->
-        <Grid x:Name="Md3RootContainer" x:Load="{x:Bind IsMd3Loaded, Mode=OneWay}" Visibility="Collapsed">
+        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -528,7 +527,7 @@
                     <!-- Expanded 24-character AOSP dual-ring clock dial (deferred until first draw) -->
                     <md3:Md3ClockDialPresenter
                         x:Name="Md3DialPresenter"
-                        x:Load="{x:Bind IsMd3DialLoaded, Mode=OneWay}"
+                        x:Load="False"
                         Grid.Row="0"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
@@ -554,13 +553,13 @@
         <!-- =============================================================== -->
         <lg:LiquidGlassFloatingMainPresenter
             x:Name="LiquidGlassRootContainer"
-            x:Load="{x:Bind IsLiquidGlassLoaded, Mode=OneWay}"
+            x:Load="False"
             Visibility="Collapsed" />
 
         <!-- Centered Circle -> SoftBurst morph pulse when switching into Material 3 -->
         <md3:Md3ShapeHost
             x:Name="StyleMorphPulseHost"
-            x:Load="{x:Bind IsStyleMorphPulseLoaded, Mode=OneWay}"
+            x:Load="False"
             Width="104"
             Height="104"
             HorizontalAlignment="Center"
@@ -601,4 +600,4 @@
             </StackPanel>
         </Border>
     </Grid>
-</Window>
+</UserControl>

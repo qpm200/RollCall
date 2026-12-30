@@ -16,7 +16,7 @@ using Windows.UI;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private const string HomepageUrl = "https://github.com/qpm200";
     internal const string EmptyPoolDisplayText = RollCallSessionController.EmptyPoolDisplayText;
@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private readonly SolidColorBrush _rollingButtonBackground;
     private readonly SolidColorBrush _rollingButtonForeground;
 
+    private readonly MainWindow _hostWindow;
     private readonly IRollCallService _rollService;
     private readonly RollCallSessionController _session;
     private readonly EdgeAutoHideController _edgeAutoHide;
@@ -40,12 +41,6 @@ public sealed partial class MainWindow : Window
     private string? _lastStatusNoticeTip;
     private string? _lastEmptyCardTip;
 
-    public bool IsWinUiLoaded { get; private set; }
-    public bool IsMd3Loaded { get; private set; }
-    public bool IsMd3DialLoaded { get; private set; }
-    public bool IsLiquidGlassLoaded { get; private set; }
-    public bool IsStyleMorphPulseLoaded { get; private set; }
-
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
     private DispatcherTimer? _developerHoldTimer;
@@ -53,7 +48,8 @@ public sealed partial class MainWindow : Window
     private UpdateReleaseInfo? _availableUpdate;
     private CancellationTokenSource? _updateCheckCts;
 
-    internal MainWindow(
+    internal MainView(
+        MainWindow hostWindow,
         IRollCallService rollService,
         IRosterStore rosterStore,
         IWeightStateStore? weightStateStore = null,
@@ -63,6 +59,7 @@ public sealed partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(rollService);
         ArgumentNullException.ThrowIfNull(rosterStore);
 
+        _hostWindow = hostWindow;
         _rollService = rollService;
         string resolvedRosterPath = !string.IsNullOrWhiteSpace(initialRosterPath)
             ? Path.GetFullPath(initialRosterPath)
@@ -95,7 +92,8 @@ public sealed partial class MainWindow : Window
         }
 
         InitializeComponent();
-        _boundsAnimator = new WindowBoundsAnimator(this);
+        _hostWindow.Content = this;
+        _boundsAnimator = new WindowBoundsAnimator(_hostWindow);
 
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         _rollingButtonForeground = new SolidColorBrush(Colors.White);
@@ -103,9 +101,9 @@ public sealed partial class MainWindow : Window
         string initialTitle = initialSettings is not null
             ? initialSettings.ResolveWindowTitle()
             : AppSettings.DefaultWindowTitle;
-        Title = initialTitle;
+        _hostWindow.Title = initialTitle;
 
-        _edgeAutoHide = new EdgeAutoHideController(this);
+        _edgeAutoHide = new EdgeAutoHideController(_hostWindow);
         _edgeAutoHide.DynamicIslandDockedChanged += OnEdgeDynamicIslandDockedChanged;
         _edgeAutoHide.RestoredFromEdge += OnEdgeRestoredFromEdge;
         if (initialSettings is not null)
@@ -113,13 +111,13 @@ public sealed partial class MainWindow : Window
             _edgeAutoHide.SetEnabled(initialSettings.EdgeAutoHideEnabled);
         }
 
-        // Realize ONLY the active startup style subtree (other styles stay unloaded via x:Load="{x:Bind ...}").
+        // Realize ONLY the active startup style subtree (other styles stay unloaded via x:Load="False" inside UserControl).
         AppUiStyle startupStyle = app.CurrentUiStyle;
         EnsureStyleSubtreeRealized(startupStyle);
 
         WindowSizeDip startupSize = UiStyleWindowMetrics.GetMainWindowSize(startupStyle, expanded: false);
         WindowHelper.ConfigurePrimaryWindow(
-            this,
+            _hostWindow,
             startupStyle == AppUiStyle.WinUI && _winUiRealized ? AppTitleBar : null,
             startupSize.Width,
             startupSize.Height,
@@ -128,19 +126,19 @@ public sealed partial class MainWindow : Window
             savedLeftPx: initialSettings?.WindowLeftPx,
             savedTopPx: initialSettings?.WindowTopPx);
 
-        AppWindow.Changed += OnMainAppWindowChanged;
+        _hostWindow.AppWindow.Changed += OnMainAppWindowChanged;
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnAppBackdropMaterialChanged;
         app.UiStyleChanged += OnAppUiStyleChanged;
         app.MonetSeedChanged += OnAppMonetSeedChanged;
         app.LiquidGlassDesktopRefractionChanged += OnAppLiquidGlassDesktopRefractionChanged;
-        WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
+        WindowHelper.ApplyTheme(_hostWindow, RootGrid, app.CurrentTheme);
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_isClosed)
             {
-                WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
+                WindowHelper.ApplyTheme(_hostWindow, RootGrid, ((App)Application.Current).CurrentTheme);
                 UpdateThemeAwareVisuals();
             }
         };
@@ -160,8 +158,8 @@ public sealed partial class MainWindow : Window
         ApplyActiveUiStyle(startupStyle, animate: false);
         ApplyUiState(init.UiState, syncDisplay: true);
         _edgeAutoHide.Start();
-        Activated += OnWindowActivated;
-        Closed += OnWindowClosed;
+        _hostWindow.Activated += OnWindowActivated;
+        _hostWindow.Closed += OnWindowClosed;
 
         // Only run delayed silent update check in normal app mode (never during headless CI capture).
         if (initialSettings is not null)
@@ -195,12 +193,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        IsWinUiLoaded = true;
-        Bindings?.Initialize();
-        Bindings?.Update();
+        FindName(nameof(WinUiRootContainer));
         _winUiRealized = true;
 
-        AppTitleBar.Title = Title;
+        AppTitleBar.Title = _hostWindow.Title;
         AppTitleBar.Subtitle = string.Empty;
         LoadTitleBarIcon();
 
@@ -236,7 +232,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnMainAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    private void OnMainAppWindowChanged(_hostWindow.AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_isClosed)
         {
@@ -314,7 +310,7 @@ public sealed partial class MainWindow : Window
             }
 
             _edgeAutoHide.ForceShowFromEdge();
-            WindowHelper.BringWindowToForeground(this);
+            WindowHelper.BringWindowToForeground(_hostWindow);
         });
     }
 
@@ -328,7 +324,7 @@ public sealed partial class MainWindow : Window
         app.Settings.AlwaysOnTop = _alwaysOnTop;
         app.Settings.EdgeAutoHideEnabled = _edgeAutoHide.IsEnabled;
         app.Settings.AnimationsEnabled = _reelAnimationEnabled;
-        app.Settings.CustomTitle = string.IsNullOrWhiteSpace(Title) ? AppSettings.DefaultWindowTitle : Title.Trim();
+        app.Settings.CustomTitle = string.IsNullOrWhiteSpace(_hostWindow.Title) ? AppSettings.DefaultWindowTitle : _hostWindow.Title.Trim();
         app.Settings.SetElementTheme(app.CurrentTheme);
         app.Settings.SetBackdropMaterial(app.CurrentBackdropMaterial);
         app.Settings.SetUiStyle(app.CurrentUiStyle);
@@ -513,7 +509,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_isClosed)
         {
-            WindowHelper.ApplyTheme(this, RootGrid, theme);
+            WindowHelper.ApplyTheme(_hostWindow, RootGrid, theme);
             UpdateThemeAwareVisuals();
             WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
         }
@@ -526,7 +522,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        WindowHelper.TryApplyBackdropForStyle(this, _activeUiStyle, material, keepActiveWhenUnfocused: true);
+        WindowHelper.TryApplyBackdropForStyle(_hostWindow, _activeUiStyle, material, keepActiveWhenUnfocused: true);
         ApplyBackdropSurfaceStyling();
     }
 
@@ -677,7 +673,7 @@ public sealed partial class MainWindow : Window
     private void ToggleAlwaysOnTop()
     {
         _alwaysOnTop = !_alwaysOnTop;
-        WindowHelper.SetAlwaysOnTop(this, _alwaysOnTop);
+        WindowHelper.SetAlwaysOnTop(_hostWindow, _alwaysOnTop);
         UpdatePinVisual(animate: true);
         SaveAppSettings();
     }
@@ -771,7 +767,7 @@ public sealed partial class MainWindow : Window
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         StopChenEasterEggScheduleTimer();
-        AppWindow.Changed -= OnMainAppWindowChanged;
+        _hostWindow.AppWindow.Changed -= OnMainAppWindowChanged;
         _edgeAutoHide.DynamicIslandDockedChanged -= OnEdgeDynamicIslandDockedChanged;
         _edgeAutoHide.RestoredFromEdge -= OnEdgeRestoredFromEdge;
         CleanupMaterial3View();

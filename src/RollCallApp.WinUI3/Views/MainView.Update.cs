@@ -7,7 +7,7 @@ using RollCallApp.WinUI3.Styling;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainView : UserControl
 {
     private async Task RunSilentStartupUpdateCheckAsync()
     {
@@ -204,7 +204,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var checkingWindow = new RollCallDialogWindow(this, new RollCallDialogRequest
+                var checkingWindow = new RollCallDialogWindow(_hostWindow, new RollCallDialogRequest
                 {
                     Title = "检查更新",
                     IconGlyph = "\uE777",
@@ -282,7 +282,7 @@ public sealed partial class MainWindow : Window
         SetLiquidGlassModalBlocked(true);
         try
         {
-            RollCallDialogResult res = await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
+            RollCallDialogResult res = await RollCallDialogWindow.ShowStyledAsync(_hostWindow, RootGrid, new RollCallDialogRequest
             {
                 Title = title,
                 Message = message,
@@ -450,7 +450,7 @@ public sealed partial class MainWindow : Window
                 }
             };
 
-            var dialogWindow = new RollCallDialogWindow(this, request);
+            var dialogWindow = new RollCallDialogWindow(_hostWindow, request);
             RollCallDialogResult result = await dialogWindow.ShowAndWaitAsync();
             if (exitForUpdate)
             {

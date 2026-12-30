@@ -11,7 +11,7 @@ using Windows.UI;
 
 namespace RollCallApp.WinUI3;
 
-public sealed partial class RosterManagerWindow : Window
+public sealed partial class RosterManagerView : UserControl
 {
     private readonly ConditionalWeakTable<IosLiquidSwitch, object> _wiredLgSwitches = new();
     private readonly ConditionalWeakTable<IosGlassPillButton, object> _wiredLgDeleteButtons = new();
@@ -28,8 +28,8 @@ public sealed partial class RosterManagerWindow : Window
 
     private void InitializeLiquidGlassControls()
     {
-        LgSheetBackdrop.AttachWindow(this);
-        TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
+        LgSheetBackdrop.AttachWindow(_hostWindow);
+        TransparentWindowHelper.AttachEmptySpaceDrag(_hostWindow, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
 
         LgImportBtn.Click += (_, _) => OnImportRosterClick(LgImportBtn, new RoutedEventArgs());
         LgOpenFolderBtn.Click += (_, _) => OnOpenRosterFileLocationClick(LgOpenFolderBtn, new RoutedEventArgs());

@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="RollCallApp.WinUI3.RosterManagerWindow"
+<UserControl
+    x:Class="RollCallApp.WinUI3.RosterManagerView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:RollCallApp.WinUI3.Controls"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
     xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass"
-    xmlns:models="using:RollCallApp.WinUI3.Models"
-    Title="名册管理">
+    xmlns:models="using:RollCallApp.WinUI3.Models">
 
     <Grid
         x:Name="RootGrid"
@@ -22,7 +21,7 @@
         </Grid.KeyboardAccelerators>
 
         <!-- Style 1: Windows 11 Fluent (lazy-loaded via x:Load) -->
-        <Grid x:Name="WinUiRootContainer" x:Load="{x:Bind IsWinUiLoaded, Mode=OneWay}">
+        <Grid x:Name="WinUiRootContainer" x:Load="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -336,7 +335,7 @@
         </Grid>
 
         <!-- Style 2: Android 16 Material 3 Expressive (lazy-loaded via x:Load) -->
-        <Grid x:Name="Md3RootContainer" x:Load="{x:Bind IsMd3Loaded, Mode=OneWay}" Visibility="Collapsed">
+        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -706,7 +705,7 @@
         </Grid>
 
         <!-- Style 3: Apple Liquid Glass Crystal Sheet (lazy-loaded via x:Load) -->
-        <Grid x:Name="LiquidGlassRootContainer" x:Load="{x:Bind IsLiquidGlassLoaded, Mode=OneWay}" Visibility="Collapsed">
+        <Grid x:Name="LiquidGlassRootContainer" x:Load="False" Visibility="Collapsed">
             <lg:LiquidGlassSheetBackground x:Name="LgSheetBackdrop" PanelMarginDip="14" CornerRadiusDip="28" />
 
             <Grid Margin="14">
@@ -1069,4 +1068,4 @@
             </StackPanel>
         </Border>
     </Grid>
-</Window>
+</UserControl>

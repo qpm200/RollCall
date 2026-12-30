@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="RollCallApp.WinUI3.RollCallDialogWindow"
+<UserControl
+    x:Class="RollCallApp.WinUI3.RollCallDialogView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
@@ -14,7 +14,7 @@
         <!-- 1. WinUI Fluent Standalone Dialog Root (used when compact MainWindow would clip ContentDialog) -->
         <Grid
             x:Name="WinUiDialogRoot"
-            x:Load="{x:Bind IsWinUiLoaded, Mode=OneWay}"
+            x:Load="False"
             Padding="20,18,20,16"
             RowSpacing="12">
             <Grid.RowDefinitions>
@@ -66,7 +66,7 @@
         </Grid>
 
         <!-- 2. Android 16 Material 3 Expressive Standalone 28dp Monet Card Dialog -->
-        <Grid x:Name="Md3DialogRoot" x:Load="{x:Bind IsMd3Loaded, Mode=OneWay}" Padding="6">
+        <Grid x:Name="Md3DialogRoot" x:Load="False" Padding="6">
             <Border
                 x:Name="Md3DialogSurface"
                 CornerRadius="28"
@@ -191,7 +191,7 @@
         </Grid>
 
         <!-- 3. Apple Liquid Glass v5 Standalone 26dp Refracting Crystal Sheet Dialog -->
-        <Grid x:Name="LiquidGlassDialogRoot" x:Load="{x:Bind IsLiquidGlassLoaded, Mode=OneWay}">
+        <Grid x:Name="LiquidGlassDialogRoot" x:Load="False">
             <lg:LiquidGlassSheetBackground x:Name="LgDialogBackdrop" CornerRadiusDip="26" />
 
             <Grid Margin="14" Padding="20,18,20,16" RowSpacing="12">
@@ -293,4 +293,4 @@
             </Grid>
         </Grid>
     </Grid>
-</Window>
+</UserControl>
