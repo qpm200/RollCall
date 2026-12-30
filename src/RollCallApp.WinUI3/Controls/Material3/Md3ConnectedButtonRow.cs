@@ -64,10 +64,48 @@ public sealed class Md3ConnectedButtonRow : UserControl
         IsEnabled = false
     };
 
+    private readonly Grid _strikeContentHost = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
     private readonly TextBlock _strikeText = new()
     {
         Text = "划掉",
         FontSize = 13,
+        FontWeight = FontWeights.Medium,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private readonly StackPanel _strikeCountPanel = new()
+    {
+        Orientation = Orientation.Horizontal,
+        VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Visibility = Visibility.Collapsed
+    };
+
+    private readonly TextBlock _strikePrefixText = new()
+    {
+        Text = "剩余",
+        FontSize = 12.5,
+        FontWeight = FontWeights.Medium,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private readonly RollingNumberText _strikeRollingNumber = new()
+    {
+        FontSize = 12.5,
+        FontWeight = FontWeights.SemiBold,
+        Margin = new Thickness(1, 0, 1, 0),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private readonly TextBlock _strikeSuffixText = new()
+    {
+        Text = "人",
+        FontSize = 12.5,
         FontWeight = FontWeights.Medium,
         VerticalAlignment = VerticalAlignment.Center
     };
@@ -81,6 +119,8 @@ public sealed class Md3ConnectedButtonRow : UserControl
     private bool _isRendering;
     private Md3PrimaryActionVisual _visualState = Md3PrimaryActionVisual.Ready;
     private Md3ThemeBrushes? _brushes;
+    private string _strikeLabel = "划掉";
+    private bool _showingStrikeCount;
 
     public event EventHandler? PrimaryClick;
     public event EventHandler? StrikeClick;
@@ -106,8 +146,8 @@ public sealed class Md3ConnectedButtonRow : UserControl
 
     public string StrikeLabel
     {
-        get => _strikeText.Text;
-        set => _strikeText.Text = value;
+        get => _strikeLabel;
+        set => SetStrikeButtonState(value, animate: true);
     }
 
     public Md3ConnectedButtonRow()
@@ -121,7 +161,12 @@ public sealed class Md3ConnectedButtonRow : UserControl
         _primaryBtn.ButtonContent = _primaryContent;
         ToolTipService.SetToolTip(_primaryBtn, "开始或停止随机点名 (空格键)");
 
-        _strikeBtn.ButtonContent = _strikeText;
+        _strikeCountPanel.Children.Add(_strikePrefixText);
+        _strikeCountPanel.Children.Add(_strikeRollingNumber);
+        _strikeCountPanel.Children.Add(_strikeSuffixText);
+        _strikeContentHost.Children.Add(_strikeText);
+        _strikeContentHost.Children.Add(_strikeCountPanel);
+        _strikeBtn.ButtonContent = _strikeContentHost;
         ToolTipService.SetToolTip(_strikeBtn, "暂时划掉当前姓名（仅本次会话生效）");
         ToolTipService.SetToolTip(_resetBtn, "恢复本轮已暂时划掉的姓名");
 
@@ -155,12 +200,70 @@ public sealed class Md3ConnectedButtonRow : UserControl
         Unloaded += (_, _) => StopSpringLoop();
     }
 
+    public void SetStrikeButtonState(string label, bool animate = true)
+    {
+        string resolved = string.IsNullOrEmpty(label) ? "划掉" : label;
+        _strikeLabel = resolved;
+
+        if (TryParseRemainingCount(resolved, out int remaining))
+        {
+            bool wasShowingCount = _showingStrikeCount;
+            _showingStrikeCount = true;
+            _strikeText.Visibility = Visibility.Collapsed;
+            _strikeCountPanel.Visibility = Visibility.Visible;
+
+            if (!animate || !UiMotion.IsEnabled)
+            {
+                _strikeRollingNumber.SnapToValue(remaining);
+            }
+            else if (!wasShowingCount)
+            {
+                _strikeRollingNumber.SnapToValue(remaining + 1);
+                _strikeRollingNumber.SetValue(remaining, animate: true);
+                UiMotion.AnimateOpacity(_strikeCountPanel, 1.0, 150, from: 0.35);
+            }
+            else
+            {
+                _strikeRollingNumber.SetValue(remaining, animate: true);
+            }
+        }
+        else
+        {
+            _showingStrikeCount = false;
+            _strikeText.Text = resolved;
+            _strikeCountPanel.Visibility = Visibility.Collapsed;
+            _strikeText.Visibility = Visibility.Visible;
+        }
+    }
+
+    public void PlayPrimaryPressPulse() => _primaryBtn.PlayPressPulse();
+
+    public void PlayResetSpin() => _resetBtn.PlaySpinCelebration();
+
+    private static bool TryParseRemainingCount(string text, out int count)
+    {
+        if (text.Length >= 4 &&
+            text.StartsWith("剩余", StringComparison.Ordinal) &&
+            text.EndsWith("人", StringComparison.Ordinal) &&
+            int.TryParse(text.AsSpan(2, text.Length - 3), out count) &&
+            count >= 0)
+        {
+            return true;
+        }
+
+        count = 0;
+        return false;
+    }
+
     public void ApplyTheme(Md3ThemeBrushes brushes)
     {
         _brushes = brushes;
         UpdatePrimaryAppearance();
         _strikeBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover, brushes.SurfaceContainer);
         _strikeText.Foreground = brushes.OnSecondaryContainer;
+        _strikePrefixText.Foreground = brushes.OnSecondaryContainer;
+        _strikeRollingNumber.Foreground = brushes.OnSecondaryContainer;
+        _strikeSuffixText.Foreground = brushes.OnSecondaryContainer;
         _resetBtn.ApplyTheme(brushes);
     }
 

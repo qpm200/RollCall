@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Setup;
+using RollCallApp.WinUI3.Styling;
 using RollCallApp.WinUI3.ViewModels;
 using RollCallCore;
 using Windows.ApplicationModel.DataTransfer;
@@ -12,6 +13,9 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
+    private bool _isDropOverlayVisible;
+    private bool _dropOverlayBlockedClickThrough;
+
     private async Task ShowEmptyRosterAlertAsync()
     {
         if (_isSecondaryWindowOpen || _isClosed)
@@ -30,7 +34,12 @@ public sealed partial class MainWindow : Window
             : "学生名单为空，请先检查名单文件。";
         _session.SetStaticDisplayState(EmptyPoolDisplayText);
         ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
-        ToolTipService.SetToolTip(NameCardBorder, text);
+        _lastEmptyCardTip = text;
+        ApplyStatusTooltipAllStyles(text);
+        if (_winUiRealized && NameCardBorder is not null)
+        {
+            ToolTipService.SetToolTip(NameCardBorder, text);
+        }
 
         if (_session.TotalRosterCount > 0)
         {
@@ -55,7 +64,7 @@ public sealed partial class MainWindow : Window
             e.AcceptedOperation = DataPackageOperation.Copy;
             e.DragUIOverride.Caption = "导入新名单 (.txt)";
             e.DragUIOverride.IsGlyphVisible = true;
-            DropHintOverlay.Visibility = Visibility.Visible;
+            SetDropHintOverlayVisible(true);
         }
         else
         {
@@ -64,11 +73,11 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnRootDragLeave(object sender, DragEventArgs e) =>
-        DropHintOverlay.Visibility = Visibility.Collapsed;
+        SetDropHintOverlayVisible(false);
 
     private async void OnRootDrop(object sender, DragEventArgs e)
     {
-        DropHintOverlay.Visibility = Visibility.Collapsed;
+        SetDropHintOverlayVisible(false);
         if (_isSecondaryWindowOpen || _isClosed || _session.IsBusy)
         {
             return;
@@ -99,6 +108,100 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void SetDropHintOverlayVisible(bool visible, bool animate = true)
+    {
+        if (_isDropOverlayVisible == visible)
+        {
+            return;
+        }
+
+        _isDropOverlayVisible = visible;
+        if (visible)
+        {
+            ApplyDropHintOverlayStyle();
+            if (IsLiquidGlassStyle && !_dropOverlayBlockedClickThrough)
+            {
+                TransparentWindowHelper.PushClickThroughBlock(this);
+                _dropOverlayBlockedClickThrough = true;
+            }
+
+            DropHintOverlay.Visibility = Visibility.Visible;
+            if (animate && Motion.UiMotion.IsEnabled)
+            {
+                Motion.UiMotion.AnimateScale(DropHintOverlay, from: 0.96, to: 1.0, durationMs: 150);
+                Motion.UiMotion.AnimateOpacity(DropHintOverlay, to: 1.0, durationMs: 150, from: 0.0);
+            }
+            else
+            {
+                DropHintOverlay.Opacity = 1.0;
+                if (DropHintOverlay.RenderTransform is Microsoft.UI.Xaml.Media.CompositeTransform ct)
+                {
+                    ct.ScaleX = 1.0;
+                    ct.ScaleY = 1.0;
+                }
+            }
+        }
+        else
+        {
+            DropHintOverlay.Visibility = Visibility.Collapsed;
+            if (_dropOverlayBlockedClickThrough)
+            {
+                TransparentWindowHelper.PopClickThroughBlock(this);
+                _dropOverlayBlockedClickThrough = false;
+            }
+        }
+    }
+
+    private void ApplyDropHintOverlayStyle()
+    {
+        var app = (App)Application.Current;
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
+
+        if (_activeUiStyle == AppUiStyle.Material3)
+        {
+            Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
+            DropHintOverlay.Margin = new Thickness(10);
+            DropHintOverlay.CornerRadius = new CornerRadius(24);
+            DropHintOverlay.Background = brushes.SurfaceHigh;
+            DropHintOverlay.BorderBrush = brushes.Primary;
+            DropHintOverlay.BorderThickness = new Thickness(2);
+            if (DropHintIcon is not null) DropHintIcon.Foreground = brushes.Primary;
+            if (DropHintText is not null) DropHintText.Foreground = brushes.OnSurface;
+        }
+        else if (_activeUiStyle == AppUiStyle.LiquidGlass)
+        {
+            // Stay strictly inside the 24dp floating shadow safe area so overlay aligns with capsules!
+            DropHintOverlay.Margin = new Thickness(UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
+            DropHintOverlay.CornerRadius = new CornerRadius(24);
+            DropHintOverlay.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                isDark ? Windows.UI.Color.FromArgb(228, 22, 26, 36) : Windows.UI.Color.FromArgb(236, 246, 250, 255));
+            DropHintOverlay.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                isDark ? Windows.UI.Color.FromArgb(215, 64, 156, 255) : Windows.UI.Color.FromArgb(215, 0, 122, 255));
+            DropHintOverlay.BorderThickness = new Thickness(1.6);
+            if (DropHintIcon is not null)
+            {
+                DropHintIcon.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    isDark ? Windows.UI.Color.FromArgb(255, 64, 156, 255) : Windows.UI.Color.FromArgb(255, 0, 122, 255));
+            }
+
+            if (DropHintText is not null)
+            {
+                DropHintText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    isDark ? Windows.UI.Color.FromArgb(245, 248, 250, 255) : Windows.UI.Color.FromArgb(240, 18, 24, 38));
+            }
+        }
+        else
+        {
+            DropHintOverlay.Margin = new Thickness(10);
+            DropHintOverlay.CornerRadius = new CornerRadius(14);
+            DropHintOverlay.ClearValue(Border.BackgroundProperty);
+            DropHintOverlay.ClearValue(Border.BorderBrushProperty);
+            DropHintOverlay.BorderThickness = new Thickness(2);
+            if (DropHintIcon is not null) DropHintIcon.ClearValue(IconElement.ForegroundProperty);
+            if (DropHintText is not null) DropHintText.ClearValue(TextBlock.ForegroundProperty);
+        }
+    }
+
     private async Task ConfirmAndImportRosterFromDropAsync(string filePath)
     {
         if (_isSecondaryWindowOpen || _isClosed || RootGrid.XamlRoot is null)
@@ -115,21 +218,21 @@ public sealed partial class MainWindow : Window
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
+        SetLiquidGlassModalBlocked(true);
         try
         {
-            var dialog = new ContentDialog
+            RollCallDialogResult result = await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
             {
                 Title = "导入新名单",
-                Content = $"识别到 {preview.Entries.Length} 名学生，是否替换当前名单？原名单将自动备份为 .bak。",
+                IconGlyph = "\uE898",
+                Message = $"识别到 {preview.Entries.Length} 名学生，是否替换当前名单？原名单将自动备份为 .bak。",
                 PrimaryButtonText = "导入并替换",
                 CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Primary,
-                RequestedTheme = RootGrid.ActualTheme,
-                XamlRoot = RootGrid.XamlRoot
-            };
+                WidthDip = 396,
+                HeightDip = 212
+            });
 
-            ContentDialogResult result = await dialog.ShowAsync();
-            if (_isClosed || result != ContentDialogResult.Primary)
+            if (_isClosed || result.Outcome != RollCallDialogOutcome.Primary)
             {
                 return;
             }
@@ -146,6 +249,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            SetLiquidGlassModalBlocked(false);
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {
@@ -188,7 +292,7 @@ public sealed partial class MainWindow : Window
 
         CancelActiveAnimationAndFinalize();
         FontMetricsReloadOutcome reloaded = _session.ReloadFontMetricsIfChanged();
-        if (reloaded.Reloaded)
+        if (reloaded.Reloaded && ReelPresenter is not null)
         {
             ReelPresenter.UpdatePools(reloaded.ActiveNames);
         }
@@ -201,6 +305,7 @@ public sealed partial class MainWindow : Window
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
+        SetLiquidGlassModalBlocked(true);
         try
         {
             var managerWindow = new RosterManagerWindow(
@@ -229,6 +334,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             _activeChildWindow = null;
+            SetLiquidGlassModalBlocked(false);
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {
@@ -239,8 +345,8 @@ public sealed partial class MainWindow : Window
 
     private void ApplyRosterOutcomeToUi(RosterApplyOutcome applied)
     {
-        ReelPresenter.UpdatePools(applied.ActiveNames);
-        if (applied.ClearEmptyToolTip)
+        ReelPresenter?.UpdatePools(applied.ActiveNames);
+        if (applied.ClearEmptyToolTip && NameCardBorder is not null)
         {
             ToolTipService.SetToolTip(NameCardBorder, null);
         }
@@ -258,7 +364,7 @@ public sealed partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(outcome.NoticeTip))
         {
-            ToolTipService.SetToolTip(AppTitleBar, outcome.NoticeTip);
+            ApplyStatusTooltipAllStyles(outcome.NoticeTip);
         }
 
         if (!string.IsNullOrWhiteSpace(outcome.ModalErrorMessage))
@@ -267,28 +373,51 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ApplyStatusTooltipAllStyles(string? noticeTip)
+    {
+        if (AppTitleBar is not null)
+        {
+            ToolTipService.SetToolTip(AppTitleBar, noticeTip);
+        }
+
+        SyncMd3StatusTooltip(noticeTip);
+        SyncLiquidGlassStatusTooltip(noticeTip);
+    }
+
     private async Task ShowSaveErrorNoticeAsync(string message)
     {
-        if (_isClosed || RootGrid.XamlRoot is null)
+        if (_isClosed || _isSecondaryWindowOpen || RootGrid.XamlRoot is null)
         {
             return;
         }
 
+        _isSecondaryWindowOpen = true;
+        _edgeAutoHide.Pause();
+        SetLiquidGlassModalBlocked(true);
         try
         {
-            var dialog = new ContentDialog
+            await RollCallDialogWindow.ShowStyledAsync(this, RootGrid, new RollCallDialogRequest
             {
                 Title = "操作提示",
-                Content = message,
+                IconGlyph = "\uE7BA",
+                Message = message,
                 CloseButtonText = "知道了",
-                RequestedTheme = RootGrid.ActualTheme,
-                XamlRoot = RootGrid.XamlRoot
-            };
-            await dialog.ShowAsync();
+                WidthDip = 392,
+                HeightDip = 208
+            });
         }
         catch (Exception ex)
         {
             AppLogger.Warn("MainWindow.Notice", "Failed to show save error notice dialog.", ex);
+        }
+        finally
+        {
+            SetLiquidGlassModalBlocked(false);
+            _isSecondaryWindowOpen = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
         }
     }
 
@@ -326,6 +455,7 @@ public sealed partial class MainWindow : Window
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
+        SetLiquidGlassModalBlocked(true);
         try
         {
             var dialog = new ChangeTitleWindow(this, Title, AppSettings.DefaultWindowTitle);
@@ -335,14 +465,20 @@ public sealed partial class MainWindow : Window
             {
                 string trimmed = string.IsNullOrWhiteSpace(newTitle) ? AppSettings.DefaultWindowTitle : newTitle.Trim();
                 Title = trimmed;
-                AppTitleBar.Title = trimmed;
+                if (AppTitleBar is not null)
+                {
+                    AppTitleBar.Title = trimmed;
+                }
+
                 SyncMd3Title(trimmed);
+                SyncLiquidGlassTitle(trimmed);
                 SaveAppSettings();
             }
         }
         finally
         {
             _activeChildWindow = null;
+            SetLiquidGlassModalBlocked(false);
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {
@@ -387,13 +523,14 @@ public sealed partial class MainWindow : Window
 
         CancelActiveAnimationAndFinalize();
         FontMetricsReloadOutcome reloaded = _session.ReloadFontMetricsIfChanged();
-        if (reloaded.Reloaded)
+        if (reloaded.Reloaded && ReelPresenter is not null)
         {
             ReelPresenter.UpdatePools(reloaded.ActiveNames);
         }
 
         _isSecondaryWindowOpen = true;
         _edgeAutoHide.Pause();
+        SetLiquidGlassModalBlocked(true);
         try
         {
             (LeaderboardItem[] items, int totalDraws) = _session.GetLeaderboardSnapshot();
@@ -408,6 +545,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             _activeChildWindow = null;
+            SetLiquidGlassModalBlocked(false);
             _isSecondaryWindowOpen = false;
             if (!_isClosed)
             {

@@ -9,9 +9,9 @@ public sealed class LeaderboardRowItem
 {
     private const double MaxBarWidthDip = 104.0;
 
-    private static readonly Color GoldBadgeColor = Color.FromArgb(255, 204, 142, 18);
-    private static readonly Color SilverBadgeColor = Color.FromArgb(255, 122, 134, 154);
-    private static readonly Color BronzeBadgeColor = Color.FromArgb(255, 178, 108, 62);
+    private static readonly SolidColorBrush GoldBadgeBrush = new(Color.FromArgb(255, 204, 142, 18));
+    private static readonly SolidColorBrush SilverBadgeBrush = new(Color.FromArgb(255, 122, 134, 154));
+    private static readonly SolidColorBrush BronzeBadgeBrush = new(Color.FromArgb(255, 178, 108, 62));
 
     public int Rank { get; }
     public string RankText { get; }
@@ -42,20 +42,14 @@ public sealed class LeaderboardRowItem
         bool hasMedal = item.DrawCount > 0 && item.Rank is >= 1 and <= 3;
         MedalVisibility = hasMedal ? Visibility.Visible : Visibility.Collapsed;
         PlainRankVisibility = hasMedal ? Visibility.Collapsed : Visibility.Visible;
-        if (hasMedal)
-        {
-            Color badgeColor = item.Rank switch
+        MedalBackground = hasMedal
+            ? item.Rank switch
             {
-                1 => GoldBadgeColor,
-                2 => SilverBadgeColor,
-                _ => BronzeBadgeColor
-            };
-            MedalBackground = new SolidColorBrush(badgeColor);
-        }
-        else
-        {
-            MedalBackground = null;
-        }
+                1 => GoldBadgeBrush,
+                2 => SilverBadgeBrush,
+                _ => BronzeBadgeBrush
+            }
+            : null;
 
         if (item.DrawCount > 0 && maxDrawCount > 0)
         {

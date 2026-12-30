@@ -1,4 +1,5 @@
 #nullable enable
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using RollCallApp.WinUI3.Controls.LiquidGlass;
 using RollCallApp.WinUI3.Helpers;
@@ -11,13 +12,23 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
+    private bool _lgRealized;
     private bool _isLiquidGlassExpanded;
     private bool _isLiquidGlassMenuExpanded;
+    private PointInt32? _lgPreMenuPos;
 
     internal bool IsLiquidGlassStyle => _activeUiStyle == AppUiStyle.LiquidGlass;
 
-    private void InitializeLiquidGlassView()
+    private void EnsureLiquidGlassSubtreeRealized()
     {
+        if (_lgRealized)
+        {
+            return;
+        }
+
+        _ = FindName(nameof(LiquidGlassRootContainer));
+        _lgRealized = true;
+
         LiquidGlassRootContainer.AttachHost(this, CreateMenuBindings());
         LiquidGlassRootContainer.PrimaryClicked += ToggleRolling;
         LiquidGlassRootContainer.StrikeClicked += () => OnTempExcludeClick(LiquidGlassRootContainer, new RoutedEventArgs());
@@ -29,17 +40,87 @@ public sealed partial class MainWindow : Window
         LiquidGlassRootContainer.HeroTapped += OnLiquidGlassHeroTapped;
         LiquidGlassRootContainer.RevealSettled += OnLiquidGlassRevealSettled;
         LiquidGlassRootContainer.MenuOpenChanged += OnLiquidGlassMenuOpenChanged;
+        LiquidGlassRootContainer.DynamicIslandInteractionRequested += OnLiquidGlassDynamicIslandInteractionRequested;
+
+        ApplyLiquidGlassThemeAndState();
+        if (!string.IsNullOrWhiteSpace(_lastStatusNoticeTip))
+        {
+            LiquidGlassRootContainer.SetStatusTooltip(_lastStatusNoticeTip);
+        }
     }
 
     private void CleanupLiquidGlassView()
     {
         TransparentWindowHelper.DisableDynamicGapClickThrough(this);
-        LiquidGlassRootContainer.Cleanup();
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.DynamicIslandInteractionRequested -= OnLiquidGlassDynamicIslandInteractionRequested;
+            LiquidGlassRootContainer.Cleanup();
+        }
+    }
+
+    private void SyncLiquidGlassIdleState()
+    {
+        if (!_lgRealized)
+        {
+            return;
+        }
+
+        LiquidGlassRootContainer.SetActive(IsLiquidGlassStyle && !_isClosed && !_isWindowMinimized);
+    }
+
+    private void SetLiquidGlassModalBlocked(bool blocked)
+    {
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.SetModalBlocked(blocked);
+        }
+    }
+
+    private void SyncLiquidGlassStatusTooltip(string? noticeTip)
+    {
+        _lastStatusNoticeTip = noticeTip;
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.SetStatusTooltip(noticeTip);
+        }
+    }
+
+    private void OnEdgeDynamicIslandDockedChanged(bool docked)
+    {
+        if (_isClosed || !IsLiquidGlassStyle || !_lgRealized)
+        {
+            return;
+        }
+
+        LiquidGlassRootContainer.SetDynamicIslandDocked(docked, animate: UiMotion.IsEnabled);
+        if (!docked)
+        {
+            LiquidGlassRootContainer.RefreshBackdrop();
+        }
+    }
+
+    private void OnEdgeRestoredFromEdge()
+    {
+        if (_isClosed || !IsLiquidGlassStyle || !_lgRealized)
+        {
+            return;
+        }
+
+        LiquidGlassRootContainer.RefreshBackdrop();
+    }
+
+    private void OnLiquidGlassDynamicIslandInteractionRequested()
+    {
+        if (!_isClosed)
+        {
+            _edgeAutoHide.ForceShowFromEdge();
+        }
     }
 
     private void OnAppLiquidGlassDesktopRefractionChanged(bool enabled)
     {
-        if (_isClosed)
+        if (_isClosed || !IsLiquidGlassStyle || !_lgRealized)
         {
             return;
         }
@@ -49,6 +130,11 @@ public sealed partial class MainWindow : Window
 
     private void ApplyLiquidGlassThemeAndState()
     {
+        if (!_lgRealized)
+        {
+            return;
+        }
+
         var app = (App)Application.Current;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
         LiquidGlassRootContainer.ApplyTheme(isDark, app.CurrentLiquidGlassDesktopRefraction);
@@ -58,22 +144,33 @@ public sealed partial class MainWindow : Window
 
     private void SyncLiquidGlassUiState(RollCallUiState state, bool syncDisplay)
     {
+        if (!_lgRealized)
+        {
+            return;
+        }
+
         LiquidGlassRootContainer.SyncUiState(state, syncDisplay && !_isLiquidGlassExpanded);
     }
 
     private void SyncLiquidGlassTitle(string title)
     {
-        LiquidGlassRootContainer.SetTitle(title);
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.SetTitle(title);
+        }
     }
 
     private void SyncLiquidGlassTopBar()
     {
-        LiquidGlassRootContainer.SetTopBarState(_session.DrawAndExcludeMode, _alwaysOnTop, _availableUpdate is not null);
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.SetTopBarState(_session.DrawAndExcludeMode, _alwaysOnTop, _availableUpdate is not null);
+        }
     }
 
     private void OnLiquidGlassHeroTapped()
     {
-        if (_isClosed || _isSecondaryWindowOpen || !IsLiquidGlassStyle || _isLiquidGlassExpanded)
+        if (_isClosed || _isSecondaryWindowOpen || !IsLiquidGlassStyle || _isLiquidGlassExpanded || !_lgRealized)
         {
             return;
         }
@@ -105,7 +202,16 @@ public sealed partial class MainWindow : Window
     {
         CancelTempStrikeoutAnimation();
 
-        bool canRevealWithSpotlight(string _) => ShouldUseReelAnimation && _isLiquidGlassExpanded;
+        // Allow Space (or clicking primary button) during spotlight braking/holding to fast-forward settle.
+        if (_session.CanFastForwardReveal &&
+            _lgRealized &&
+            LiquidGlassRootContainer.SpotlightPhase is LiquidGlassSpotlightPhase.Braking or LiquidGlassSpotlightPhase.Holding)
+        {
+            LiquidGlassRootContainer.FastForwardSpotlight();
+            return;
+        }
+
+        bool canRevealWithSpotlight(string _) => ShouldUseReelAnimation && _isLiquidGlassExpanded && _lgRealized;
         RollToggleOutcome outcome = _session.ToggleRolling(canRevealWithSpotlight, stageWinnerForDial: false);
         if (outcome.ClearedDeveloperShow)
         {
@@ -138,7 +244,11 @@ public sealed partial class MainWindow : Window
                 return;
 
             case RollToggleOutcomeKind.StopWithReveal:
-                LiquidGlassRootContainer.BeginSpotlightBraking(outcome.DisplayText);
+                if (_lgRealized)
+                {
+                    LiquidGlassRootContainer.BeginSpotlightBraking(outcome.DisplayText);
+                }
+
                 ApplyUiState(outcome.UiState, syncDisplay: false);
                 return;
 
@@ -155,6 +265,7 @@ public sealed partial class MainWindow : Window
 
     private void ExpandAndStartLiquidGlassSpotlight(RollCallUiState rollingState)
     {
+        EnsureLiquidGlassSubtreeRealized();
         _edgeAutoHide.Pause();
         if (_isLiquidGlassMenuExpanded)
         {
@@ -190,8 +301,11 @@ public sealed partial class MainWindow : Window
     private void CollapseLiquidGlassIsland(bool animate)
     {
         _isLiquidGlassExpanded = false;
-        bool isEmpty = _session.ActiveNameCount == 0 && _session.CurrentDisplayName == EmptyPoolDisplayText;
-        LiquidGlassRootContainer.ResetSpotlightToIdle(_session.CurrentDisplayName, isEmpty);
+        if (_lgRealized)
+        {
+            bool isEmpty = _session.ActiveNameCount == 0 && _session.CurrentDisplayName == EmptyPoolDisplayText;
+            LiquidGlassRootContainer.ResetSpotlightToIdle(_session.CurrentDisplayName, isEmpty);
+        }
 
         WindowSizeDip compact = UiStyleWindowMetrics.MainLiquidGlassCompact;
         _boundsAnimator?.AnimateToDipSize(
@@ -204,7 +318,10 @@ public sealed partial class MainWindow : Window
                 if (!_isClosed && !_isSecondaryWindowOpen && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
                 {
                     _edgeAutoHide.Resume();
-                    LiquidGlassRootContainer.RefreshBackdrop();
+                    if (_lgRealized)
+                    {
+                        LiquidGlassRootContainer.RefreshBackdrop();
+                    }
                 }
             });
 
@@ -216,7 +333,7 @@ public sealed partial class MainWindow : Window
 
     private void OnLiquidGlassMenuOpenChanged(bool open)
     {
-        if (_isClosed || !IsLiquidGlassStyle)
+        if (_isClosed || !IsLiquidGlassStyle || !_lgRealized)
         {
             return;
         }
@@ -227,11 +344,43 @@ public sealed partial class MainWindow : Window
         if (open)
         {
             _edgeAutoHide.Pause();
+            PointInt32 currentPos = AppWindow.Position;
+            _lgPreMenuPos = currentPos;
+
             WindowSizeDip menuSize = UiStyleWindowMetrics.MainLiquidGlassMenuOpen;
             int wPx = Math.Max(1, (int)Math.Round(menuSize.Width * scale));
             int hPx = Math.Max(1, (int)Math.Round(menuSize.Height * scale));
-            // Keep top-left position anchored so the floating pills NEVER jump when [⋮] menu opens downward!
-            AppWindow.Resize(new SizeInt32(wPx, hPx));
+
+            int targetX = currentPos.X;
+            int targetY = currentPos.Y;
+            DisplayArea? display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            if (display is not null)
+            {
+                RectInt32 wa = display.WorkArea;
+                if (targetX + wPx > wa.X + wa.Width)
+                {
+                    targetX = Math.Max(wa.X, wa.X + wa.Width - wPx);
+                }
+
+                if (targetY + hPx > wa.Y + wa.Height)
+                {
+                    targetY = Math.Max(wa.Y, wa.Y + wa.Height - hPx);
+                }
+
+                if (targetX < wa.X) targetX = wa.X;
+                if (targetY < wa.Y) targetY = wa.Y;
+            }
+
+            if (targetX != currentPos.X || targetY != currentPos.Y)
+            {
+                AppWindow.MoveAndResize(new RectInt32(targetX, targetY, wPx, hPx));
+            }
+            else
+            {
+                AppWindow.Resize(new SizeInt32(wPx, hPx));
+            }
+
+            RootGrid.Focus(FocusState.Programmatic);
             LiquidGlassRootContainer.RefreshBackdrop();
         }
         else
@@ -241,79 +390,56 @@ public sealed partial class MainWindow : Window
                 : UiStyleWindowMetrics.MainLiquidGlassCompact;
             int wPx = Math.Max(1, (int)Math.Round(target.Width * scale));
             int hPx = Math.Max(1, (int)Math.Round(target.Height * scale));
-            AppWindow.Resize(new SizeInt32(wPx, hPx));
+
+            if (_lgPreMenuPos is PointInt32 savedPos &&
+                (savedPos.X != AppWindow.Position.X || savedPos.Y != AppWindow.Position.Y))
+            {
+                AppWindow.MoveAndResize(new RectInt32(savedPos.X, savedPos.Y, wPx, hPx));
+            }
+            else
+            {
+                AppWindow.Resize(new SizeInt32(wPx, hPx));
+            }
+
+            _lgPreMenuPos = null;
 
             if (!_isSecondaryWindowOpen && !_isLiquidGlassExpanded)
             {
                 _edgeAutoHide.Resume();
             }
+
+            LiquidGlassRootContainer.RefreshBackdrop();
         }
     }
 
     private void CancelLiquidGlassStrikeoutVisuals()
     {
-        LiquidGlassRootContainer.SetStrikeoutVisual(textOpacity: 1.0, lineProgress: 0.0);
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.CancelStrikeoutTransition();
+        }
     }
 
-    private async Task RunLiquidGlassStrikeoutAnimationAsync(string nextDisplay)
+    private Task RunLiquidGlassStrikeoutAnimationAsync(string nextDisplay)
     {
         CancelTempStrikeoutAnimation();
-        var cts = new CancellationTokenSource();
-        _strikeoutCts = cts;
-        CancellationToken ct = cts.Token;
-
-        try
+        if (!_lgRealized || !UiMotion.IsEnabled)
         {
-            if (!UiMotion.IsEnabled)
+            _session.CommitTempStrikeoutDisplay(nextDisplay);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
+            return Task.CompletedTask;
+        }
+
+        // Smooth 60-120fps CompositionTarget.Rendering choreography inside LiquidGlassFloatingMainPresenter.
+        bool nextIsEmpty = nextDisplay == EmptyPoolDisplayText;
+        LiquidGlassRootContainer.PlayStrikeoutTransition(nextDisplay, nextIsEmpty, () =>
+        {
+            if (!_isClosed)
             {
                 _session.CommitTempStrikeoutDisplay(nextDisplay);
-                ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
-                return;
             }
-
-            // Stage 1: dim name & draw Apple crimson strike line smoothly
-            for (int step = 1; step <= 10; step++)
-            {
-                double t = step / 10.0;
-                LiquidGlassRootContainer.SetStrikeoutVisual(1.0 - 0.52 * t, t);
-                await Task.Delay(22, ct);
-            }
-
-            await Task.Delay(170, ct);
-
-            // Stage 2: fade out cleanly
-            for (int step = 1; step <= 7; step++)
-            {
-                double t = step / 7.0;
-                LiquidGlassRootContainer.SetStrikeoutVisual(0.48 * (1.0 - t), 1.0 - t);
-                await Task.Delay(22, ct);
-            }
-
-            if (ct.IsCancellationRequested || _isClosed)
-            {
-                return;
-            }
-
-            _session.CommitTempStrikeoutDisplay(nextDisplay);
-            ShowStaticDisplay(nextDisplay, isEmptyState: nextDisplay == EmptyPoolDisplayText);
-
-            // Stage 3: crisp fade-in of next display
-            for (int step = 1; step <= 6; step++)
-            {
-                LiquidGlassRootContainer.SetStrikeoutVisual(step / 6.0, 0.0);
-                await Task.Delay(22, ct);
-            }
-
-            LiquidGlassRootContainer.SetStrikeoutVisual(1.0, 0.0);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            Interlocked.CompareExchange(ref _strikeoutCts, null, cts);
-            cts.Dispose();
-        }
+        });
+        return Task.CompletedTask;
     }
 
 #if INCLUDE_CI_TOOLS
@@ -324,6 +450,18 @@ public sealed partial class MainWindow : Window
         _isLiquidGlassMenuExpanded = false;
         LiquidGlassRootContainer.SetPreviewWallpaper(true);
         LiquidGlassRootContainer.SnapPreviewIdle(displayName, isDark, autoExclude: false, pinned: true);
+
+        WindowSizeDip compact = UiStyleWindowMetrics.MainLiquidGlassCompact;
+        _boundsAnimator?.AnimateToDipSize(compact.Width, compact.Height, animate: false);
+    }
+
+    internal void SetLiquidGlassPreviewDynamicIsland(string displayName, bool isDark)
+    {
+        ApplyActiveUiStyle(AppUiStyle.LiquidGlass, animate: false);
+        _isLiquidGlassExpanded = false;
+        _isLiquidGlassMenuExpanded = false;
+        LiquidGlassRootContainer.SetPreviewWallpaper(true);
+        LiquidGlassRootContainer.SnapPreviewDynamicIsland(displayName, isDark);
 
         WindowSizeDip compact = UiStyleWindowMetrics.MainLiquidGlassCompact;
         _boundsAnimator?.AnimateToDipSize(compact.Width, compact.Height, animate: false);
@@ -355,9 +493,12 @@ public sealed partial class MainWindow : Window
 
     internal void ClearLiquidGlassPreviewWallpaper()
     {
-        LiquidGlassRootContainer.SetPreviewWallpaper(false);
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.SetPreviewWallpaper(false);
+        }
     }
 
-    internal bool IsLiquidGlassGpuShaderActive => LiquidGlassRootContainer.IsGpuShaderActive;
+    internal bool IsLiquidGlassGpuShaderActive => _lgRealized && LiquidGlassRootContainer.IsGpuShaderActive;
 #endif
 }

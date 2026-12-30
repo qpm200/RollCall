@@ -148,6 +148,25 @@ public sealed class LiquidGlassSpotlightPhysics
         Phase = LiquidGlassSpotlightPhase.Braking;
     }
 
+    public void FastForwardReveal(double holdSeconds = 0.16)
+    {
+        if (Phase == LiquidGlassSpotlightPhase.Braking)
+        {
+            _scrollPosition = _brakeEndPos;
+            _lastTickIndex = _targetSlotIndex;
+            _tapticSpring.AddImpulse(0.95);
+            GleamProgress = 0.0;
+            TapticTriggerCount++;
+            TapticTick?.Invoke();
+            Phase = LiquidGlassSpotlightPhase.Holding;
+            _holdElapsedSec = Math.Max(0.0, HoldDurationSec - Math.Clamp(holdSeconds, 0.04, HoldDurationSec));
+        }
+        else if (Phase == LiquidGlassSpotlightPhase.Holding)
+        {
+            _holdElapsedSec = HoldDurationSec;
+        }
+    }
+
     /// <summary>
     /// Snaps straight to a crystal-clear mid-roll spotlight frame for CI screenshots.
     /// </summary>
@@ -259,6 +278,33 @@ public sealed class LiquidGlassSpotlightPhysics
     }
 
     /// <summary>
+    /// Fills a caller-provided 5-element span with visible cards around the current scroll position
+    /// without heap allocation. Returns the number of entries written (0 or 5).
+    /// </summary>
+    public int FillVisibleCards(Span<SpotlightCardSample> destination)
+    {
+        if (_pool.Length == 0 || destination.Length < 5)
+        {
+            return 0;
+        }
+
+        int centerSlot = (int)Math.Round(_scrollPosition);
+        for (int i = 0; i < 5; i++)
+        {
+            int slot = centerSlot + (i - 2);
+            int poolIdx = ((slot % _pool.Length) + _pool.Length) % _pool.Length;
+            double deltaCards = slot - _scrollPosition;
+            destination[i] = new SpotlightCardSample(
+                _pool[poolIdx],
+                OffsetXDip: deltaCards * CardPitchDip,
+                NormalizedDistance: Math.Abs(deltaCards),
+                IsCenterCandidate: Math.Abs(deltaCards) < 0.5);
+        }
+
+        return 5;
+    }
+
+    /// <summary>
     /// Returns visible cards around the current scroll position (typically 3 cards: left, center, right)
     /// spaced by 156dp so side neighbors never intrude into the central droplet area.
     /// </summary>
@@ -269,20 +315,8 @@ public sealed class LiquidGlassSpotlightPhysics
             return Array.Empty<SpotlightCardSample>();
         }
 
-        int centerSlot = (int)Math.Round(_scrollPosition);
         var result = new SpotlightCardSample[5];
-        for (int i = 0; i < 5; i++)
-        {
-            int slot = centerSlot + (i - 2);
-            int poolIdx = ((slot % _pool.Length) + _pool.Length) % _pool.Length;
-            double deltaCards = slot - _scrollPosition;
-            result[i] = new SpotlightCardSample(
-                _pool[poolIdx],
-                OffsetXDip: deltaCards * CardPitchDip,
-                NormalizedDistance: Math.Abs(deltaCards),
-                IsCenterCandidate: Math.Abs(deltaCards) < 0.5);
-        }
-
+        FillVisibleCards(result);
         return result;
     }
 

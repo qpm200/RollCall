@@ -1,4 +1,5 @@
 using Microsoft.UI;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -33,6 +34,11 @@ public sealed partial class MainWindow : Window
     private Window? _activeChildWindow;
     private volatile bool _isClosed;
     private CancellationTokenSource? _strikeoutCts;
+
+    private bool _winUiRealized;
+    private bool _isWindowMinimized;
+    private string? _lastStatusNoticeTip;
+    private string? _lastEmptyCardTip;
 
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
@@ -83,9 +89,7 @@ public sealed partial class MainWindow : Window
         }
 
         InitializeComponent();
-        InitializeMaterial3View();
-        InitializeLiquidGlassView();
-        WindowHelper.TryApplyBackdropForStyle(this, app.CurrentUiStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: true);
+        _boundsAnimator = new WindowBoundsAnimator(this);
 
         _rollingButtonBackground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         _rollingButtonForeground = new SolidColorBrush(Colors.White);
@@ -94,16 +98,15 @@ public sealed partial class MainWindow : Window
             ? initialSettings.ResolveWindowTitle()
             : AppSettings.DefaultWindowTitle;
         Title = initialTitle;
-        AppTitleBar.Title = initialTitle;
-        AppTitleBar.Subtitle = string.Empty;
-        SyncMd3Title(initialTitle);
-        SyncLiquidGlassTitle(initialTitle);
 
-        LoadTitleBarIcon();
-        WindowSizeDip startupSize = UiStyleWindowMetrics.GetMainWindowSize(app.CurrentUiStyle, expanded: false);
+        // Realize ONLY the active startup style subtree (other styles stay unloaded via x:Load="False").
+        AppUiStyle startupStyle = app.CurrentUiStyle;
+        EnsureStyleSubtreeRealized(startupStyle);
+
+        WindowSizeDip startupSize = UiStyleWindowMetrics.GetMainWindowSize(startupStyle, expanded: false);
         WindowHelper.ConfigurePrimaryWindow(
             this,
-            AppTitleBar,
+            startupStyle == AppUiStyle.WinUI && _winUiRealized ? AppTitleBar : null,
             startupSize.Width,
             startupSize.Height,
             alwaysOnTop: _alwaysOnTop,
@@ -111,24 +114,15 @@ public sealed partial class MainWindow : Window
             savedLeftPx: initialSettings?.WindowLeftPx,
             savedTopPx: initialSettings?.WindowTopPx);
 
-        UpdatePinVisual(animate: false);
-        UpdateAutoExcludeModeVisual();
-
         _edgeAutoHide = new EdgeAutoHideController(this);
+        _edgeAutoHide.DynamicIslandDockedChanged += OnEdgeDynamicIslandDockedChanged;
+        _edgeAutoHide.RestoredFromEdge += OnEdgeRestoredFromEdge;
         if (initialSettings is not null)
         {
             _edgeAutoHide.SetEnabled(initialSettings.EdgeAutoHideEnabled);
         }
 
-        _contextMenu = BuildContextMenu();
-        _moreMenu = BuildContextMenu();
-        RootGrid.ContextFlyout = _contextMenu;
-        MoreButton.Flyout = _moreMenu;
-
-        ReelPresenter.ConfigureNameDrawMode();
-        ReelPresenter.RevealCompleted += OnReelRevealCompleted;
-        ReelPresenter.DeveloperChoreographyCompleted += OnDeveloperChoreographyCompleted;
-        ReelPresenter.DeveloperRollBackCompleted += OnDeveloperRollBackCompleted;
+        AppWindow.Changed += OnMainAppWindowChanged;
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnAppBackdropMaterialChanged;
@@ -136,7 +130,6 @@ public sealed partial class MainWindow : Window
         app.MonetSeedChanged += OnAppMonetSeedChanged;
         app.LiquidGlassDesktopRefractionChanged += OnAppLiquidGlassDesktopRefractionChanged;
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
-        UpdateThemeAwareVisuals();
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             if (!_isClosed)
@@ -148,13 +141,17 @@ public sealed partial class MainWindow : Window
 
         _rollService.NameChanged += OnNameChangedFromCore;
         InitialLoadOutcome init = _session.LoadInitialState(DateTime.Now);
-        ReelPresenter.UpdatePools(init.ActiveNames);
+        if (_winUiRealized)
+        {
+            ReelPresenter.UpdatePools(init.ActiveNames);
+        }
+
         ApplyInitialLoadNotifications(init);
 
         // Timetable easter egg and lesson lifecycle stay synchronized quietly every 30s.
         StartChenEasterEggScheduleTimer();
 
-        ApplyActiveUiStyle(app.CurrentUiStyle, animate: false);
+        ApplyActiveUiStyle(startupStyle, animate: false);
         ApplyUiState(init.UiState, syncDisplay: true);
         _edgeAutoHide.Start();
         Activated += OnWindowActivated;
@@ -165,6 +162,93 @@ public sealed partial class MainWindow : Window
         {
             _ = RunSilentStartupUpdateCheckAsync();
         }
+    }
+
+    private void EnsureStyleSubtreeRealized(AppUiStyle style)
+    {
+        switch (style)
+        {
+            case AppUiStyle.Material3:
+                EnsureMd3SubtreeRealized();
+                break;
+
+            case AppUiStyle.LiquidGlass:
+                EnsureLiquidGlassSubtreeRealized();
+                break;
+
+            default:
+                EnsureWinUiSubtreeRealized();
+                break;
+        }
+    }
+
+    private void EnsureWinUiSubtreeRealized()
+    {
+        if (_winUiRealized)
+        {
+            return;
+        }
+
+        _ = FindName(nameof(WinUiRootContainer));
+        _winUiRealized = true;
+
+        AppTitleBar.Title = Title;
+        AppTitleBar.Subtitle = string.Empty;
+        LoadTitleBarIcon();
+
+        _contextMenu ??= BuildContextMenu();
+        _moreMenu ??= BuildContextMenu();
+        MoreButton.Flyout = _moreMenu;
+
+        ReelPresenter.ConfigureNameDrawMode();
+        ReelPresenter.RevealCompleted += OnReelRevealCompleted;
+        ReelPresenter.DeveloperChoreographyCompleted += OnDeveloperChoreographyCompleted;
+        ReelPresenter.DeveloperRollBackCompleted += OnDeveloperRollBackCompleted;
+        ReelPresenter.UpdatePools(_session.GetActivePoolNames());
+
+        UpdateWinUiEmptyIllustration();
+        ApplyBackdropSurfaceStyling();
+        UpdatePinVisual(animate: false);
+        UpdateAutoExcludeModeVisual();
+
+        if (!string.IsNullOrWhiteSpace(_lastStatusNoticeTip))
+        {
+            ToolTipService.SetToolTip(AppTitleBar, _lastStatusNoticeTip);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_lastEmptyCardTip))
+        {
+            ToolTipService.SetToolTip(NameCardBorder, _lastEmptyCardTip);
+        }
+
+        if (_availableUpdate is not null)
+        {
+            UpdateBadgeDot.Visibility = Visibility.Visible;
+            ToolTipService.SetToolTip(MoreButton, $"更多选项 · 发现新版本 {_availableUpdate.TagName}");
+        }
+    }
+
+    private void OnMainAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        bool minimized = !sender.IsVisible ||
+                         (sender.Presenter is OverlappedPresenter presenter &&
+                          presenter.State == OverlappedPresenterState.Minimized);
+        if (minimized != _isWindowMinimized)
+        {
+            _isWindowMinimized = minimized;
+            SyncIdleAnimationGating();
+        }
+    }
+
+    private void SyncIdleAnimationGating()
+    {
+        SyncMd3IdleAnimationState();
+        SyncLiquidGlassIdleState();
     }
 
     private bool ShouldUseReelAnimation =>
@@ -187,18 +271,23 @@ public sealed partial class MainWindow : Window
         if (!init.RosterLoadedOk)
         {
             string errTip = $"名单文件读取失败（已锁定保护原文件，避免误覆盖）：{init.RosterError}";
-            ToolTipService.SetToolTip(AppTitleBar, errTip);
-            ToolTipService.SetToolTip(NameCardBorder, errTip);
+            _lastEmptyCardTip = errTip;
+            ApplyStatusTooltipAllStyles(errTip);
+            if (_winUiRealized)
+            {
+                ToolTipService.SetToolTip(NameCardBorder, errTip);
+            }
+
             return;
         }
 
         if (!init.WeightLoadedOk)
         {
-            ToolTipService.SetToolTip(AppTitleBar, $"点名记录读取失败（已锁定保护原文件不被覆盖）：{init.WeightError}");
+            ApplyStatusTooltipAllStyles($"点名记录读取失败（已锁定保护原文件不被覆盖）：{init.WeightError}");
         }
         else if (init.WeightCorruptBackedUp)
         {
-            ToolTipService.SetToolTip(AppTitleBar, "检测到旧点名记录损坏，已自动备份为 .corrupt 文件。");
+            ApplyStatusTooltipAllStyles("检测到旧点名记录损坏，已自动备份为 .corrupt 文件。");
         }
     }
 
@@ -257,6 +346,11 @@ public sealed partial class MainWindow : Window
 
     private void LoadTitleBarIcon()
     {
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
         try
         {
             string smallPng = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon_titlebar.png");
@@ -354,6 +448,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
         if (_session.IsRolling)
         {
             if (ShouldUseReelAnimation)
@@ -390,8 +489,15 @@ public sealed partial class MainWindow : Window
     {
         if (!_isClosed)
         {
-            WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
-            Md3TitleText.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
+            if (_winUiRealized)
+            {
+                WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
+            }
+
+            if (_md3Realized)
+            {
+                Md3TitleText.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
+            }
         }
     }
 
@@ -401,6 +507,7 @@ public sealed partial class MainWindow : Window
         {
             WindowHelper.ApplyTheme(this, RootGrid, theme);
             UpdateThemeAwareVisuals();
+            WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
         }
     }
 
@@ -415,10 +522,14 @@ public sealed partial class MainWindow : Window
         ApplyBackdropSurfaceStyling();
     }
 
-    private void UpdateThemeAwareVisuals()
+    private void UpdateWinUiEmptyIllustration()
     {
-        bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
+        if (!_winUiRealized)
+        {
+            return;
+        }
 
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
         try
         {
             string imgFile = isDark ? "empty_roster_dark.png" : "empty_roster_light.png";
@@ -432,15 +543,46 @@ public sealed partial class MainWindow : Window
         {
             AppLogger.Warn("MainWindow.Theme", "Failed to update empty-state illustration.", ex);
         }
+    }
 
-        ApplyBackdropSurfaceStyling();
-        ApplyMd3ThemeBrushes();
-        ApplyLiquidGlassThemeAndState();
+    private void UpdateThemeAwareVisuals()
+    {
+        if (IsMaterial3Style)
+        {
+            if (_md3Realized)
+            {
+                ApplyMd3ThemeBrushes();
+            }
+        }
+        else if (IsLiquidGlassStyle)
+        {
+            if (_lgRealized)
+            {
+                ApplyLiquidGlassThemeAndState();
+            }
+        }
+        else if (_winUiRealized)
+        {
+            RootGrid.Background = null;
+            UpdateWinUiEmptyIllustration();
+            ApplyBackdropSurfaceStyling();
+        }
+
+        if (_isDropOverlayVisible)
+        {
+            ApplyDropHintOverlayStyle();
+        }
+
         UpdateAutoExcludeModeVisual();
     }
 
     private void ApplyBackdropSurfaceStyling()
     {
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
         AppBackdropMaterial material = ((App)Application.Current).CurrentBackdropMaterial;
         if (!BackdropManager.IsAcrylicMaterial(material))
         {
@@ -501,12 +643,16 @@ public sealed partial class MainWindow : Window
     private void UpdateAutoExcludeModeVisual()
     {
         bool enabled = _session.DrawAndExcludeMode;
-        AutoExcludeModeIconActive.Opacity = enabled ? 1.0 : 0.0;
-        AutoExcludeModeIconInactive.Opacity = enabled ? 0.0 : 1.0;
+        if (_winUiRealized)
+        {
+            AutoExcludeModeIconActive.Opacity = enabled ? 1.0 : 0.0;
+            AutoExcludeModeIconInactive.Opacity = enabled ? 0.0 : 1.0;
 
-        ToolTipService.SetToolTip(
-            AutoExcludeModeButton,
-            enabled ? "抽一个划掉一个（已开启）" : "抽一个划掉一个（当前已关闭）");
+            ToolTipService.SetToolTip(
+                AutoExcludeModeButton,
+                enabled ? "抽一个划掉一个（已开启）" : "抽一个划掉一个（当前已关闭）");
+        }
+
         SyncMd3TopBarToggles();
     }
 
@@ -530,36 +676,40 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePinVisual(bool animate = true)
     {
-        CompositeTransform activeTransform = UiMotion.EnsureCompositeTransform(PinIconActive);
-        CompositeTransform inactiveTransform = UiMotion.EnsureCompositeTransform(PinIconInactive);
-
-        double activeOpacity = _alwaysOnTop ? 1.0 : 0.0;
-        double inactiveOpacity = _alwaysOnTop ? 0.0 : 1.0;
-        double activeRotation = _alwaysOnTop ? 0.0 : 18.0;
-        double inactiveRotation = _alwaysOnTop ? -18.0 : 0.0;
-
-        if (!animate || !UiMotion.IsEnabled)
+        if (_winUiRealized)
         {
-            UiMotion.StopAnimation(PinIconActive, "Opacity");
-            UiMotion.StopAnimation(PinIconInactive, "Opacity");
-            UiMotion.StopAnimation(PinIconActive, "Transform.Rotation");
-            UiMotion.StopAnimation(PinIconInactive, "Transform.Rotation");
+            CompositeTransform activeTransform = UiMotion.EnsureCompositeTransform(PinIconActive);
+            CompositeTransform inactiveTransform = UiMotion.EnsureCompositeTransform(PinIconInactive);
 
-            PinIconActive.Opacity = activeOpacity;
-            PinIconInactive.Opacity = inactiveOpacity;
-            activeTransform.Rotation = activeRotation;
-            inactiveTransform.Rotation = inactiveRotation;
-        }
-        else
-        {
-            UiMotion.AnimateOpacity(PinIconActive, activeOpacity, UiMotion.PinCrossFadeDurationMs);
-            UiMotion.AnimateOpacity(PinIconInactive, inactiveOpacity, UiMotion.PinCrossFadeDurationMs);
-            UiMotion.AnimateTransformProperty(PinIconActive, activeTransform, "Rotation", activeRotation, UiMotion.PinCrossFadeDurationMs);
-            UiMotion.AnimateTransformProperty(PinIconInactive, inactiveTransform, "Rotation", inactiveRotation, UiMotion.PinCrossFadeDurationMs);
+            double activeOpacity = _alwaysOnTop ? 1.0 : 0.0;
+            double inactiveOpacity = _alwaysOnTop ? 0.0 : 1.0;
+            double activeRotation = _alwaysOnTop ? 0.0 : 18.0;
+            double inactiveRotation = _alwaysOnTop ? -18.0 : 0.0;
+
+            if (!animate || !UiMotion.IsEnabled)
+            {
+                UiMotion.StopAnimation(PinIconActive, "Opacity");
+                UiMotion.StopAnimation(PinIconInactive, "Opacity");
+                UiMotion.StopAnimation(PinIconActive, "Transform.Rotation");
+                UiMotion.StopAnimation(PinIconInactive, "Transform.Rotation");
+
+                PinIconActive.Opacity = activeOpacity;
+                PinIconInactive.Opacity = inactiveOpacity;
+                activeTransform.Rotation = activeRotation;
+                inactiveTransform.Rotation = inactiveRotation;
+            }
+            else
+            {
+                UiMotion.AnimateOpacity(PinIconActive, activeOpacity, UiMotion.PinCrossFadeDurationMs);
+                UiMotion.AnimateOpacity(PinIconInactive, inactiveOpacity, UiMotion.PinCrossFadeDurationMs);
+                UiMotion.AnimateTransformProperty(PinIconActive, activeTransform, "Rotation", activeRotation, UiMotion.PinCrossFadeDurationMs);
+                UiMotion.AnimateTransformProperty(PinIconInactive, inactiveTransform, "Rotation", inactiveRotation, UiMotion.PinCrossFadeDurationMs);
+            }
+
+            string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
+            ToolTipService.SetToolTip(PinButton, tip);
         }
 
-        string tip = _alwaysOnTop ? "窗口已置顶，点击取消 (Alt+P)" : "固定在最上层 (Alt+P)";
-        ToolTipService.SetToolTip(PinButton, tip);
         SyncMd3TopBarToggles();
     }
 
@@ -601,6 +751,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _styleSwitchVersion++;
         CancellationTokenSource? pendingCheck = Interlocked.Exchange(ref _updateCheckCts, null);
         if (pendingCheck is not null)
         {
@@ -612,12 +763,21 @@ public sealed partial class MainWindow : Window
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
         StopChenEasterEggScheduleTimer();
+        AppWindow.Changed -= OnMainAppWindowChanged;
+        _edgeAutoHide.DynamicIslandDockedChanged -= OnEdgeDynamicIslandDockedChanged;
+        _edgeAutoHide.RestoredFromEdge -= OnEdgeRestoredFromEdge;
         CleanupMaterial3View();
         CleanupLiquidGlassView();
-        ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
-        ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
-        ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
-        ReelPresenter.ForceCompleteTo(string.Empty);
+        if (_winUiRealized)
+        {
+            ReelPresenter.RevealCompleted -= OnReelRevealCompleted;
+            ReelPresenter.DeveloperChoreographyCompleted -= OnDeveloperChoreographyCompleted;
+            ReelPresenter.DeveloperRollBackCompleted -= OnDeveloperRollBackCompleted;
+            ReelPresenter.ForceCompleteTo(string.Empty);
+        }
+
+        _boundsAnimator?.Dispose();
+        _boundsAnimator = null;
         _activeChildWindow?.Close();
         _activeChildWindow = null;
         _edgeAutoHide.Dispose();
@@ -638,8 +798,15 @@ public sealed partial class MainWindow : Window
 
     internal void EnsureActiveChromeForCapture()
     {
-        AppTitleBar.Opacity = 1.0;
-        Md3TitleText.Opacity = 1.0;
+        if (_winUiRealized)
+        {
+            AppTitleBar.Opacity = 1.0;
+        }
+
+        if (_md3Realized)
+        {
+            Md3TitleText.Opacity = 1.0;
+        }
     }
 
     internal void SetPreviewState(
@@ -649,6 +816,7 @@ public sealed partial class MainWindow : Window
         int totalCount,
         bool showEmptyState = false)
     {
+        ApplyActiveUiStyle(AppUiStyle.WinUI, animate: false);
         AppTitleBar.Subtitle = string.Empty;
         UpdateThemeAwareVisuals();
 
@@ -656,7 +824,7 @@ public sealed partial class MainWindow : Window
         {
             ShowStaticDisplay(EmptyPoolDisplayText, isEmptyState: true);
             UpdateActionButtonVisual(SessionActionButtonState.Ready);
-            TempExcludeButton.Content = "划掉";
+            UpdateWinUiTempExcludeButton("划掉", animate: false);
             TempExcludeButton.IsEnabled = false;
             TempResetButton.IsEnabled = false;
             return;
@@ -669,7 +837,7 @@ public sealed partial class MainWindow : Window
             ReelPresenter.Visibility = Visibility.Visible;
             ReelPresenter.SetPreviewRollingFrame(displayName);
             UpdateActionButtonVisual(SessionActionButtonState.Rolling);
-            TempExcludeButton.Content = "划掉";
+            UpdateWinUiTempExcludeButton("划掉", animate: false);
             TempExcludeButton.IsEnabled = false;
             return;
         }
@@ -677,9 +845,14 @@ public sealed partial class MainWindow : Window
         ShowStaticDisplay(displayName, isEmptyState: false);
         UpdateActionButtonVisual(SessionActionButtonState.Ready);
         bool hasSelectedName = displayName != RollCallSessionController.InitialDisplayText && displayName != EmptyPoolDisplayText;
-        TempExcludeButton.Content = "划掉";
+        UpdateWinUiTempExcludeButton("划掉", animate: false);
         TempExcludeButton.IsEnabled = hasSelectedName;
         TempResetButton.IsEnabled = false;
+    }
+
+    internal void SetDropOverlayPreviewForCapture(bool visible)
+    {
+        SetDropHintOverlayVisible(visible, animate: false);
     }
 #endif
 }

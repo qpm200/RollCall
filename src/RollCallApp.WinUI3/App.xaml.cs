@@ -10,6 +10,9 @@ public partial class App : Application
 {
     private readonly IRollCallService _rollService = new MemoryRollCallService();
     private readonly IRosterStore _rosterStore = new TextFileNameLoader();
+    private readonly Dictionary<(MonetSeedPreset Preset, bool IsDark, uint AccentKey), Md3ThemeBrushes> _md3BrushCache = new();
+    private Windows.UI.ViewManagement.UISettings? _uiSettings;
+    private uint _cachedSystemAccentKey;
     private MainWindow? _mainWindow;
     private InstallerWindow? _installerWindow;
     private SingleInstanceGuard? _singleInstanceGuard;
@@ -42,6 +45,7 @@ public partial class App : Application
     {
         InitializeComponent();
         UnhandledException += OnUnhandledException;
+        InitializeSystemColorWatcher();
     }
 
     public void SetTheme(ElementTheme theme)
@@ -94,8 +98,77 @@ public partial class App : Application
         LiquidGlassDesktopRefractionChanged?.Invoke(enabled);
     }
 
-    public Md3ThemeBrushes CreateMd3Brushes(bool isDark) =>
-        Md3ThemeBrushes.Create(CurrentMonetSeed, isDark);
+    public Md3ThemeBrushes CreateMd3Brushes(bool isDark)
+    {
+        MonetSeedPreset preset = CurrentMonetSeed;
+        uint accentKey = preset == MonetSeedPreset.System ? _cachedSystemAccentKey : 0u;
+        var cacheKey = (preset, isDark, accentKey);
+        if (_md3BrushCache.TryGetValue(cacheKey, out Md3ThemeBrushes? cached))
+        {
+            return cached;
+        }
+
+        Md3ThemeBrushes created = Md3ThemeBrushes.Create(preset, isDark);
+        if (_md3BrushCache.Count >= 16)
+        {
+            _md3BrushCache.Clear();
+        }
+
+        _md3BrushCache[cacheKey] = created;
+        return created;
+    }
+
+    private void InitializeSystemColorWatcher()
+    {
+        try
+        {
+            _uiSettings = new Windows.UI.ViewManagement.UISettings();
+            _cachedSystemAccentKey = ReadSystemAccentKey(_uiSettings);
+            _uiSettings.ColorValuesChanged += OnSystemColorValuesChanged;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("App", "Failed initializing UISettings.ColorValuesChanged watcher.", ex);
+        }
+    }
+
+    private void OnSystemColorValuesChanged(Windows.UI.ViewManagement.UISettings sender, object args)
+    {
+        uint nextKey = ReadSystemAccentKey(sender);
+        if (nextKey == _cachedSystemAccentKey)
+        {
+            return;
+        }
+
+        _cachedSystemAccentKey = nextKey;
+        MainWindow? mainWindow = _mainWindow;
+        if (mainWindow is null)
+        {
+            return;
+        }
+
+        _ = mainWindow.DispatcherQueue.TryEnqueue(() =>
+        {
+            _md3BrushCache.Clear();
+            if (CurrentMonetSeed == MonetSeedPreset.System)
+            {
+                MonetSeedChanged?.Invoke(CurrentMonetSeed);
+            }
+        });
+    }
+
+    private static uint ReadSystemAccentKey(Windows.UI.ViewManagement.UISettings settings)
+    {
+        try
+        {
+            Windows.UI.Color accent = settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+            return ((uint)accent.R << 16) | ((uint)accent.G << 8) | accent.B;
+        }
+        catch
+        {
+            return 0u;
+        }
+    }
 
     public void SetAnimationsUserPreference(bool enabled)
     {

@@ -720,17 +720,31 @@ internal sealed class NameDrawReelEngine
             }
         }
 
-        if (_isRevealing && allDone && reels.All(r => !r.IsMorphing || r.RemoveWhenMorphed))
+        if (_isRevealing && allDone)
         {
-            _isRevealing = false;
-            if (developerEgg.IsRevealingDeveloper)
+            bool anyActiveMorph = false;
+            for (int i = 0; i < reels.Count; i++)
             {
-                developerEgg.OnDeveloperRevealed();
+                SlotUnit r = reels[i];
+                if (r.IsMorphing && !r.RemoveWhenMorphed)
+                {
+                    anyActiveMorph = true;
+                    break;
+                }
             }
-            else
+
+            if (!anyActiveMorph)
             {
-                _stage.StartCelebration();
-                _stage.RaiseRevealCompleted();
+                _isRevealing = false;
+                if (developerEgg.IsRevealingDeveloper)
+                {
+                    developerEgg.OnDeveloperRevealed();
+                }
+                else
+                {
+                    _stage.StartCelebration();
+                    _stage.RaiseRevealCompleted();
+                }
             }
         }
 
@@ -743,8 +757,20 @@ internal sealed class NameDrawReelEngine
         _stage.RenderAllReels(bounceScale);
 
         bool developerActive = developerEgg.IsBusy;
-        bool anyActiveVisual = _isRolling || _isRevealing || developerActive || _stage.IsCelebrating || _stage.IsFitScaleAnimating
-            || _stage.Reels.Any(r => r.IsMorphing || r.LockAccentT >= 0.0 || r.DrumPresence > 0.01);
+        bool anyActiveVisual = _isRolling || _isRevealing || developerActive || _stage.IsCelebrating || _stage.IsFitScaleAnimating;
+        if (!anyActiveVisual)
+        {
+            for (int i = 0; i < reels.Count; i++)
+            {
+                SlotUnit r = reels[i];
+                if (r.IsMorphing || r.LockAccentT >= 0.0 || r.DrumPresence > 0.01)
+                {
+                    anyActiveVisual = true;
+                    break;
+                }
+            }
+        }
+
         if (!anyActiveVisual)
         {
             _stage.StopRenderingLoop();

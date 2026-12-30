@@ -47,6 +47,12 @@ public sealed class IosFloatingTabDock : Grid
     private int _targetW;
     private int _targetH;
     private float _targetDpi;
+    private bool _dockContentDirty = true;
+    private int _renderedActiveIdx = -1;
+    private CanvasGeometry? _railClipGeom;
+    private float _railClipW;
+    private float _railClipH;
+    private bool _hasKeyboardFocus;
 
     public event EventHandler<int>? SelectedIndexChanged;
 
@@ -63,6 +69,7 @@ public sealed class IosFloatingTabDock : Grid
 
             _selectedIndex = clamped;
             _posSpring.Target = clamped;
+            _dockContentDirty = true;
             if (!UiMotion.IsEnabled)
             {
                 _posSpring.Snap(clamped);
@@ -79,6 +86,8 @@ public sealed class IosFloatingTabDock : Grid
     {
         Height = 46.0;
         Background = new SolidColorBrush(Colors.Transparent);
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
 
         _labelFormat = new CanvasTextFormat
         {
@@ -122,6 +131,52 @@ public sealed class IosFloatingTabDock : Grid
             _posSpring.Target = _selectedIndex;
             StartLoop();
         };
+        KeyDown += OnDockKeyDown;
+        GotFocus += (_, _) =>
+        {
+            _hasKeyboardFocus = FocusState == FocusState.Keyboard;
+            _canvas.Invalidate();
+        };
+        LostFocus += (_, _) =>
+        {
+            _hasKeyboardFocus = false;
+            _canvas.Invalidate();
+        };
+        Unloaded += (_, _) => StopLoop();
+    }
+
+    private void OnDockKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_labels.Length <= 1)
+        {
+            return;
+        }
+
+        int next = _selectedIndex;
+        if (e.Key == Windows.System.VirtualKey.Left)
+        {
+            next = (_selectedIndex - 1 + _labels.Length) % _labels.Length;
+        }
+        else if (e.Key == Windows.System.VirtualKey.Right)
+        {
+            next = (_selectedIndex + 1) % _labels.Length;
+        }
+        else if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
+        {
+            next = (_selectedIndex + 1) % _labels.Length;
+        }
+        else
+        {
+            return;
+        }
+
+        if (next != _selectedIndex)
+        {
+            SelectedIndex = next;
+            SelectedIndexChanged?.Invoke(this, _selectedIndex);
+        }
+
+        e.Handled = true;
     }
 
     public void SetTabs(params string[] labels)
@@ -134,12 +189,19 @@ public sealed class IosFloatingTabDock : Grid
         _labels = labels;
         _selectedIndex = Math.Clamp(_selectedIndex, 0, _labels.Length - 1);
         _posSpring.Snap(_selectedIndex);
+        _dockContentDirty = true;
         _canvas.Invalidate();
     }
 
     public void ApplyTheme(bool isDark)
     {
+        if (_isDark == isDark)
+        {
+            return;
+        }
+
         _isDark = isDark;
+        _dockContentDirty = true;
         _canvas.Invalidate();
     }
 
@@ -164,8 +226,13 @@ public sealed class IosFloatingTabDock : Grid
         _renderer.ResetDeviceResources();
         _dockContentTarget?.Dispose();
         _dockContentTarget = null;
+        _railClipGeom?.Dispose();
+        _railClipGeom = null;
         _targetW = 0;
         _targetH = 0;
+        _railClipW = 0f;
+        _railClipH = 0f;
+        _dockContentDirty = true;
     }
 
     private void OnDockPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -221,6 +288,7 @@ public sealed class IosFloatingTabDock : Grid
         bool changed = targetIdx != _selectedIndex;
         _selectedIndex = targetIdx;
         _posSpring.Target = targetIdx;
+        _dockContentDirty = true;
         StartLoop();
 
         if (changed)
@@ -305,7 +373,6 @@ public sealed class IosFloatingTabDock : Grid
         const float pad = 4f;
         var railRect = new GlassRoundedRect(1.0, 1.0, w - 2.0, h - 2.0, (h - 2.0) * 0.5);
 
-        // Draw crisp glass capsule rail
         Color railFill = _isDark ? Color.FromArgb(62, 28, 34, 52) : Color.FromArgb(118, 255, 255, 255);
         ds.FillRoundedRectangle(
             (float)railRect.X,
@@ -316,7 +383,6 @@ public sealed class IosFloatingTabDock : Grid
             (float)railRect.EffectiveRadius,
             railFill);
 
-        // Prepare offscreen dock label layer so our GPU convex jelly droplet optically refracts the tab labels!
         int tw = Math.Max(16, (int)Math.Ceiling(w));
         int th = Math.Max(16, (int)Math.Ceiling(h));
         if (_dockContentTarget is null || _targetW != tw || _targetH != th || Math.Abs(_targetDpi - sender.Dpi) > 0.5f)
@@ -326,6 +392,7 @@ public sealed class IosFloatingTabDock : Grid
             _targetW = tw;
             _targetH = th;
             _targetDpi = sender.Dpi;
+            _dockContentDirty = true;
         }
 
         float segW = (w - pad * 2f) / _labels.Length;
@@ -343,12 +410,16 @@ public sealed class IosFloatingTabDock : Grid
             thumbH,
             thumbH * 0.5);
 
-        using (CanvasDrawingSession cds = _dockContentTarget.CreateDrawingSession())
+        int currentActiveIdx = Math.Clamp((int)Math.Round(_posSpring.Value), 0, _labels.Length - 1);
+        if (_dockContentDirty || _renderedActiveIdx != currentActiveIdx)
         {
+            _dockContentDirty = false;
+            _renderedActiveIdx = currentActiveIdx;
+            using CanvasDrawingSession cds = _dockContentTarget.CreateDrawingSession();
             cds.Clear(railFill);
             for (int i = 0; i < _labels.Length; i++)
             {
-                bool active = Math.Abs(_posSpring.Value - i) < 0.5;
+                bool active = i == currentActiveIdx;
                 Color textCol = active
                     ? (_isDark ? Color.FromArgb(255, 64, 156, 255) : Color.FromArgb(255, 0, 118, 255))
                     : (_isDark ? Color.FromArgb(205, 232, 238, 250) : Color.FromArgb(196, 36, 44, 62));
@@ -358,21 +429,26 @@ public sealed class IosFloatingTabDock : Grid
             }
         }
 
-        // Draw base rail + labels clipped strictly to the stadium capsule (no square corner bleed)
-        using CanvasGeometry railClip = CanvasGeometry.CreateRoundedRectangle(
-            sender,
-            (float)railRect.X,
-            (float)railRect.Y,
-            (float)railRect.Width,
-            (float)railRect.Height,
-            (float)railRect.EffectiveRadius,
-            (float)railRect.EffectiveRadius);
-        using (ds.CreateLayer(1.0f, railClip))
+        if (_railClipGeom is null || Math.Abs(_railClipW - w) > 0.25f || Math.Abs(_railClipH - h) > 0.25f)
+        {
+            _railClipGeom?.Dispose();
+            _railClipGeom = CanvasGeometry.CreateRoundedRectangle(
+                sender,
+                (float)railRect.X,
+                (float)railRect.Y,
+                (float)railRect.Width,
+                (float)railRect.Height,
+                (float)railRect.EffectiveRadius,
+                (float)railRect.EffectiveRadius);
+            _railClipW = w;
+            _railClipH = h;
+        }
+
+        using (ds.CreateLayer(1.0f, _railClipGeom))
         {
             ds.DrawImage(_dockContentTarget);
         }
 
-        // Overlay active pill / lifted pure-transparent convex jelly water droplet refracting the tab text!
         LiquidGlassMaterialSpec thumbSpec = lift > 0.08
             ? LiquidGlassMaterialSpec.CreatePressedLens(_isDark, lift)
             : new LiquidGlassMaterialSpec(
@@ -404,7 +480,6 @@ public sealed class IosFloatingTabDock : Grid
             opacity: 1.0f,
             lensMagnify: (float)(1.04 + lift * 0.08));
 
-        // Crisp outer specular rim + iOS 27 lateral hairline on dock rail
         ds.DrawRoundedRectangle(
             (float)railRect.X + 0.6f,
             (float)railRect.Y + 0.6f,
@@ -423,5 +498,18 @@ public sealed class IosFloatingTabDock : Grid
             (float)railRect.EffectiveRadius,
             _isDark ? Color.FromArgb(110, 0, 0, 0) : Color.FromArgb(52, 24, 34, 54),
             0.7f);
+
+        if (_hasKeyboardFocus)
+        {
+            ds.DrawRoundedRectangle(
+                (float)railRect.X + 1.0f,
+                (float)railRect.Y + 1.0f,
+                (float)railRect.Width - 2.0f,
+                (float)railRect.Height - 2.0f,
+                (float)railRect.EffectiveRadius,
+                (float)railRect.EffectiveRadius,
+                _isDark ? Color.FromArgb(220, 64, 156, 255) : Color.FromArgb(200, 0, 118, 255),
+                2.0f);
+        }
     }
 }

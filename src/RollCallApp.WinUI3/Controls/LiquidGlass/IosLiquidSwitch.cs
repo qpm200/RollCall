@@ -42,10 +42,16 @@ public sealed class IosLiquidSwitch : Grid
     public event EventHandler<bool>? Toggled;
 
     private readonly Border _track;
+    private readonly Border _focusRing;
     private readonly Border _thumb;
     private readonly Border _thumbPrismRim;
     private readonly Border _thumbSpecular;
     private readonly CompositeTransform _thumbTransform = new();
+    private readonly SolidColorBrush _trackFillBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _trackBorderBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _thumbFillBrush = new(Colors.White);
+    private readonly SolidColorBrush _thumbBorderBrush = new(Colors.White);
+    private readonly SolidColorBrush _focusRingBrush = new(Color.FromArgb(200, 0, 122, 255));
     private readonly Stopwatch _clock = new();
     private readonly LiquidGlassSpring _posSpring = new(LiquidGlassSpringSpec.SwitchPos, 0.0);
     private readonly LiquidGlassSpring _liftSpring = new(LiquidGlassSpringSpec.SwitchLift, 0.0);
@@ -63,6 +69,21 @@ public sealed class IosLiquidSwitch : Grid
         Width = TrackWidthDip + 12.0;
         Height = TrackHeightDip + 10.0;
         Background = new SolidColorBrush(Colors.Transparent);
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
+
+        _focusRing = new Border
+        {
+            Width = TrackWidthDip + 6.0,
+            Height = TrackHeightDip + 6.0,
+            CornerRadius = new CornerRadius((TrackHeightDip + 6.0) * 0.5),
+            BorderThickness = new Thickness(2.0),
+            BorderBrush = _focusRingBrush,
+            Opacity = 0.0,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
 
         _track = new Border
         {
@@ -70,6 +91,8 @@ public sealed class IosLiquidSwitch : Grid
             Height = TrackHeightDip,
             CornerRadius = new CornerRadius(TrackHeightDip * 0.5),
             BorderThickness = new Thickness(0.8),
+            Background = _trackFillBrush,
+            BorderBrush = _trackBorderBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -80,6 +103,8 @@ public sealed class IosLiquidSwitch : Grid
             Height = RestingThumbH,
             CornerRadius = new CornerRadius(RestingThumbH * 0.5),
             BorderThickness = new Thickness(0.9),
+            Background = _thumbFillBrush,
+            BorderBrush = _thumbBorderBrush,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(9.0, 0, 0, 0),
@@ -88,10 +113,20 @@ public sealed class IosLiquidSwitch : Grid
             IsHitTestVisible = false
         };
 
+        var prism = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1)
+        };
+        prism.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(200, 120, 225, 255) });
+        prism.GradientStops.Add(new GradientStop { Offset = 0.5, Color = Color.FromArgb(215, 255, 255, 255) });
+        prism.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(190, 255, 145, 215) });
+
         _thumbPrismRim = new Border
         {
             CornerRadius = new CornerRadius(RestingThumbH * 0.5),
             BorderThickness = new Thickness(1.4),
+            BorderBrush = prism,
             Opacity = 0.0,
             IsHitTestVisible = false
         };
@@ -111,6 +146,7 @@ public sealed class IosLiquidSwitch : Grid
         thumbInner.Children.Add(_thumbSpecular);
         _thumb.Child = thumbInner;
 
+        Children.Add(_focusRing);
         Children.Add(_track);
         Children.Add(_thumb);
 
@@ -118,13 +154,23 @@ public sealed class IosLiquidSwitch : Grid
         PointerMoved += OnSwitchPointerMoved;
         PointerReleased += OnSwitchPointerReleased;
         PointerCanceled += OnSwitchPointerCanceled;
+        KeyDown += OnSwitchKeyDown;
+        GotFocus += (_, _) => _focusRing.Opacity = FocusState == FocusState.Keyboard ? 0.92 : 0.0;
+        LostFocus += (_, _) => _focusRing.Opacity = 0.0;
+        Unloaded += (_, _) => StopLoop();
 
         ApplyFrame(0.0, 0.0);
     }
 
     public void ApplyTheme(bool isDark)
     {
+        if (_isDark == isDark)
+        {
+            return;
+        }
+
         _isDark = isDark;
+        _focusRingBrush.Color = isDark ? Color.FromArgb(220, 64, 156, 255) : Color.FromArgb(200, 0, 118, 255);
         ApplyFrame(_posSpring.Value, _liftSpring.Value);
     }
 
@@ -134,7 +180,21 @@ public sealed class IosLiquidSwitch : Grid
         double target = isOn ? 1.0 : 0.0;
         _posSpring.Snap(target);
         _liftSpring.Snap(0.0);
+        StopLoop();
         ApplyFrame(target, 0.0);
+    }
+
+    private void OnSwitchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
+        {
+            bool next = !IsOn;
+            IsOn = next;
+            _posSpring.Target = next ? 1.0 : 0.0;
+            StartLoop();
+            Toggled?.Invoke(this, next);
+            e.Handled = true;
+        }
     }
 
     private static void OnIsOnChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -247,6 +307,15 @@ public sealed class IosLiquidSwitch : Grid
         }
     }
 
+    private void StopLoop()
+    {
+        if (_isRendering)
+        {
+            CompositionTarget.Rendering -= OnTick;
+            _isRendering = false;
+        }
+    }
+
     private void OnTick(object? sender, object e)
     {
         double now = _clock.Elapsed.TotalSeconds;
@@ -260,8 +329,7 @@ public sealed class IosLiquidSwitch : Grid
         if (!_isDragging && _posSpring.IsSettled(0.002, 0.015) && _liftSpring.IsSettled(0.002, 0.015))
         {
             ApplyFrame(_posSpring.Target, _liftSpring.Target);
-            CompositionTarget.Rendering -= OnTick;
-            _isRendering = false;
+            StopLoop();
         }
     }
 
@@ -270,47 +338,31 @@ public sealed class IosLiquidSwitch : Grid
         double p = LiquidGlassSpring.Clamp01(pos);
         double l = Math.Clamp(lift, 0.0, 1.2);
 
-        // Interpolate track color smoothly from glass rail -> Apple System Green (#34C759 / #30D158)
+        // Mutate persistent SolidColorBrush.Color in-place (zero WinRT brush allocations per frame!)
         Color offTrack = _isDark ? Color.FromArgb(92, 120, 128, 152) : Color.FromArgb(72, 120, 128, 146);
         Color onTrack = _isDark ? Color.FromArgb(245, 48, 209, 88) : Color.FromArgb(248, 52, 199, 89);
-        Color trackCol = LerpColor(offTrack, onTrack, p);
-
-        _track.Background = new SolidColorBrush(trackCol);
-        _track.BorderBrush = new SolidColorBrush(_isDark
+        _trackFillBrush.Color = LerpColor(offTrack, onTrack, p);
+        _trackBorderBrush.Color = _isDark
             ? Color.FromArgb(70, 255, 255, 255)
-            : Color.FromArgb(46, 20, 32, 52));
+            : Color.FromArgb(46, 20, 32, 52);
 
-        // Slide thumb from left (0) to right (18dp travel inside 52dp track)
         double travel = TrackWidthDip - RestingThumbW - 6.0;
         _thumbTransform.TranslateX = p * travel;
 
-        // Lift swells 28x24 pill into 40x36 pure-transparent convex water droplet!
         double scaleX = LiquidGlassSpring.Lerp(1.0, LiftedThumbW / RestingThumbW, l);
         double scaleY = LiquidGlassSpring.Lerp(1.0, LiftedThumbH / RestingThumbH, l);
         _thumbTransform.ScaleX = scaleX;
         _thumbTransform.ScaleY = scaleY;
 
-        // Transition fill from crisp white solid knob -> pure crystal transparent water droplet when lifted!
         byte knobAlpha = (byte)Math.Round(LiquidGlassSpring.Lerp(252.0, 42.0, Math.Min(1.0, l * 1.15)));
-        _thumb.Background = new SolidColorBrush(Color.FromArgb(knobAlpha, 255, 255, 255));
-        _thumb.BorderBrush = new SolidColorBrush(Color.FromArgb(
+        _thumbFillBrush.Color = Color.FromArgb(knobAlpha, 255, 255, 255);
+        _thumbBorderBrush.Color = Color.FromArgb(
             (byte)Math.Round(LiquidGlassSpring.Lerp(56.0, 225.0, Math.Min(1.0, l))),
-            255, 255, 255));
+            255,
+            255,
+            255);
 
-        // Prismatic cyan/magenta rim appears along the water droplet lip while lifted
         _thumbPrismRim.Opacity = Math.Clamp(l * 0.85, 0.0, 0.9);
-        if (_thumbPrismRim.BorderBrush is null)
-        {
-            var prism = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 1)
-            };
-            prism.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(200, 120, 225, 255) });
-            prism.GradientStops.Add(new GradientStop { Offset = 0.5, Color = Color.FromArgb(215, 255, 255, 255) });
-            prism.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(190, 255, 145, 215) });
-            _thumbPrismRim.BorderBrush = prism;
-        }
     }
 
     private static Color LerpColor(Color a, Color b, double t) => Color.FromArgb(

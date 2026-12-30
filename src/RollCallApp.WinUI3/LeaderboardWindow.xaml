@@ -14,8 +14,8 @@
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
 
-        <!-- Style 1: Windows 11 Fluent -->
-        <Grid x:Name="WinUiRootContainer">
+        <!-- Style 1: Windows 11 Fluent (lazy-loaded via x:Load) -->
+        <Grid x:Name="WinUiRootContainer" x:Load="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -127,7 +127,6 @@
                                             <ColumnDefinition Width="52" />
                                         </Grid.ColumnDefinitions>
 
-                                        <!-- Rank badge (Gold/Silver/Bronze circle for top 3 with count > 0, plain numeral otherwise) -->
                                         <Grid Grid.Column="0" Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <Border
                                                 Width="24"
@@ -153,7 +152,6 @@
                                                 Visibility="{x:Bind PlainRankVisibility}" />
                                         </Grid>
 
-                                        <!-- Student name + optional excluded pill -->
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <TextBlock
                                                 Text="{x:Bind Name}"
@@ -180,7 +178,6 @@
                                             </Border>
                                         </StackPanel>
 
-                                        <!-- Proportional count bar -->
                                         <Grid Grid.Column="2" Height="6" VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                             <Border
                                                 Height="6"
@@ -202,7 +199,6 @@
                                             </Border>
                                         </Grid>
 
-                                        <!-- Draw count -->
                                         <TextBlock
                                             Grid.Column="3"
                                             Text="{x:Bind CountText}"
@@ -266,8 +262,8 @@
             </Border>
         </Grid>
 
-        <!-- Style 2: Android 16 Material 3 Expressive -->
-        <Grid x:Name="Md3RootContainer" Visibility="Collapsed">
+        <!-- Style 2: Android 16 Material 3 Expressive (lazy-loaded via x:Load) -->
+        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -319,7 +315,7 @@
                 </md3:Md3RippleButton>
             </Grid>
 
-            <!-- Body: Flat Monet KPIs + Wavy Linear Progress ranked list -->
+            <!-- Body: Flat Monet KPIs (RollingNumberText) + GPU-tiled Wavy Linear Progress ranked list -->
             <Grid Grid.Row="1" Padding="18,6,18,10" RowSpacing="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -336,21 +332,21 @@
                     <Border x:Name="Md3KpiCard0" Grid.Column="0" CornerRadius="18" Padding="14,10">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel0" Text="累计点名" FontSize="11.5" />
-                            <TextBlock x:Name="Md3TotalDrawsText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3TotalDrawsText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
 
                     <Border x:Name="Md3KpiCard1" Grid.Column="1" CornerRadius="18" Padding="14,10">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel1" Text="已抽到人数" FontSize="11.5" />
-                            <TextBlock x:Name="Md3CoveredCountText" Text="0/0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3CoveredCountText" Suffix="/0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
 
                     <Border x:Name="Md3KpiCard2" Grid.Column="2" CornerRadius="18" Padding="14,10">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel2" Text="班级覆盖率" FontSize="11.5" />
-                            <TextBlock x:Name="Md3CoverageRateText" Text="0%" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3CoverageRateText" Suffix="%" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -362,20 +358,14 @@
                             Padding="2"
                             SelectionMode="None"
                             IsItemClickEnabled="False"
+                            ItemContainerStyle="{StaticResource Md3CleanListViewItemStyle}"
                             ContainerContentChanging="OnMd3LeaderboardContainerContentChanging">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="Margin" Value="0,1" />
-                                    <Setter Property="MinHeight" Value="42" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:LeaderboardRowItem">
                                     <Grid
                                         Padding="10,7"
                                         ColumnSpacing="10"
+                                        MinHeight="42"
                                         AutomationProperties.Name="{x:Bind Name}"
                                         Loaded="OnMd3LeaderboardRowLoaded">
                                         <Grid.ColumnDefinitions>
@@ -453,7 +443,10 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Visibility="Collapsed">
-                            <md3:Md3ShapeHost x:Name="Md3EmptyShape" Width="44" Height="44" RadiusRatio="0.44" />
+                            <Grid Width="48" Height="48" HorizontalAlignment="Center">
+                                <md3:Md3ShapeHost x:Name="Md3EmptyShape" Width="48" Height="48" RadiusRatio="0.44" />
+                                <FontIcon x:Name="Md3EmptyIcon" Glyph="&#xE734;" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
                             <TextBlock x:Name="Md3EmptyText" Text="暂无学生名册" FontSize="14" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Grid>
@@ -497,8 +490,8 @@
             </Grid>
         </Grid>
 
-        <!-- Style 3: Apple Liquid Glass Crystal Sheet -->
-        <Grid x:Name="LiquidGlassRootContainer" Visibility="Collapsed">
+        <!-- Style 3: Apple Liquid Glass Crystal Sheet (lazy-loaded via x:Load) -->
+        <Grid x:Name="LiquidGlassRootContainer" x:Load="False" Visibility="Collapsed">
             <lg:LiquidGlassSheetBackground
                 x:Name="LgSheetBackdrop"
                 PanelMarginDip="14"
@@ -564,21 +557,21 @@
                         <Border x:Name="LgKpiCard0" Grid.Column="0" CornerRadius="18" BorderThickness="1" Padding="13,9">
                             <StackPanel Spacing="2">
                                 <TextBlock x:Name="LgKpiLabel0" Text="累计点名" FontSize="11.5" />
-                                <TextBlock x:Name="LgTotalDrawsText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgTotalDrawsText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="LgKpiCard1" Grid.Column="1" CornerRadius="18" BorderThickness="1" Padding="13,9">
                             <StackPanel Spacing="2">
                                 <TextBlock x:Name="LgKpiLabel1" Text="已抽到人数" FontSize="11.5" />
-                                <TextBlock x:Name="LgCoveredCountText" Text="0/0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgCoveredCountText" Suffix="/0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="LgKpiCard2" Grid.Column="2" CornerRadius="18" BorderThickness="1" Padding="13,9">
                             <StackPanel Spacing="2">
                                 <TextBlock x:Name="LgKpiLabel2" Text="班级覆盖率" FontSize="11.5" />
-                                <TextBlock x:Name="LgCoverageRateText" Text="0%" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgCoverageRateText" Suffix="%" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -590,20 +583,14 @@
                                 Padding="2"
                                 SelectionMode="None"
                                 IsItemClickEnabled="False"
+                                ItemContainerStyle="{StaticResource LiquidGlassCleanListViewItemStyle}"
                                 ContainerContentChanging="OnLgLeaderboardContainerContentChanging">
-                                <ListView.ItemContainerStyle>
-                                    <Style TargetType="ListViewItem">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="Padding" Value="0" />
-                                        <Setter Property="Margin" Value="0,1" />
-                                        <Setter Property="MinHeight" Value="40" />
-                                    </Style>
-                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="models:LeaderboardRowItem">
                                         <Grid
                                             Padding="10,7"
                                             ColumnSpacing="10"
+                                            MinHeight="40"
                                             AutomationProperties.Name="{x:Bind Name}"
                                             Loaded="OnLgLeaderboardRowLoaded">
                                             <Grid.ColumnDefinitions>
@@ -638,16 +625,29 @@
                                                     Visibility="{x:Bind PlainRankVisibility}" />
                                             </Grid>
 
-                                            <TextBlock
-                                                x:Name="LgRowNameText"
-                                                Grid.Column="1"
-                                                Text="{x:Bind Name}"
-                                                FontSize="14.5"
-                                                FontWeight="Medium"
-                                                Opacity="{x:Bind RowTextOpacity}"
-                                                TextTrimming="CharacterEllipsis"
-                                                MaxLines="1"
-                                                VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    x:Name="LgRowNameText"
+                                                    Text="{x:Bind Name}"
+                                                    FontSize="14.5"
+                                                    FontWeight="Medium"
+                                                    Opacity="{x:Bind RowTextOpacity}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    MaxLines="1"
+                                                    VerticalAlignment="Center" />
+                                                <Border
+                                                    x:Name="LgRowExcludedPill"
+                                                    CornerRadius="9"
+                                                    Padding="6,1"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind ExcludedVisibility}">
+                                                    <TextBlock
+                                                        x:Name="LgRowExcludedText"
+                                                        Text="已划掉"
+                                                        FontSize="10"
+                                                        FontWeight="SemiBold" />
+                                                </Border>
+                                            </StackPanel>
 
                                             <Grid Grid.Column="2" Height="6" VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                                 <Border x:Name="LgRowBarTrack" Height="6" CornerRadius="3" />
@@ -658,7 +658,12 @@
                                                     CornerRadius="3"
                                                     HorizontalAlignment="Left"
                                                     Opacity="{x:Bind RowTextOpacity}"
-                                                    Visibility="{x:Bind BarVisibility}" />
+                                                    Visibility="{x:Bind BarVisibility}"
+                                                    RenderTransformOrigin="0,0.5">
+                                                    <Border.RenderTransform>
+                                                        <CompositeTransform ScaleX="1" />
+                                                    </Border.RenderTransform>
+                                                </Border>
                                             </Grid>
 
                                             <TextBlock
@@ -677,10 +682,19 @@
 
                             <StackPanel
                                 x:Name="LgEmptyStatePanel"
-                                Spacing="8"
+                                Spacing="10"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Visibility="Collapsed">
+                                <Border
+                                    x:Name="LgEmptyBadge"
+                                    Width="48"
+                                    Height="48"
+                                    CornerRadius="24"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center">
+                                    <FontIcon x:Name="LgEmptyIcon" Glyph="&#xE734;" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
                                 <TextBlock x:Name="LgEmptyText" Text="暂无学生名册" FontSize="14" HorizontalAlignment="Center" />
                             </StackPanel>
                         </Grid>

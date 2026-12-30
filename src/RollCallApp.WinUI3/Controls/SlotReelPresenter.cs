@@ -54,6 +54,7 @@ public sealed class SlotReelPresenter : Grid, ISlotReelStage
     private readonly NameDrawReelEngine _nameDrawEngine;
     private readonly DeveloperEggReelEngine _developerEggEngine;
     private readonly InstallProgressReelEngine _installProgressEngine;
+    private readonly Func<SlotUnit, int, string> _getStripCharDelegate;
 
     private PresenterMode _mode = PresenterMode.NameDraw;
     private bool _isRenderingSubscribed;
@@ -113,6 +114,7 @@ public sealed class SlotReelPresenter : Grid, ISlotReelStage
         };
         Children.Add(_stageCanvas);
 
+        _getStripCharDelegate = GetStripChar;
         _nameDrawEngine = new NameDrawReelEngine(this);
         _developerEggEngine = new DeveloperEggReelEngine(this);
         _installProgressEngine = new InstallProgressReelEngine(this);
@@ -405,7 +407,7 @@ public sealed class SlotReelPresenter : Grid, ISlotReelStage
                 mutedColor,
                 accentColor,
                 shadowColor,
-                GetStripChar);
+                _getStripCharDelegate);
         }
     }
 
@@ -544,7 +546,20 @@ public sealed class SlotReelPresenter : Grid, ISlotReelStage
         return SlotPoolKind.Cjk;
     }
 
-    private List<SlotUnit> GetActiveReels() => _reels.Where(r => !r.RemoveWhenMorphed).ToList();
+    private List<SlotUnit> GetActiveReels()
+    {
+        var active = new List<SlotUnit>(_reels.Count);
+        for (int i = 0; i < _reels.Count; i++)
+        {
+            SlotUnit r = _reels[i];
+            if (!r.RemoveWhenMorphed)
+            {
+                active.Add(r);
+            }
+        }
+
+        return active;
+    }
 
     private void RemoveReelAt(int index)
     {

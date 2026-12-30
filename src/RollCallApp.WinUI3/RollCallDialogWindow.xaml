@@ -1,0 +1,296 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="RollCallApp.WinUI3.RollCallDialogWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:md3="using:RollCallApp.WinUI3.Controls.Material3"
+    xmlns:lg="using:RollCallApp.WinUI3.Controls.LiquidGlass">
+
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked" />
+        </Grid.KeyboardAccelerators>
+
+        <!-- 1. WinUI Fluent Standalone Dialog Root (used when compact MainWindow would clip ContentDialog) -->
+        <Grid
+            x:Name="WinUiDialogRoot"
+            x:Load="False"
+            Padding="20,18,20,16"
+            RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock
+                x:Name="WinUiTitleText"
+                Grid.Row="0"
+                FontFamily="{StaticResource DisplayFontFamily}"
+                FontSize="17"
+                FontWeight="SemiBold"
+                TextWrapping="Wrap" />
+
+            <ScrollViewer
+                Grid.Row="1"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10">
+                    <StackPanel x:Name="WinUiBusyPanel" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+                        <ProgressRing x:Name="WinUiBusyRing" IsActive="False" Width="22" Height="22" />
+                        <TextBlock x:Name="WinUiBusyText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="WinUiMessageText" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                    <Border x:Name="WinUiNotesCard" Style="{StaticResource UpdateNotesCardStyle}" Visibility="Collapsed">
+                        <ScrollViewer MaxHeight="148" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="WinUiNotesText" FontSize="12" Opacity="0.88" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </Border>
+
+                    <StackPanel x:Name="WinUiProgressPanel" Spacing="4" Visibility="Collapsed">
+                        <TextBlock x:Name="WinUiProgressStatus" FontSize="12" TextWrapping="Wrap" />
+                        <ProgressBar x:Name="WinUiProgressBar" Minimum="0" Maximum="100" Value="0" Height="4" />
+                    </StackPanel>
+
+                    <CheckBox x:Name="WinUiToggleCheck" FontSize="12" Visibility="Collapsed" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button x:Name="WinUiSecondaryButton" Click="OnWinUiSecondaryClick" Visibility="Collapsed" />
+                <Button x:Name="WinUiCloseButton" Click="OnWinUiCloseClick" Visibility="Collapsed" />
+                <Button x:Name="WinUiPrimaryButton" Style="{StaticResource AccentButtonStyle}" Click="OnWinUiPrimaryClick" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 2. Android 16 Material 3 Expressive Standalone 28dp Monet Card Dialog -->
+        <Grid x:Name="Md3DialogRoot" x:Load="False" Padding="6">
+            <Border
+                x:Name="Md3DialogSurface"
+                CornerRadius="28"
+                BorderThickness="1"
+                Padding="22,20,22,18">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Drag-friendly header with optional icon pill -->
+                    <Grid Grid.Row="0" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border
+                            x:Name="Md3IconBadge"
+                            Grid.Column="0"
+                            Width="36"
+                            Height="36"
+                            CornerRadius="18"
+                            VerticalAlignment="Center">
+                            <FontIcon x:Name="Md3TitleIcon" Glyph="&#xE896;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock
+                                x:Name="Md3TitleText"
+                                FontFamily="{StaticResource DisplayFontFamily}"
+                                FontSize="18"
+                                FontWeight="SemiBold"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="Md3SubtitleText"
+                                FontSize="12"
+                                Opacity="0.82"
+                                TextWrapping="Wrap"
+                                Visibility="Collapsed" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ScrollViewer
+                        Grid.Row="1"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="12">
+                            <StackPanel x:Name="Md3BusyPanel" Spacing="8" Visibility="Collapsed">
+                                <TextBlock x:Name="Md3BusyText" FontSize="13.5" TextWrapping="Wrap" />
+                                <md3:Md3WavyTrack x:Name="Md3BusyWave" Height="16" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="Md3MessageText" FontSize="13.5" LineHeight="20" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                            <Border x:Name="Md3NotesCard" CornerRadius="18" Padding="14,10" Visibility="Collapsed">
+                                <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto">
+                                    <TextBlock x:Name="Md3NotesText" FontSize="12.5" LineHeight="19" TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Border>
+
+                            <StackPanel x:Name="Md3ProgressPanel" Spacing="6" Visibility="Collapsed">
+                                <TextBlock x:Name="Md3ProgressStatus" FontSize="12.5" TextWrapping="Wrap" />
+                                <md3:Md3WavyLinearProgressBar x:Name="Md3ProgressBar" Height="12" />
+                            </StackPanel>
+
+                            <Grid x:Name="Md3ToggleRow" ColumnSpacing="10" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="Md3ToggleLabel" Grid.Column="0" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <md3:Md3Switch x:Name="Md3ToggleSwitch" Grid.Column="1" VerticalAlignment="Center" />
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+                        <md3:Md3RippleButton
+                            x:Name="Md3SecondaryButton"
+                            Height="38"
+                            RestingCornerRadius="19"
+                            PressedCornerRadius="12"
+                            ButtonPadding="16,0,16,0"
+                            Click="OnCustomSecondaryClick"
+                            Visibility="Collapsed">
+                            <md3:Md3RippleButton.ButtonContent>
+                                <TextBlock x:Name="Md3SecondaryText" FontSize="13" FontWeight="SemiBold" />
+                            </md3:Md3RippleButton.ButtonContent>
+                        </md3:Md3RippleButton>
+
+                        <md3:Md3RippleButton
+                            x:Name="Md3CloseButton"
+                            Height="38"
+                            RestingCornerRadius="19"
+                            PressedCornerRadius="12"
+                            ButtonPadding="16,0,16,0"
+                            Click="OnCustomCloseClick"
+                            Visibility="Collapsed">
+                            <md3:Md3RippleButton.ButtonContent>
+                                <TextBlock x:Name="Md3CloseText" FontSize="13" FontWeight="SemiBold" />
+                            </md3:Md3RippleButton.ButtonContent>
+                        </md3:Md3RippleButton>
+
+                        <md3:Md3RippleButton
+                            x:Name="Md3PrimaryButton"
+                            Height="38"
+                            RestingCornerRadius="19"
+                            PressedCornerRadius="12"
+                            ButtonPadding="18,0,18,0"
+                            Click="OnCustomPrimaryClick"
+                            Visibility="Collapsed">
+                            <md3:Md3RippleButton.ButtonContent>
+                                <TextBlock x:Name="Md3PrimaryText" FontSize="13" FontWeight="SemiBold" />
+                            </md3:Md3RippleButton.ButtonContent>
+                        </md3:Md3RippleButton>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 3. Apple Liquid Glass v5 Standalone 26dp Refracting Crystal Sheet Dialog -->
+        <Grid x:Name="LiquidGlassDialogRoot" x:Load="False">
+            <lg:LiquidGlassSheetBackground x:Name="LgDialogBackdrop" CornerRadiusDip="26" />
+
+            <Grid Margin="14" Padding="20,18,20,16" RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Spacing="3">
+                    <TextBlock
+                        x:Name="LgTitleText"
+                        FontFamily="{StaticResource DisplayFontFamily}"
+                        FontSize="17"
+                        FontWeight="SemiBold"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="LgSubtitleText"
+                        FontSize="12"
+                        Opacity="0.78"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                </StackPanel>
+
+                <ScrollViewer
+                    Grid.Row="1"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="10">
+                        <StackPanel x:Name="LgBusyPanel" Orientation="Horizontal" Spacing="10" Visibility="Collapsed">
+                            <ProgressRing x:Name="LgBusyRing" IsActive="False" Width="20" Height="20" />
+                            <TextBlock x:Name="LgBusyText" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="LgMessageText" FontSize="13.5" LineHeight="20" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                        <Border x:Name="LgNotesCard" CornerRadius="16" BorderThickness="1" Padding="12,9" Visibility="Collapsed">
+                            <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                                <TextBlock x:Name="LgNotesText" FontSize="12.5" LineHeight="19" TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </Border>
+
+                        <StackPanel x:Name="LgProgressPanel" Spacing="6" Visibility="Collapsed">
+                            <TextBlock x:Name="LgProgressStatus" FontSize="12" TextWrapping="Wrap" />
+                            <Border x:Name="LgProgressTrack" Height="7" CornerRadius="3.5" HorizontalAlignment="Stretch">
+                                <Border x:Name="LgProgressFill" Height="7" CornerRadius="3.5" HorizontalAlignment="Left" Width="0" />
+                            </Border>
+                        </StackPanel>
+
+                        <Grid x:Name="LgToggleRow" ColumnSpacing="10" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LgToggleLabel" Grid.Column="0" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <lg:IosLiquidSwitch x:Name="LgToggleSwitch" Grid.Column="1" VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+                    <lg:IosGlassPillButton
+                        x:Name="LgSecondaryButton"
+                        Height="36"
+                        PillCornerRadius="18"
+                        ButtonPadding="16,0,16,0"
+                        Click="OnLgSecondaryClick"
+                        Visibility="Collapsed">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <TextBlock x:Name="LgSecondaryText" FontSize="13" FontWeight="Medium" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+
+                    <lg:IosGlassPillButton
+                        x:Name="LgCloseButton"
+                        Height="36"
+                        PillCornerRadius="18"
+                        ButtonPadding="16,0,16,0"
+                        Click="OnLgCloseClick"
+                        Visibility="Collapsed">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <TextBlock x:Name="LgCloseText" FontSize="13" FontWeight="Medium" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+
+                    <lg:IosGlassPillButton
+                        x:Name="LgPrimaryButton"
+                        Height="36"
+                        PillCornerRadius="18"
+                        ButtonPadding="18,0,18,0"
+                        IsAccent="True"
+                        Click="OnLgPrimaryClick"
+                        Visibility="Collapsed">
+                        <lg:IosGlassPillButton.ButtonContent>
+                            <TextBlock x:Name="LgPrimaryText" FontSize="13" FontWeight="SemiBold" />
+                        </lg:IosGlassPillButton.ButtonContent>
+                    </lg:IosGlassPillButton>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

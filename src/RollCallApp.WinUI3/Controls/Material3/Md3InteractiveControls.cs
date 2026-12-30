@@ -11,16 +11,26 @@ using Microsoft.UI.Xaml.Shapes;
 using RollCallApp.WinUI3.Motion;
 using RollCallApp.WinUI3.Styling;
 using Windows.Foundation;
+using Windows.System;
 
 namespace RollCallApp.WinUI3.Controls.Material3;
 
 /// <summary>
 /// Material 3 Expressive flat pill / tonal / icon button featuring pointer-origin Ink Ripple,
-/// SpatialFast corner-radius morphing on press (e.g. 22dp -> 13dp), and press state notification
-/// so connected sibling buttons can respond elastically.
+/// SpatialFast corner-radius morphing on press (e.g. 22dp -> 13dp), keyboard focus ring + Space/Enter activation,
+/// and press state notification so connected sibling buttons can respond elastically.
 /// </summary>
 public sealed class Md3RippleButton : UserControl
 {
+    private readonly Grid _outerHost = new();
+    private readonly Border _focusRing = new()
+    {
+        Margin = new Thickness(-2.5),
+        BorderThickness = new Thickness(2.0),
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false,
+        Opacity = 0.0
+    };
     private readonly Border _chrome = new() { Background = new SolidColorBrush(Colors.Transparent) };
     private readonly Grid _surface = new();
     private readonly Border _stateOverlay = new() { Opacity = 0.0, IsHitTestVisible = false };
@@ -42,6 +52,7 @@ public sealed class Md3RippleButton : UserControl
     private Brush? _enabledBackground;
     private Brush? _disabledBackground;
     private Brush? _rippleBrush;
+    private CancellationTokenSource? _pulseCts;
 
     public event EventHandler? Click;
     public event Action<bool>? PressedStateChanged;
@@ -104,12 +115,17 @@ public sealed class Md3RippleButton : UserControl
 
     public Md3RippleButton()
     {
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
         _chrome.CornerRadius = new CornerRadius(22);
+        _focusRing.CornerRadius = new CornerRadius(24.5);
         _surface.Children.Add(_stateOverlay);
         _surface.Children.Add(_rippleLayer);
         _surface.Children.Add(_presenter);
         _chrome.Child = _surface;
-        Content = _chrome;
+        _outerHost.Children.Add(_chrome);
+        _outerHost.Children.Add(_focusRing);
+        Content = _outerHost;
 
         PointerEntered += OnPointerEntered;
         PointerExited += OnPointerExited;
@@ -117,9 +133,16 @@ public sealed class Md3RippleButton : UserControl
         PointerReleased += OnPointerReleased;
         PointerCanceled += OnPointerCanceled;
         PointerCaptureLost += OnPointerCaptureLost;
+        GotFocus += (_, _) => _focusRing.Opacity = FocusState == FocusState.Keyboard ? 0.92 : 0.0;
+        LostFocus += (_, _) => _focusRing.Opacity = 0.0;
+        KeyDown += OnButtonKeyDown;
         IsEnabledChanged += (_, _) => UpdateVisualOpacity();
         SizeChanged += (_, _) => UpdateClip();
-        Unloaded += (_, _) => StopSpringLoop();
+        Unloaded += (_, _) =>
+        {
+            StopSpringLoop();
+            CancelPulse();
+        };
     }
 
     public void ApplyColors(Brush background, Brush rippleInk, Brush stateTint, Brush? disabledBackground = null)
@@ -128,7 +151,84 @@ public sealed class Md3RippleButton : UserControl
         _disabledBackground = disabledBackground;
         _rippleBrush = rippleInk;
         _stateOverlay.Background = stateTint;
+        _focusRing.BorderBrush = rippleInk;
         UpdateVisualOpacity();
+    }
+
+    /// <summary>
+    /// Plays a brief tactile ink ripple + SpatialFast corner morph + sibling squeeze pulse
+    /// (used for Space/Enter keyboard activation so keyboard and pointer feedback feel identical).
+    /// </summary>
+    public void PlayPressPulse()
+    {
+        if (!IsEnabled || !UiMotion.IsEnabled)
+        {
+            return;
+        }
+
+        CancelPulse();
+        var cts = new CancellationTokenSource();
+        _pulseCts = cts;
+        SetPressed(true);
+        _stateOverlay.Opacity = 0.85;
+        SpawnInkRipple(new Point(Math.Max(1.0, ActualWidth * 0.5), Math.Max(1.0, ActualHeight * 0.5)));
+        _ = ReleasePulseLaterAsync(cts);
+    }
+
+    private async Task ReleasePulseLaterAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(110, cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                SetPressed(false);
+                _stateOverlay.Opacity = _isPointerOver ? 0.7 : 0.0;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_pulseCts, cts))
+            {
+                _pulseCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelPulse()
+    {
+        CancellationTokenSource? prev = _pulseCts;
+        _pulseCts = null;
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void OnButtonKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!IsEnabled)
+        {
+            return;
+        }
+
+        if (e.Key is VirtualKey.Space or VirtualKey.Enter)
+        {
+            e.Handled = true;
+            PlayPressPulse();
+            Click?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void UpdateVisualOpacity()
@@ -159,6 +259,7 @@ public sealed class Md3RippleButton : UserControl
             SetPressed(false);
             _isPointerOver = false;
             _stateOverlay.Opacity = 0.0;
+            _focusRing.Opacity = 0.0;
         }
     }
 
@@ -185,6 +286,7 @@ public sealed class Md3RippleButton : UserControl
             return;
         }
 
+        CancelPulse();
         CapturePointer(e.Pointer);
         SetPressed(true);
         _stateOverlay.Opacity = 1.0;
@@ -331,6 +433,7 @@ public sealed class Md3RippleButton : UserControl
         var cr = new CornerRadius(clamped);
         _chrome.CornerRadius = cr;
         _stateOverlay.CornerRadius = cr;
+        _focusRing.CornerRadius = new CornerRadius(clamped + 2.5);
     }
 
     private void UpdateClip()
@@ -347,18 +450,32 @@ public sealed class Md3RippleButton : UserControl
 }
 
 /// <summary>
-/// 8-lobed Cookie reset button (MaterialShapeKind.Cookie8Sided) with playful hover/press spring rotation.
+/// 8-lobed Cookie reset button (MaterialShapeKind.Cookie8Sided) with playful hover/press spring rotation,
+/// 360-degree reset spin celebration, and keyboard focus ring + Space/Enter activation.
 /// </summary>
 public sealed class Md3CookieResetButton : UserControl
 {
     private readonly Grid _root = new() { Width = 44, Height = 44, Background = new SolidColorBrush(Colors.Transparent) };
+    private readonly Border _focusRing = new()
+    {
+        Width = 46,
+        Height = 46,
+        Margin = new Thickness(-1),
+        CornerRadius = new CornerRadius(23),
+        BorderThickness = new Thickness(2.0),
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false,
+        Opacity = 0.0
+    };
     private readonly Md3ShapeHost _cookieBg = new() { Width = 44, Height = 44, RadiusRatio = 0.43 };
+    private readonly CompositeTransform _iconTransform = new();
     private readonly FontIcon _icon = new()
     {
         Glyph = "\uE72C",
         FontSize = 16,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
+        RenderTransformOrigin = new Point(0.5, 0.5),
         IsHitTestVisible = false
     };
 
@@ -367,11 +484,15 @@ public sealed class Md3CookieResetButton : UserControl
 
     public Md3CookieResetButton()
     {
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
         Width = 44;
         Height = 44;
+        _icon.RenderTransform = _iconTransform;
         _cookieBg.SetStaticShape(MaterialShapeKind.Cookie8Sided);
         _root.Children.Add(_cookieBg);
         _root.Children.Add(_icon);
+        _root.Children.Add(_focusRing);
         Content = _root;
 
         PointerEntered += (_, _) =>
@@ -401,6 +522,7 @@ public sealed class Md3CookieResetButton : UserControl
                 Point p = e.GetCurrentPoint(this).Position;
                 if (p.X >= -4 && p.Y >= -4 && p.X <= ActualWidth + 4 && p.Y <= ActualHeight + 4)
                 {
+                    PlaySpinCelebration();
                     Click?.Invoke(this, EventArgs.Empty);
                 }
             }
@@ -408,13 +530,60 @@ public sealed class Md3CookieResetButton : UserControl
             e.Handled = true;
         };
         PointerCanceled += (_, _) => { _isPressed = false; _cookieBg.SetTargetRotation(0.0); };
-        IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1.0 : 0.36;
+        GotFocus += (_, _) => _focusRing.Opacity = FocusState == FocusState.Keyboard ? 0.92 : 0.0;
+        LostFocus += (_, _) => _focusRing.Opacity = 0.0;
+        KeyDown += (_, e) =>
+        {
+            if (IsEnabled && e.Key is VirtualKey.Space or VirtualKey.Enter)
+            {
+                e.Handled = true;
+                PlaySpinCelebration();
+                Click?.Invoke(this, EventArgs.Empty);
+            }
+        };
+        IsEnabledChanged += (_, _) =>
+        {
+            Opacity = IsEnabled ? 1.0 : 0.36;
+            if (!IsEnabled) _focusRing.Opacity = 0.0;
+        };
     }
 
     public void ApplyTheme(Md3ThemeBrushes brushes)
     {
         _cookieBg.ShapeFill = brushes.SecondaryContainer;
         _icon.Foreground = brushes.OnSecondaryContainer;
+        _focusRing.BorderBrush = brushes.Primary;
+    }
+
+    /// <summary>
+    /// Smooth 360-degree spring spin on reset action (cookie stamp + inner refresh glyph).
+    /// </summary>
+    public void PlaySpinCelebration()
+    {
+        if (!UiMotion.IsEnabled)
+        {
+            return;
+        }
+
+        _cookieBg.SetTargetRotation(Math.PI * 0.5);
+        _cookieBg.SetTargetRotation(0.0);
+
+        var sb = new Storyboard();
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.32 };
+        var rot = new DoubleAnimation
+        {
+            From = 0.0,
+            To = -360.0,
+            Duration = TimeSpan.FromMilliseconds(420),
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(rot, _iconTransform);
+        Storyboard.SetTargetProperty(rot, "Rotation");
+        sb.Children.Add(rot);
+        sb.Completed += (_, _) => _iconTransform.Rotation = 0.0;
+        sb.Begin();
+
+        UiMotion.AnimateScale(_root, from: 0.90, to: 1.0, durationMs: 260);
     }
 }
 
@@ -463,6 +632,7 @@ public sealed class Md3FilterChip : UserControl
 
     public Md3FilterChip()
     {
+        IsTabStop = false;
         _btn.ButtonContent = _label;
         _btn.Click += (s, e) => Click?.Invoke(this, EventArgs.Empty);
         Content = _btn;
@@ -494,11 +664,21 @@ public sealed class Md3FilterChip : UserControl
 }
 
 /// <summary>
-/// Authentic Material 3 Expressive 52x32 Switch with thumb diameter morph (18dp <-> 24dp, widening on press)
-/// and inner cross/check glyph swap (× <-> ✓).
+/// Authentic Material 3 Expressive 52x32 Switch with thumb diameter morph (18dp <-> 24dp, widening on press),
+/// inner cross/check glyph swap (× <-> ✓), and keyboard focus ring + Space/Enter toggle.
 /// </summary>
 public sealed class Md3Switch : UserControl
 {
+    private readonly Grid _host = new() { Width = 52, Height = 32 };
+    private readonly Border _focusRing = new()
+    {
+        Margin = new Thickness(-3),
+        CornerRadius = new CornerRadius(19),
+        BorderThickness = new Thickness(2.0),
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false,
+        Opacity = 0.0
+    };
     private readonly Border _track = new()
     {
         Width = 52,
@@ -525,6 +705,7 @@ public sealed class Md3Switch : UserControl
     private readonly Stopwatch _clock = new();
     private readonly Md3SpringState _posSpring = new(Md3SpringState.SpatialFast, 0.0);
     private double _lastTickSec;
+    private double _lastAppliedFontSize = 10.0;
     private bool _isRendering;
     private bool _isOn;
     private bool _isPressed;
@@ -540,12 +721,16 @@ public sealed class Md3Switch : UserControl
 
     public Md3Switch()
     {
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
         Width = 52;
         Height = 32;
         _thumb.Child = _glyph;
         _canvas.Children.Add(_thumb);
         _track.Child = _canvas;
-        Content = _track;
+        _host.Children.Add(_track);
+        _host.Children.Add(_focusRing);
+        Content = _host;
 
         PointerPressed += (_, e) =>
         {
@@ -573,6 +758,17 @@ public sealed class Md3Switch : UserControl
             e.Handled = true;
         };
         PointerCanceled += (_, _) => { _isPressed = false; UpdateThumbGeometry(); };
+        GotFocus += (_, _) => _focusRing.Opacity = FocusState == FocusState.Keyboard ? 0.92 : 0.0;
+        LostFocus += (_, _) => _focusRing.Opacity = 0.0;
+        KeyDown += (_, e) =>
+        {
+            if (IsEnabled && e.Key is VirtualKey.Space or VirtualKey.Enter)
+            {
+                e.Handled = true;
+                SetIsOn(!_isOn, animate: UiMotion.IsEnabled);
+                Toggled?.Invoke(_isOn);
+            }
+        };
         Unloaded += (_, _) => StopLoop();
         UpdateThumbGeometry();
     }
@@ -597,6 +793,7 @@ public sealed class Md3Switch : UserControl
     public void ApplyTheme(Md3ThemeBrushes brushes)
     {
         _brushes = brushes;
+        _focusRing.BorderBrush = brushes.Primary;
         UpdateColors();
     }
 
@@ -659,7 +856,13 @@ public sealed class Md3Switch : UserControl
         _thumb.Width = w;
         _thumb.Height = h;
         _thumb.CornerRadius = new CornerRadius(Math.Min(w, h) * 0.5);
-        _glyph.FontSize = p > 0.5 ? 12.0 : 9.5;
+
+        double fontSize = p > 0.5 ? 12.0 : 9.5;
+        if (Math.Abs(_lastAppliedFontSize - fontSize) > 0.01)
+        {
+            _lastAppliedFontSize = fontSize;
+            _glyph.FontSize = fontSize;
+        }
 
         double leftOff = 5.0 + (22.0 - 5.0) * p;
         if (_isPressed && p > 0.5)

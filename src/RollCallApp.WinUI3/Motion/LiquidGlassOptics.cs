@@ -305,4 +305,39 @@ public static class LiquidGlassOptics
             rimEdgeFrost,
             hairline);
     }
+
+    /// <summary>
+    /// Computes a strict upper bound (in physical pixels) on the texture sampling offset
+    /// performed by LiquidGlass.hlsl for the given capsule, material spec, DPI scale, and lens magnification.
+    /// Allows Win2D PixelShaderEffect to use SamplerCoordinateMapping.Offset for D2D input tile culling.
+    /// </summary>
+    public static int ComputeMaxSamplerOffsetPx(
+        GlassRoundedRect rect,
+        in LiquidGlassMaterialSpec spec,
+        double dpiScale,
+        double lensMagnify = 1.0)
+    {
+        double safeDpi = Math.Max(0.5, dpiScale);
+        double hx = Math.Max(1.0, rect.Width * 0.5);
+        double hy = Math.Max(1.0, rect.Height * 0.5);
+        double halfMinor = Math.Min(hx, hy);
+        double maxDispDip = 0.5 * Math.Max(0.0, spec.DispersionDip);
+
+        double maxShiftDip;
+        if (spec.Mode == LiquidGlassOpticsMode.RaisedTransparentLens)
+        {
+            double zoom = Math.Max(1.0, lensMagnify);
+            double zoomShiftDip = zoom > 1.001
+                ? Math.Max(hx, hy) * (1.0 - (1.0 / zoom))
+                : 0.0;
+            maxShiftDip = Math.Abs(spec.RefractionDip) + zoomShiftDip;
+        }
+        else
+        {
+            maxShiftDip = Math.Min(Math.Abs(spec.RefractionDip), halfMinor);
+        }
+
+        // +3px safety margin for bilinear filter kernel & subpixel rounding
+        return Math.Clamp((int)Math.Ceiling((maxShiftDip + maxDispDip) * safeDpi) + 3, 2, 512);
+    }
 }

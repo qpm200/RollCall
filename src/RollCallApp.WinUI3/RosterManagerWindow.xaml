@@ -21,15 +21,14 @@
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
 
-        <!-- Style 1: Windows 11 Fluent -->
-        <Grid x:Name="WinUiRootContainer">
+        <!-- Style 1: Windows 11 Fluent (lazy-loaded via x:Load) -->
+        <Grid x:Name="WinUiRootContainer" x:Load="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Official WinUI 3 TitleBar (import roster + open-folder actions) -->
             <TitleBar
                 x:Name="AppTitleBar"
                 Grid.Row="0"
@@ -62,7 +61,6 @@
                 </TitleBar.RightHeader>
             </TitleBar>
 
-            <!-- Main content -->
             <Grid Grid.Row="1" Padding="20,6,20,16" RowSpacing="12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -72,15 +70,14 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Optional notice bar (e.g. when all students are excluded or roster imported) -->
                 <InfoBar
                     x:Name="NoticeInfoBar"
                     Grid.Row="0"
                     Severity="Warning"
                     IsClosable="True"
-                    IsOpen="False" />
+                    IsOpen="False"
+                    Closed="OnWinUiNoticeClosed" />
 
-                <!-- Fluent 2 KPI stat cards with directional rolling numbers -->
                 <Grid Grid.Row="1" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -90,51 +87,26 @@
 
                     <Border Grid.Column="0" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                         <StackPanel Spacing="2">
-                            <TextBlock
-                                Text="总人数"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <controls:RollingNumberText
-                                x:Name="TotalCountText"
-                                FontFamily="{StaticResource DisplayFontFamily}"
-                                FontSize="22"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="总人数" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <controls:RollingNumberText x:Name="TotalCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="1" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                         <StackPanel Spacing="2">
-                            <TextBlock
-                                Text="参与抽取"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <controls:RollingNumberText
-                                x:Name="ActiveCountText"
-                                FontFamily="{StaticResource DisplayFontFamily}"
-                                FontSize="22"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="参与抽取" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <controls:RollingNumberText x:Name="ActiveCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="2" Style="{StaticResource FluentCardStyle}" Padding="14,10">
                         <StackPanel Spacing="2">
-                            <TextBlock
-                                Text="已划掉"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <controls:RollingNumberText
-                                x:Name="ExcludedCountText"
-                                FontFamily="{StaticResource DisplayFontFamily}"
-                                FontSize="22"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                            <TextBlock Text="已划掉" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <controls:RollingNumberText x:Name="ExcludedCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                         </StackPanel>
                     </Border>
                 </Grid>
 
-                <!-- Native AutoSuggestBox search & filter toolbar -->
                 <Grid Grid.Row="2" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -162,7 +134,6 @@
                     </ToggleButton>
                 </Grid>
 
-                <!-- Roster list card with inline quick-add bar and hover-revealed row delete -->
                 <Border Grid.Row="3" Style="{StaticResource FluentCardStyle}">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -170,12 +141,7 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <!-- Minimalist inline quick-add student bar -->
-                        <Border
-                            Grid.Row="0"
-                            Padding="10,7"
-                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="0,0,0,1">
+                        <Border Grid.Row="0" Padding="10,7" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -317,10 +283,7 @@
                                                         ToolTipService.ToolTip="从名单移除"
                                                         AutomationProperties.Name="从名单移除"
                                                         Click="OnDeleteRowClick">
-                                                        <FontIcon
-                                                            Glyph="&#xE711;"
-                                                            FontSize="11"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     </Button>
                                                 </Grid>
                                             </Grid>
@@ -335,23 +298,9 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Visibility="Collapsed">
-                                <Image
-                                    x:Name="EmptyStateImage"
-                                    Width="148"
-                                    Height="108"
-                                    Stretch="Uniform"
-                                    HorizontalAlignment="Center" />
-                                <TextBlock
-                                    x:Name="EmptyStateText"
-                                    Text="没有匹配的学生"
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    HorizontalAlignment="Center" />
-                                <HyperlinkButton
-                                    x:Name="ClearFilterButton"
-                                    Content="清除筛选条件"
-                                    HorizontalAlignment="Center"
-                                    Click="OnClearFilterClick" />
+                                <Image x:Name="EmptyStateImage" Width="148" Height="108" Stretch="Uniform" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="EmptyStateText" Text="没有匹配的学生" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                                <HyperlinkButton x:Name="ClearFilterButton" Content="清除筛选条件" HorizontalAlignment="Center" Click="OnClearFilterClick" />
                             </StackPanel>
                         </Grid>
                     </Grid>
@@ -365,7 +314,6 @@
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </Grid>
 
-            <!-- Full-bleed native Fluent dialog action footer -->
             <Border Grid.Row="2" Style="{StaticResource DialogFooterStyle}" Padding="20,14">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -375,51 +323,27 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                        <Button
-                            x:Name="RestoreAllButton"
-                            Content="全部恢复"
-                            MinWidth="88"
-                            Click="OnRestoreAllClick" />
-                        <Button
-                            x:Name="ExcludeAllButton"
-                            Content="全部取消"
-                            MinWidth="88"
-                            ToolTipService.ToolTip="一键取消勾选全部学生，便于手动点选小组抽签"
-                            Click="OnExcludeAllClick" />
+                        <Button x:Name="RestoreAllButton" Content="全部恢复" MinWidth="88" Click="OnRestoreAllClick" />
+                        <Button x:Name="ExcludeAllButton" Content="全部取消" MinWidth="88" ToolTipService.ToolTip="一键取消勾选全部学生，便于手动点选小组抽签" Click="OnExcludeAllClick" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                        <Button
-                            Content="保存"
-                            MinWidth="88"
-                            Style="{ThemeResource AccentButtonStyle}"
-                            ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)"
-                            Click="OnSaveClick" />
-                        <Button
-                            Content="取消"
-                            MinWidth="88"
-                            ToolTipService.ToolTip="取消 (Esc)"
-                            Click="OnCancelClick" />
+                        <Button Content="保存" MinWidth="88" Style="{ThemeResource AccentButtonStyle}" ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)" Click="OnSaveClick" />
+                        <Button Content="取消" MinWidth="88" ToolTipService.ToolTip="取消 (Esc)" Click="OnCancelClick" />
                     </StackPanel>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- Style 2: Android 16 Material 3 Expressive -->
-        <Grid x:Name="Md3RootContainer" Visibility="Collapsed">
+        <!-- Style 2: Android 16 Material 3 Expressive (lazy-loaded via x:Load) -->
+        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Draggable MD3 TopAppBar -->
-            <Grid
-                x:Name="Md3TopBar"
-                Grid.Row="0"
-                Height="54"
-                Padding="18,10,10,4"
-                Background="Transparent">
+            <Grid x:Name="Md3TopBar" Grid.Row="0" Height="54" Padding="18,10,10,4" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -431,53 +355,25 @@
                         <FontIcon x:Name="Md3HeaderIcon" Glyph="&#xE8FD;" FontSize="13.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
                     <StackPanel VerticalAlignment="Center" Spacing="1">
-                        <TextBlock
-                            x:Name="Md3TopTitle"
-                            Text="名册管理"
-                            FontFamily="{StaticResource DisplayFontFamily}"
-                            FontSize="16.5"
-                            FontWeight="SemiBold" />
-                        <TextBlock
-                            x:Name="Md3SubtitleText"
-                            Text="随机点名助手.txt"
-                            FontSize="11.5"
-                            TextTrimming="CharacterEllipsis"
-                            MaxLines="1" />
+                        <TextBlock x:Name="Md3TopTitle" Text="名册管理" FontFamily="{StaticResource DisplayFontFamily}" FontSize="16.5" FontWeight="SemiBold" />
+                        <TextBlock x:Name="Md3SubtitleText" Text="随机点名助手.txt" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxLines="1" />
                     </StackPanel>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                    <md3:Md3RippleButton
-                        x:Name="Md3ImportBtn"
-                        Width="32"
-                        Height="32"
-                        RestingCornerRadius="16"
-                        PressedCornerRadius="10"
-                        ToolTipService.ToolTip="导入名单文件 (.txt)...">
+                    <md3:Md3RippleButton x:Name="Md3ImportBtn" Width="32" Height="32" RestingCornerRadius="16" PressedCornerRadius="10" ToolTipService.ToolTip="导入名单文件 (.txt)...">
                         <md3:Md3RippleButton.ButtonContent>
                             <FontIcon x:Name="Md3ImportIcon" Glyph="&#xE8B5;" FontSize="14" />
                         </md3:Md3RippleButton.ButtonContent>
                     </md3:Md3RippleButton>
 
-                    <md3:Md3RippleButton
-                        x:Name="Md3OpenFolderBtn"
-                        Width="32"
-                        Height="32"
-                        RestingCornerRadius="16"
-                        PressedCornerRadius="10"
-                        ToolTipService.ToolTip="在文件资源管理器中定位">
+                    <md3:Md3RippleButton x:Name="Md3OpenFolderBtn" Width="32" Height="32" RestingCornerRadius="16" PressedCornerRadius="10" ToolTipService.ToolTip="在文件资源管理器中定位">
                         <md3:Md3RippleButton.ButtonContent>
                             <FontIcon x:Name="Md3OpenFolderIcon" Glyph="&#xED25;" FontSize="14" />
                         </md3:Md3RippleButton.ButtonContent>
                     </md3:Md3RippleButton>
 
-                    <md3:Md3RippleButton
-                        x:Name="Md3CloseBtn"
-                        Width="32"
-                        Height="32"
-                        RestingCornerRadius="16"
-                        PressedCornerRadius="10"
-                        ToolTipService.ToolTip="取消 (Esc)">
+                    <md3:Md3RippleButton x:Name="Md3CloseBtn" Width="32" Height="32" RestingCornerRadius="16" PressedCornerRadius="10" ToolTipService.ToolTip="取消 (Esc)">
                         <md3:Md3RippleButton.ButtonContent>
                             <FontIcon x:Name="Md3CloseIcon" Glyph="&#xE8BB;" FontSize="11.5" />
                         </md3:Md3RippleButton.ButtonContent>
@@ -485,7 +381,6 @@
                 </StackPanel>
             </Grid>
 
-            <!-- MD3 Content Body -->
             <Grid Grid.Row="1" Padding="18,4,18,10" RowSpacing="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -494,20 +389,25 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Optional flat tonal notice banner -->
-                <Border
-                    x:Name="Md3NoticeBanner"
-                    Grid.Row="0"
-                    CornerRadius="16"
-                    Padding="14,9"
-                    Visibility="Collapsed">
-                    <TextBlock
-                        x:Name="Md3NoticeText"
-                        FontSize="12.5"
-                        TextWrapping="Wrap" />
+                <!-- Closable flat tonal notice banner with severity icon -->
+                <Border x:Name="Md3NoticeBanner" Grid.Row="0" CornerRadius="16" Padding="12,8,8,8" Visibility="Collapsed">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon x:Name="Md3NoticeIcon" Grid.Column="0" Glyph="&#xE7BA;" FontSize="14" VerticalAlignment="Center" />
+                        <TextBlock x:Name="Md3NoticeText" Grid.Column="1" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <md3:Md3RippleButton x:Name="Md3NoticeDismissBtn" Grid.Column="2" Width="26" Height="26" RestingCornerRadius="13" PressedCornerRadius="8" ToolTipService.ToolTip="关闭提示">
+                            <md3:Md3RippleButton.ButtonContent>
+                                <FontIcon x:Name="Md3NoticeDismissIcon" Glyph="&#xE711;" FontSize="10" />
+                            </md3:Md3RippleButton.ButtonContent>
+                        </md3:Md3RippleButton>
+                    </Grid>
                 </Border>
 
-                <!-- 3 flat Monet KPI cards -->
+                <!-- 3 flat Monet KPI cards with RollingNumberText -->
                 <Grid Grid.Row="1" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -518,37 +418,38 @@
                     <Border x:Name="Md3KpiCard0" Grid.Column="0" CornerRadius="18" Padding="14,9">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel0" Text="总人数" FontSize="11.5" />
-                            <TextBlock x:Name="Md3TotalCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3TotalCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
 
                     <Border x:Name="Md3KpiCard1" Grid.Column="1" CornerRadius="18" Padding="14,9">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel1" Text="参与抽取" FontSize="11.5" />
-                            <TextBlock x:Name="Md3ActiveCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3ActiveCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
 
                     <Border x:Name="Md3KpiCard2" Grid.Column="2" CornerRadius="18" Padding="14,9">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="Md3KpiLabel2" Text="已划掉" FontSize="11.5" />
-                            <TextBlock x:Name="Md3ExcludedCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
+                            <controls:RollingNumberText x:Name="Md3ExcludedCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="22" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
                 </Grid>
 
-                <!-- Pill Search + Expressive morphing FilterChips -->
+                <!-- Pill Search with clear button & Ctrl+F hint + Expressive morphing FilterChips -->
                 <Grid Grid.Row="2" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border x:Name="Md3SearchHost" Grid.Column="0" CornerRadius="20" Height="38" Padding="12,0,8,0" BorderThickness="1.5" BorderBrush="Transparent">
+                    <Border x:Name="Md3SearchHost" Grid.Column="0" CornerRadius="20" Height="38" Padding="12,0,6,0" BorderThickness="1.5" BorderBrush="Transparent">
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon x:Name="Md3SearchIcon" Grid.Column="0" Glyph="&#xE721;" FontSize="13.5" VerticalAlignment="Center" />
                             <TextBox
@@ -559,7 +460,7 @@
                                 FocusVisualPrimaryThickness="0"
                                 FocusVisualSecondaryThickness="0"
                                 Padding="2,6,4,6"
-                                PlaceholderText="搜索姓名或序号..."
+                                PlaceholderText="搜索姓名或序号 (Ctrl+F)..."
                                 VerticalAlignment="Center"
                                 FontSize="13.5"
                                 TextChanged="OnMd3SearchTextChanged"
@@ -576,6 +477,19 @@
                                     <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
                                 </TextBox.Resources>
                             </TextBox>
+                            <md3:Md3RippleButton
+                                x:Name="Md3SearchClearBtn"
+                                Grid.Column="2"
+                                Width="26"
+                                Height="26"
+                                RestingCornerRadius="13"
+                                PressedCornerRadius="8"
+                                ToolTipService.ToolTip="清空搜索"
+                                Visibility="Collapsed">
+                                <md3:Md3RippleButton.ButtonContent>
+                                    <FontIcon x:Name="Md3SearchClearIcon" Glyph="&#xE711;" FontSize="10" />
+                                </md3:Md3RippleButton.ButtonContent>
+                            </md3:Md3RippleButton>
                         </Grid>
                     </Border>
 
@@ -585,7 +499,7 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Tonal List Container with inline quick-add & Md3Switch rows -->
+                <!-- Tonal List Container with inline quick-add, clean MD3 item chrome & strikeout transitions -->
                 <Border x:Name="Md3ListCard" Grid.Row="3" CornerRadius="22" Padding="8,8,8,4">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -623,13 +537,7 @@
                                         <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
                                     </TextBox.Resources>
                                 </TextBox>
-                                <md3:Md3RippleButton
-                                    x:Name="Md3AddStudentBtn"
-                                    Grid.Column="1"
-                                    Height="30"
-                                    RestingCornerRadius="15"
-                                    PressedCornerRadius="9"
-                                    ButtonPadding="12,0,12,0">
+                                <md3:Md3RippleButton x:Name="Md3AddStudentBtn" Grid.Column="1" Height="30" RestingCornerRadius="15" PressedCornerRadius="9" ButtonPadding="12,0,12,0">
                                     <md3:Md3RippleButton.ButtonContent>
                                         <TextBlock x:Name="Md3AddStudentText" Text="添加" FontSize="12.5" FontWeight="SemiBold" />
                                     </md3:Md3RippleButton.ButtonContent>
@@ -643,21 +551,15 @@
                                 Padding="2"
                                 SelectionMode="None"
                                 IsItemClickEnabled="True"
+                                ItemContainerStyle="{StaticResource Md3CleanListViewItemStyle}"
                                 ItemClick="OnMd3RosterItemClick"
                                 ContainerContentChanging="OnMd3RosterContainerContentChanging">
-                                <ListView.ItemContainerStyle>
-                                    <Style TargetType="ListViewItem">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="Padding" Value="0" />
-                                        <Setter Property="Margin" Value="0,1" />
-                                        <Setter Property="MinHeight" Value="46" />
-                                    </Style>
-                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="models:RosterItemViewModel">
                                         <Grid
                                             Padding="10,6"
                                             ColumnSpacing="10"
+                                            MinHeight="46"
                                             AutomationProperties.Name="{x:Bind Name}"
                                             Loaded="OnMd3RosterRowLoaded">
                                             <Grid.ColumnDefinitions>
@@ -672,23 +574,42 @@
                                                 Grid.Column="0"
                                                 Text="{x:Bind DisplayIndex, Mode=OneWay}"
                                                 FontSize="12"
-                                                Opacity="{x:Bind RowTextOpacity, Mode=OneWay}"
                                                 VerticalAlignment="Center" />
 
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <TextBlock
-                                                    x:Name="Md3RowNameText"
-                                                    Text="{x:Bind Name}"
-                                                    FontSize="14.5"
-                                                    FontWeight="Medium"
-                                                    Opacity="{x:Bind RowTextOpacity, Mode=OneWay}"
-                                                    VerticalAlignment="Center" />
+                                                <Grid VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        x:Name="Md3RowNameText"
+                                                        Text="{x:Bind Name}"
+                                                        FontSize="14.5"
+                                                        FontWeight="Medium"
+                                                        VerticalAlignment="Center" />
+                                                    <Rectangle
+                                                        x:Name="Md3RowStrikeLine"
+                                                        Height="1.7"
+                                                        Margin="-2,0,-2,0"
+                                                        VerticalAlignment="Center"
+                                                        HorizontalAlignment="Stretch"
+                                                        RadiusX="1"
+                                                        RadiusY="1"
+                                                        IsHitTestVisible="False"
+                                                        Opacity="0"
+                                                        RenderTransformOrigin="0,0.5">
+                                                        <Rectangle.RenderTransform>
+                                                            <CompositeTransform ScaleX="0" />
+                                                        </Rectangle.RenderTransform>
+                                                    </Rectangle>
+                                                </Grid>
                                                 <Border
                                                     x:Name="Md3RowExcludedPill"
                                                     CornerRadius="10"
                                                     Padding="7,1"
                                                     VerticalAlignment="Center"
-                                                    Visibility="{x:Bind ExcludedVisibility, Mode=OneWay}">
+                                                    Opacity="0"
+                                                    IsHitTestVisible="False">
+                                                    <Border.RenderTransform>
+                                                        <CompositeTransform TranslateX="6" />
+                                                    </Border.RenderTransform>
                                                     <TextBlock
                                                         x:Name="Md3RowExcludedText"
                                                         Text="已划掉"
@@ -697,10 +618,7 @@
                                                 </Border>
                                             </StackPanel>
 
-                                            <md3:Md3Switch
-                                                x:Name="Md3RowSwitch"
-                                                Grid.Column="2"
-                                                VerticalAlignment="Center" />
+                                            <md3:Md3Switch x:Name="Md3RowSwitch" Grid.Column="2" VerticalAlignment="Center" />
 
                                             <md3:Md3RippleButton
                                                 x:Name="Md3RowDeleteBtn"
@@ -725,7 +643,10 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Visibility="Collapsed">
-                                <md3:Md3ShapeHost x:Name="Md3EmptyShape" Width="44" Height="44" RadiusRatio="0.44" />
+                                <Grid Width="48" Height="48" HorizontalAlignment="Center">
+                                    <md3:Md3ShapeHost x:Name="Md3EmptyShape" Width="48" Height="48" RadiusRatio="0.44" />
+                                    <FontIcon x:Name="Md3EmptyIcon" Glyph="&#xE721;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
                                 <TextBlock x:Name="Md3EmptyStateText" Text="没有匹配的学生" FontSize="13.5" HorizontalAlignment="Center" />
                                 <md3:Md3RippleButton
                                     x:Name="Md3ClearFilterBtn"
@@ -744,7 +665,6 @@
                 </Border>
             </Grid>
 
-            <!-- Expressive bottom bar: tonal batch pills + Primary Extended FAB -->
             <Grid Grid.Row="2" Padding="18,4,18,16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -753,24 +673,13 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <md3:Md3RippleButton
-                        x:Name="Md3RestoreAllBtn"
-                        Height="38"
-                        RestingCornerRadius="19"
-                        PressedCornerRadius="11"
-                        ButtonPadding="14,0,14,0">
+                    <md3:Md3RippleButton x:Name="Md3RestoreAllBtn" Height="38" RestingCornerRadius="19" PressedCornerRadius="11" ButtonPadding="14,0,14,0">
                         <md3:Md3RippleButton.ButtonContent>
                             <TextBlock x:Name="Md3RestoreAllText" Text="全部恢复" FontSize="13" FontWeight="Medium" />
                         </md3:Md3RippleButton.ButtonContent>
                     </md3:Md3RippleButton>
 
-                    <md3:Md3RippleButton
-                        x:Name="Md3ExcludeAllBtn"
-                        Height="38"
-                        RestingCornerRadius="19"
-                        PressedCornerRadius="11"
-                        ButtonPadding="14,0,14,0"
-                        ToolTipService.ToolTip="一键取消勾选全部学生，便于手动点选小组抽签">
+                    <md3:Md3RippleButton x:Name="Md3ExcludeAllBtn" Height="38" RestingCornerRadius="19" PressedCornerRadius="11" ButtonPadding="14,0,14,0" ToolTipService.ToolTip="一键取消勾选全部学生，便于手动点选小组抽签">
                         <md3:Md3RippleButton.ButtonContent>
                             <TextBlock x:Name="Md3ExcludeAllText" Text="全部取消" FontSize="13" FontWeight="Medium" />
                         </md3:Md3RippleButton.ButtonContent>
@@ -778,27 +687,13 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <md3:Md3RippleButton
-                        x:Name="Md3CancelBtn"
-                        Height="40"
-                        MinWidth="74"
-                        RestingCornerRadius="20"
-                        PressedCornerRadius="12"
-                        ButtonPadding="16,0,16,0"
-                        ToolTipService.ToolTip="取消 (Esc)">
+                    <md3:Md3RippleButton x:Name="Md3CancelBtn" Height="40" MinWidth="74" RestingCornerRadius="20" PressedCornerRadius="12" ButtonPadding="16,0,16,0" ToolTipService.ToolTip="取消 (Esc)">
                         <md3:Md3RippleButton.ButtonContent>
                             <TextBlock x:Name="Md3CancelText" Text="取消" FontSize="13.5" FontWeight="Medium" />
                         </md3:Md3RippleButton.ButtonContent>
                     </md3:Md3RippleButton>
 
-                    <md3:Md3RippleButton
-                        x:Name="Md3SaveFabBtn"
-                        Height="44"
-                        MinWidth="104"
-                        RestingCornerRadius="16"
-                        PressedCornerRadius="10"
-                        ButtonPadding="18,0,20,0"
-                        ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)">
+                    <md3:Md3RippleButton x:Name="Md3SaveFabBtn" Height="40" MinWidth="92" RestingCornerRadius="20" PressedCornerRadius="12" ButtonPadding="18,0,18,0" ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)">
                         <md3:Md3RippleButton.ButtonContent>
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                                 <FontIcon x:Name="Md3SaveFabIcon" Glyph="&#xE73E;" FontSize="14" />
@@ -810,12 +705,9 @@
             </Grid>
         </Grid>
 
-        <!-- Style 3: Apple Liquid Glass Crystal Sheet + IosLiquidSwitch + IosFloatingTabDock -->
-        <Grid x:Name="LiquidGlassRootContainer" Visibility="Collapsed">
-            <lg:LiquidGlassSheetBackground
-                x:Name="LgSheetBackdrop"
-                PanelMarginDip="14"
-                CornerRadiusDip="28" />
+        <!-- Style 3: Apple Liquid Glass Crystal Sheet (lazy-loaded via x:Load) -->
+        <Grid x:Name="LiquidGlassRootContainer" x:Load="False" Visibility="Collapsed">
+            <lg:LiquidGlassSheetBackground x:Name="LgSheetBackdrop" PanelMarginDip="14" CornerRadiusDip="28" />
 
             <Grid Margin="14">
                 <Grid.RowDefinitions>
@@ -824,60 +716,31 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Draggable iOS 26 header -->
-                <Grid
-                    x:Name="LgTopBar"
-                    Grid.Row="0"
-                    Height="56"
-                    Padding="22,14,18,4"
-                    Background="Transparent">
+                <Grid x:Name="LgTopBar" Grid.Row="0" Height="56" Padding="22,14,18,4" Background="Transparent">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1" IsHitTestVisible="False">
-                        <TextBlock
-                            x:Name="LgTopTitle"
-                            Text="名册管理"
-                            FontFamily="{StaticResource DisplayFontFamily}"
-                            FontSize="16.5"
-                            FontWeight="SemiBold" />
-                        <TextBlock
-                            x:Name="LgSubtitleText"
-                            Text="随机点名助手.txt"
-                            FontSize="11.5" />
+                        <TextBlock x:Name="LgTopTitle" Text="名册管理" FontFamily="{StaticResource DisplayFontFamily}" FontSize="16.5" FontWeight="SemiBold" />
+                        <TextBlock x:Name="LgSubtitleText" Text="随机点名助手.txt" FontSize="11.5" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <lg:IosGlassPillButton
-                            x:Name="LgImportBtn"
-                            Width="30"
-                            Height="30"
-                            PillCornerRadius="15"
-                            ToolTipService.ToolTip="导入名单文件 (.txt)...">
+                        <lg:IosGlassPillButton x:Name="LgImportBtn" Width="30" Height="30" PillCornerRadius="15" ToolTipService.ToolTip="导入名单文件 (.txt)...">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <FontIcon x:Name="LgImportIcon" Glyph="&#xE8B5;" FontSize="12.5" />
                             </lg:IosGlassPillButton.ButtonContent>
                         </lg:IosGlassPillButton>
 
-                        <lg:IosGlassPillButton
-                            x:Name="LgOpenFolderBtn"
-                            Width="30"
-                            Height="30"
-                            PillCornerRadius="15"
-                            ToolTipService.ToolTip="在文件资源管理器中定位">
+                        <lg:IosGlassPillButton x:Name="LgOpenFolderBtn" Width="30" Height="30" PillCornerRadius="15" ToolTipService.ToolTip="在文件资源管理器中定位">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <FontIcon x:Name="LgOpenFolderIcon" Glyph="&#xED25;" FontSize="12.5" />
                             </lg:IosGlassPillButton.ButtonContent>
                         </lg:IosGlassPillButton>
 
-                        <lg:IosGlassPillButton
-                            x:Name="LgCloseBtn"
-                            Width="30"
-                            Height="30"
-                            PillCornerRadius="15"
-                            ToolTipService.ToolTip="取消 (Esc)">
+                        <lg:IosGlassPillButton x:Name="LgCloseBtn" Width="30" Height="30" PillCornerRadius="15" ToolTipService.ToolTip="取消 (Esc)">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <FontIcon x:Name="LgCloseIcon" Glyph="&#xE8BB;" FontSize="10.5" />
                             </lg:IosGlassPillButton.ButtonContent>
@@ -885,7 +748,6 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Body: Notice + KPIs + Search + Crystal Roster List with IosLiquidSwitch -->
                 <Grid Grid.Row="1" Padding="18,4,18,8" RowSpacing="9">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -894,15 +756,25 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <Border
-                        x:Name="LgNoticeBanner"
-                        Grid.Row="0"
-                        CornerRadius="14"
-                        Padding="12,7"
-                        Visibility="Collapsed">
-                        <TextBlock x:Name="LgNoticeText" FontSize="12" TextWrapping="Wrap" />
+                    <!-- Closable translucent notice banner with severity icon -->
+                    <Border x:Name="LgNoticeBanner" Grid.Row="0" CornerRadius="14" Padding="12,7,6,7" Visibility="Collapsed">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="LgNoticeIcon" Grid.Column="0" Glyph="&#xE7BA;" FontSize="13.5" VerticalAlignment="Center" />
+                            <TextBlock x:Name="LgNoticeText" Grid.Column="1" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <lg:IosGlassPillButton x:Name="LgNoticeDismissBtn" Grid.Column="2" Width="24" Height="24" PillCornerRadius="12" ToolTipService.ToolTip="关闭提示">
+                                <lg:IosGlassPillButton.ButtonContent>
+                                    <FontIcon x:Name="LgNoticeDismissIcon" Glyph="&#xE711;" FontSize="9.5" />
+                                </lg:IosGlassPillButton.ButtonContent>
+                            </lg:IosGlassPillButton>
+                        </Grid>
                     </Border>
 
+                    <!-- KPIs upgraded to RollingNumberText -->
                     <Grid Grid.Row="1" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -913,35 +785,31 @@
                         <Border x:Name="LgKpiCard0" Grid.Column="0" CornerRadius="16" BorderThickness="1" Padding="12,8">
                             <StackPanel Spacing="1">
                                 <TextBlock x:Name="LgKpiLabel0" Text="总人数" FontSize="11" />
-                                <TextBlock x:Name="LgTotalCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgTotalCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="LgKpiCard1" Grid.Column="1" CornerRadius="16" BorderThickness="1" Padding="12,8">
                             <StackPanel Spacing="1">
                                 <TextBlock x:Name="LgKpiLabel1" Text="参与抽取" FontSize="11" />
-                                <TextBlock x:Name="LgActiveCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgActiveCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="LgKpiCard2" Grid.Column="2" CornerRadius="16" BorderThickness="1" Padding="12,8">
                             <StackPanel Spacing="1">
                                 <TextBlock x:Name="LgKpiLabel2" Text="已划掉" FontSize="11" />
-                                <TextBlock x:Name="LgExcludedCountText" Text="0" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
+                                <controls:RollingNumberText x:Name="LgExcludedCountText" FontFamily="{StaticResource DisplayFontFamily}" FontSize="20" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
                     </Grid>
 
-                    <Border
-                        x:Name="LgSearchHost"
-                        Grid.Row="2"
-                        CornerRadius="18"
-                        BorderThickness="1"
-                        Padding="12,2">
-                        <Grid ColumnSpacing="8">
+                    <Border x:Name="LgSearchHost" Grid.Row="2" CornerRadius="18" BorderThickness="1" Padding="12,2,6,2">
+                        <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon x:Name="LgSearchIcon" Grid.Column="0" Glyph="&#xE721;" FontSize="13.5" VerticalAlignment="Center" />
                             <TextBox
@@ -968,6 +836,18 @@
                                     <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
                                 </TextBox.Resources>
                             </TextBox>
+                            <lg:IosGlassPillButton
+                                x:Name="LgSearchClearBtn"
+                                Grid.Column="2"
+                                Width="24"
+                                Height="24"
+                                PillCornerRadius="12"
+                                ToolTipService.ToolTip="清空搜索"
+                                Visibility="Collapsed">
+                                <lg:IosGlassPillButton.ButtonContent>
+                                    <FontIcon x:Name="LgSearchClearIcon" Glyph="&#xE711;" FontSize="9.5" />
+                                </lg:IosGlassPillButton.ButtonContent>
+                            </lg:IosGlassPillButton>
                         </Grid>
                     </Border>
 
@@ -978,12 +858,7 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <Border
-                                x:Name="LgAddBar"
-                                Grid.Row="0"
-                                CornerRadius="14"
-                                BorderThickness="1"
-                                Padding="10,2,4,2">
+                            <Border x:Name="LgAddBar" Grid.Row="0" CornerRadius="14" BorderThickness="1" Padding="10,2,4,2">
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1015,13 +890,7 @@
                                         </TextBox.Resources>
                                     </TextBox>
 
-                                    <lg:IosGlassPillButton
-                                        x:Name="LgAddStudentBtn"
-                                        Grid.Column="1"
-                                        Height="28"
-                                        PillCornerRadius="14"
-                                        ButtonPadding="12,0,12,0"
-                                        IsAccent="True">
+                                    <lg:IosGlassPillButton x:Name="LgAddStudentBtn" Grid.Column="1" Height="28" PillCornerRadius="14" ButtonPadding="12,0,12,0" IsAccent="True">
                                         <lg:IosGlassPillButton.ButtonContent>
                                             <TextBlock x:Name="LgAddStudentText" Text="添加" FontSize="12" FontWeight="SemiBold" />
                                         </lg:IosGlassPillButton.ButtonContent>
@@ -1035,21 +904,15 @@
                                     Padding="2"
                                     SelectionMode="None"
                                     IsItemClickEnabled="True"
+                                    ItemContainerStyle="{StaticResource LiquidGlassCleanListViewItemStyle}"
                                     ItemClick="OnLgRosterItemClick"
                                     ContainerContentChanging="OnLgRosterContainerContentChanging">
-                                    <ListView.ItemContainerStyle>
-                                        <Style TargetType="ListViewItem">
-                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                            <Setter Property="Padding" Value="0" />
-                                            <Setter Property="Margin" Value="0,1" />
-                                            <Setter Property="MinHeight" Value="42" />
-                                        </Style>
-                                    </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="models:RosterItemViewModel">
                                             <Grid
                                                 Padding="8,2"
                                                 ColumnSpacing="8"
+                                                MinHeight="42"
                                                 AutomationProperties.Name="{x:Bind Name}"
                                                 Loaded="OnLgRosterRowLoaded">
                                                 <Grid.ColumnDefinitions>
@@ -1062,25 +925,46 @@
                                                 <TextBlock
                                                     x:Name="LgRowIndexText"
                                                     Grid.Column="0"
-                                                    Text="{x:Bind DisplayIndex}"
+                                                    Text="{x:Bind DisplayIndex, Mode=OneWay}"
                                                     FontSize="12"
                                                     VerticalAlignment="Center" />
 
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                    <TextBlock
-                                                        x:Name="LgRowNameText"
-                                                        Text="{x:Bind Name}"
-                                                        FontSize="14.5"
-                                                        FontWeight="Medium"
-                                                        TextTrimming="CharacterEllipsis"
-                                                        MaxLines="1"
-                                                        VerticalAlignment="Center" />
+                                                    <Grid VerticalAlignment="Center">
+                                                        <TextBlock
+                                                            x:Name="LgRowNameText"
+                                                            Text="{x:Bind Name}"
+                                                            FontSize="14.5"
+                                                            FontWeight="Medium"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            MaxLines="1"
+                                                            VerticalAlignment="Center" />
+                                                        <Rectangle
+                                                            x:Name="LgRowStrikeLine"
+                                                            Height="1.7"
+                                                            Margin="-2,0,-2,0"
+                                                            VerticalAlignment="Center"
+                                                            HorizontalAlignment="Stretch"
+                                                            RadiusX="1"
+                                                            RadiusY="1"
+                                                            IsHitTestVisible="False"
+                                                            Opacity="0"
+                                                            RenderTransformOrigin="0,0.5">
+                                                            <Rectangle.RenderTransform>
+                                                                <CompositeTransform ScaleX="0" />
+                                                            </Rectangle.RenderTransform>
+                                                        </Rectangle>
+                                                    </Grid>
                                                     <Border
                                                         x:Name="LgRowExcludedBadge"
                                                         CornerRadius="9"
                                                         Padding="6,1"
                                                         VerticalAlignment="Center"
-                                                        Visibility="Collapsed">
+                                                        Opacity="0"
+                                                        IsHitTestVisible="False">
+                                                        <Border.RenderTransform>
+                                                            <CompositeTransform TranslateX="6" />
+                                                        </Border.RenderTransform>
                                                         <TextBlock x:Name="LgRowExcludedText" Text="已划掉" FontSize="10.5" FontWeight="SemiBold" />
                                                     </Border>
                                                 </StackPanel>
@@ -1097,10 +981,7 @@
                                                     </lg:IosGlassPillButton.ButtonContent>
                                                 </lg:IosGlassPillButton>
 
-                                                <lg:IosLiquidSwitch
-                                                    x:Name="LgRowSwitch"
-                                                    Grid.Column="3"
-                                                    VerticalAlignment="Center" />
+                                                <lg:IosLiquidSwitch x:Name="LgRowSwitch" Grid.Column="3" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
@@ -1108,10 +989,19 @@
 
                                 <StackPanel
                                     x:Name="LgEmptyStatePanel"
-                                    Spacing="8"
+                                    Spacing="10"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
                                     Visibility="Collapsed">
+                                    <Border
+                                        x:Name="LgEmptyBadge"
+                                        Width="48"
+                                        Height="48"
+                                        CornerRadius="24"
+                                        BorderThickness="1"
+                                        HorizontalAlignment="Center">
+                                        <FontIcon x:Name="LgEmptyIcon" Glyph="&#xE721;" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
                                     <TextBlock x:Name="LgEmptyStateText" Text="名册为空" FontSize="13.5" HorizontalAlignment="Center" />
                                     <lg:IosGlassPillButton
                                         x:Name="LgClearFilterBtn"
@@ -1130,7 +1020,6 @@
                     </Border>
                 </Grid>
 
-                <!-- Floating iOS 26 Glass Tab Dock + Quick Actions + Save -->
                 <Grid Grid.Row="2" Padding="18,4,18,16" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -1138,45 +1027,22 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <lg:IosFloatingTabDock
-                        x:Name="LgFilterDock"
-                        Grid.Column="0"
-                        Width="172"
-                        Height="42"
-                        VerticalAlignment="Center" />
+                    <lg:IosFloatingTabDock x:Name="LgFilterDock" Grid.Column="0" Width="172" Height="42" VerticalAlignment="Center" />
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <lg:IosGlassPillButton
-                            x:Name="LgRestoreAllBtn"
-                            Height="38"
-                            PillCornerRadius="19"
-                            ButtonPadding="11,0,11,0"
-                            ToolTipService.ToolTip="全部恢复参与点名">
+                        <lg:IosGlassPillButton x:Name="LgRestoreAllBtn" Height="38" PillCornerRadius="19" ButtonPadding="11,0,11,0" ToolTipService.ToolTip="全部恢复参与点名">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <TextBlock x:Name="LgRestoreAllText" Text="全选" FontSize="12.5" FontWeight="Medium" />
                             </lg:IosGlassPillButton.ButtonContent>
                         </lg:IosGlassPillButton>
 
-                        <lg:IosGlassPillButton
-                            x:Name="LgExcludeAllBtn"
-                            Height="38"
-                            PillCornerRadius="19"
-                            ButtonPadding="11,0,11,0"
-                            IsDestructive="True"
-                            ToolTipService.ToolTip="全部暂时划掉">
+                        <lg:IosGlassPillButton x:Name="LgExcludeAllBtn" Height="38" PillCornerRadius="19" ButtonPadding="11,0,11,0" IsDestructive="True" ToolTipService.ToolTip="全部暂时划掉">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <TextBlock x:Name="LgExcludeAllText" Text="全划" FontSize="12.5" FontWeight="Medium" />
                             </lg:IosGlassPillButton.ButtonContent>
                         </lg:IosGlassPillButton>
 
-                        <lg:IosGlassPillButton
-                            x:Name="LgSaveBtn"
-                            Height="38"
-                            MinWidth="76"
-                            PillCornerRadius="19"
-                            ButtonPadding="16,0,16,0"
-                            IsAccent="True"
-                            ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)">
+                        <lg:IosGlassPillButton x:Name="LgSaveBtn" Height="38" MinWidth="76" PillCornerRadius="19" ButtonPadding="16,0,16,0" IsAccent="True" ToolTipService.ToolTip="保存并应用更改 (Ctrl+S)">
                             <lg:IosGlassPillButton.ButtonContent>
                                 <TextBlock x:Name="LgSaveText" Text="保存" FontSize="13.5" FontWeight="SemiBold" />
                             </lg:IosGlassPillButton.ButtonContent>
@@ -1186,7 +1052,7 @@
             </Grid>
         </Grid>
 
-        <!-- Subtle drag-and-drop overlay -->
+        <!-- 3-style adaptive drag-and-drop overlay -->
         <Border
             x:Name="DropHintOverlay"
             Margin="12"
@@ -1198,14 +1064,8 @@
             IsHitTestVisible="False"
             Visibility="Collapsed">
             <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE8B5;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock
-                    Text="松开鼠标载入新名单 (.txt)"
-                    FontFamily="{StaticResource DisplayFontFamily}"
-                    FontSize="15"
-                    FontWeight="SemiBold"
-                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                    VerticalAlignment="Center" />
+                <FontIcon x:Name="DropHintIcon" Glyph="&#xE898;" FontSize="24" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="DropHintText" Text="松开鼠标导入 .txt 学生名单" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
         </Border>
     </Grid>

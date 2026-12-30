@@ -112,6 +112,11 @@ public static class LiquidGlassIslandLayout
     public const double CoreExpandedHeight = 218.0;
     public const double DefaultShadowMargin = 24.0;
 
+    // Apple Liquid Glass Top Dynamic Island auto-hide pill (floats 8dp below screen top)
+    public const double DynamicIslandWidth = 156.0;
+    public const double DynamicIslandHeight = 34.0;
+    public const double DynamicIslandRadius = 17.0;
+
     public const double TopBarHeight = 36.0;
     public const double GapTopToHero = 12.0;
     public const double GapHeroToBottom = 14.0;
@@ -303,4 +308,27 @@ public static class LiquidGlassIslandLayout
             h,
             r);
     }
+
+    /// <summary>
+    /// Computes the compact floating Top Dynamic Island pill (156x34dp, r=17dp) centered
+    /// horizontally at topOriginOffsetY when Liquid Glass auto-hide docks to the top screen edge.
+    /// </summary>
+    public static GlassRoundedRect ComputeDockedDynamicIslandRect(
+        double canvasWidth,
+        double topOriginOffsetY = DefaultShadowMargin)
+    {
+        double w = DynamicIslandWidth;
+        double h = DynamicIslandHeight;
+        double x = Math.Round(Math.Max(DefaultShadowMargin, (canvasWidth - w) * 0.5));
+        double y = Math.Round(Math.Max(0.0, topOriginOffsetY));
+        return new GlassRoundedRect(x, y, w, h, DynamicIslandRadius);
+    }
+
+    public static bool HitTestDockedDynamicIsland(
+        double canvasWidth,
+        double px,
+        double py,
+        double topOriginOffsetY = DefaultShadowMargin,
+        double hitSlopDip = 4.0) =>
+        ComputeDockedDynamicIslandRect(canvasWidth, topOriginOffsetY).ContainsPoint(px, py, hitSlopDip);
 }

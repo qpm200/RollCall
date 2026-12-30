@@ -135,7 +135,7 @@ public static class UiStyleWindowMetrics
     // Extra transparent height below main capsules when [⋮] cascading melt-drop menu is open
     public static readonly WindowSizeDip MainLiquidGlassMenuOpen = new(
         MainLiquidGlassCompact.Width,
-        MainLiquidGlassCompact.Height + 296);
+        MainLiquidGlassCompact.Height + 356);
 
     public static readonly WindowSizeDip RosterWinUI = new(520, 650);
     public static readonly WindowSizeDip RosterMd3 = new(520, 600);

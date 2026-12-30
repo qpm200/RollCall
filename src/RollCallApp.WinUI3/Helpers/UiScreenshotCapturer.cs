@@ -179,7 +179,29 @@ internal static class UiScreenshotCapturer
                 Path.Combine(outputDirectory, "winui3_md3_main_light_menu.png"));
             mainWindow.HideMd3PreviewMenuOverlay();
 
+            stage = "capture_md3_main_light_drop_overlay";
+            mainWindow.SetMd3PreviewCompact("苏玉婷", showEmptyState: false);
+            mainWindow.SetDropOverlayPreviewForCapture(true);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_main_light_drop_overlay.png"));
+            mainWindow.SetDropOverlayPreviewForCapture(false);
+
             mainWindow.SetMd3PreviewCompact("准备点名", showEmptyState: false);
+
+            stage = "create_md3_dialog_update";
+            var md3UpdateDialog = new RollCallDialogWindow(
+                mainWindow,
+                BuildSampleUpdateDialogRequest(),
+                Styling.AppUiStyle.Material3,
+                overrideDark: false);
+            createdWindows.Add(md3UpdateDialog);
+            md3UpdateDialog.Activate();
+            md3UpdateDialog.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            await CaptureRootAsync(app, md3UpdateDialog, md3UpdateDialog.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_md3_dialog_update_light.png"));
+            md3UpdateDialog.Close();
+            createdWindows.Remove(md3UpdateDialog);
 
             stage = "create_md3_roster_window";
             var md3RosterWindow = new RosterManagerWindow(mainWindow, sampleRoster, RosterPathResolver.GetExecutableDirectoryFilePath(), fileExists: true);
@@ -238,7 +260,7 @@ internal static class UiScreenshotCapturer
             createdWindows.Remove(md3TitleWindow);
 
             // =====================================================================
-            // Apple Liquid Glass v5 (Win2D + D2D1 HLSL PixelShaderEffect) captures (9 views)
+            // Apple Liquid Glass v5 (Win2D + D2D1 HLSL PixelShaderEffect) captures
             // =====================================================================
             stage = "lg_setup";
             app.SetTheme(ElementTheme.Light);
@@ -253,6 +275,20 @@ internal static class UiScreenshotCapturer
                 Path.Combine(outputDirectory, "winui3_lg_main_light_floating.png"));
 
             bool lgGpuShaderActive = mainWindow.IsLiquidGlassGpuShaderActive;
+
+            stage = "capture_lg_main_light_dynamic_island";
+            mainWindow.SetLiquidGlassPreviewDynamicIsland("苏玉婷", isDark: false);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_main_light_dynamic_island.png"));
+
+            stage = "capture_lg_main_light_drop_overlay";
+            mainWindow.SetLiquidGlassPreviewFloating("苏玉婷", isDark: false);
+            mainWindow.SetDropOverlayPreviewForCapture(true);
+            mainWindow.EnsureActiveChromeForCapture();
+            await CaptureRootAsync(app, mainWindow, mainWindow.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_main_light_drop_overlay.png"));
+            mainWindow.SetDropOverlayPreviewForCapture(false);
 
             stage = "capture_lg_main_light_spotlight_rolling";
             mainWindow.SetLiquidGlassPreviewSpotlightRolling("苏玉婷", isDark: false);
@@ -275,6 +311,36 @@ internal static class UiScreenshotCapturer
 
             mainWindow.SetLiquidGlassPreviewFloating("准备点名", isDark: false);
             mainWindow.ClearLiquidGlassPreviewWallpaper();
+
+            stage = "create_lg_dialog_update_light";
+            var lgUpdateDialogLight = new RollCallDialogWindow(
+                mainWindow,
+                BuildSampleUpdateDialogRequest(),
+                Styling.AppUiStyle.LiquidGlass,
+                overrideDark: false);
+            createdWindows.Add(lgUpdateDialogLight);
+            lgUpdateDialogLight.Activate();
+            lgUpdateDialogLight.SetPreviewWallpaper(true);
+            lgUpdateDialogLight.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            await CaptureRootAsync(app, lgUpdateDialogLight, lgUpdateDialogLight.RootElement, ElementTheme.Light,
+                Path.Combine(outputDirectory, "winui3_lg_dialog_update_light.png"));
+            lgUpdateDialogLight.Close();
+            createdWindows.Remove(lgUpdateDialogLight);
+
+            stage = "create_lg_dialog_update_dark";
+            var lgUpdateDialogDark = new RollCallDialogWindow(
+                mainWindow,
+                BuildSampleUpdateDialogRequest(),
+                Styling.AppUiStyle.LiquidGlass,
+                overrideDark: true);
+            createdWindows.Add(lgUpdateDialogDark);
+            lgUpdateDialogDark.Activate();
+            lgUpdateDialogDark.SetPreviewWallpaper(true);
+            lgUpdateDialogDark.SnapPreviewProgress(0.62, "正在下载更新包 (62%)…");
+            await CaptureRootAsync(app, lgUpdateDialogDark, lgUpdateDialogDark.RootElement, ElementTheme.Dark,
+                Path.Combine(outputDirectory, "winui3_lg_dialog_update_dark.png"));
+            lgUpdateDialogDark.Close();
+            createdWindows.Remove(lgUpdateDialogDark);
 
             stage = "create_lg_roster_window";
             var lgRosterWindow = new RosterManagerWindow(mainWindow, sampleRoster, RosterPathResolver.GetExecutableDirectoryFilePath(), fileExists: true);
@@ -576,6 +642,21 @@ internal static class UiScreenshotCapturer
         snapshot.TotalDraws = total;
         return snapshot;
     }
+
+    private static RollCallDialogRequest BuildSampleUpdateDialogRequest() => new()
+    {
+        Title = "发现新版本 v3.10.0",
+        Subtitle = $"当前 v{InstallerEngine.AppVersion}  →  最新 v3.10.0（绿色版原地更新）",
+        NotesText = "• 三风格统一弹窗、顶部灵动岛自动贴边隐藏与抗闪烁风格切换\n• 全面优化 Win2D 折射 GPU 管线、x:Load 延迟视觉树与 0Hz 静止节能\n• 完整支持键盘导航、空格直出与全风格滚动数字动效",
+        IconGlyph = "\uE896",
+        ToggleLabel = "忽略 v3.10.0，下次不再提醒",
+        PrimaryButtonText = "立即更新",
+        SecondaryButtonText = "浏览器下载",
+        CloseButtonText = "稍后再说",
+        PreferStandaloneOnWinUI = true,
+        WidthDip = 436,
+        HeightDip = 372
+    };
 
     private sealed class InMemoryWeightStateStore : IWeightStateStore
     {

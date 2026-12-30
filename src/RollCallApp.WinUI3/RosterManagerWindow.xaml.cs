@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -31,18 +32,35 @@ public sealed partial class RosterManagerWindow : Window
 
     private readonly Window _owner;
     private readonly string _rosterFilePath;
+    private readonly bool _rosterFileExists;
     private readonly List<RosterItemViewModel> _allItems;
     private readonly ObservableCollection<RosterItemViewModel> _visibleItems = [];
     private readonly TaskCompletionSource<RosterEntry[]?> _tcs = new();
+    private readonly WindowBoundsAnimator _boundsAnimator;
     private readonly ConditionalWeakTable<Md3Switch, object> _wiredSwitches = new();
     private readonly ConditionalWeakTable<Md3RippleButton, object> _wiredDeleteButtons = new();
+
     private AppUiStyle _activeStyle = AppUiStyle.WinUI;
     private Md3ThemeBrushes? _md3Brushes;
+    private bool _winUiRealized;
+    private bool _md3Realized;
+    private bool _lgRealized;
     private bool _suppressFilterSync;
     private bool _resultSet;
+    private bool _isClosingAnimated;
+    private bool _hasEntered;
     private bool _emptyStateIsSearch;
     private bool _usedExcludeAll;
     private bool _importedNewRoster;
+    private bool _isDropOverlayVisible;
+    private int _styleSwitchVersion;
+
+    // Style-independent UI state (survives lazy x:Load realization and hot style switches)
+    private string _searchKeyword = string.Empty;
+    private bool _onlyExcluded;
+    private bool _noticeOpen;
+    private InfoBarSeverity _noticeSeverity = InfoBarSeverity.Warning;
+    private string _noticeMessage = string.Empty;
 
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
 
@@ -58,20 +76,33 @@ public sealed partial class RosterManagerWindow : Window
     {
         _owner = owner;
         _rosterFilePath = rosterFilePath;
+        _rosterFileExists = fileExists;
 
         InitializeComponent();
-        InitializeMd3Controls();
-        InitializeLiquidGlassControls();
+
+        _allItems = entries
+            .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Name))
+            .Select((e, index) => new RosterItemViewModel(index, e.Name.Trim(), e.IsExcluded))
+            .ToList();
+
+        if (!string.IsNullOrWhiteSpace(noticeMessage))
+        {
+            _noticeOpen = true;
+            _noticeSeverity = InfoBarSeverity.Warning;
+            _noticeMessage = noticeMessage;
+        }
 
         var app = (App)Application.Current;
         _activeStyle = app.CurrentUiStyle;
+        EnsureStyleSubtreeRealized(_activeStyle);
+
         WindowSizeDip size = UiStyleWindowMetrics.GetRosterWindowSize(_activeStyle);
         WindowHelper.TryApplyBackdropForStyle(this, _activeStyle, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
 
         WindowHelper.ConfigureOwnedChildWindow(
             this,
             owner,
-            AppTitleBar,
+            _winUiRealized ? AppTitleBar : null,
             size.Width,
             size.Height,
             resizable: true,
@@ -80,34 +111,24 @@ public sealed partial class RosterManagerWindow : Window
             minWidthDip: MinWindowWidthDip,
             minHeightDip: MinWindowHeightDip);
 
+        _boundsAnimator = new WindowBoundsAnimator(this);
         WindowHelper.ApplyTheme(this, RootGrid, app.CurrentTheme);
-        ApplyStyleChromeAndBrushes(_activeStyle);
+        ApplyStyleChromeAndBrushes(_activeStyle, animateResize: false);
 
-        _allItems = entries
-            .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Name))
-            .Select((e, index) => new RosterItemViewModel(index, e.Name.Trim(), e.IsExcluded))
-            .ToList();
-
-        string fileName = Path.GetFileName(_rosterFilePath);
-        AppTitleBar.Subtitle = fileName;
-        Md3SubtitleText.Text = fileName;
-        LgSubtitleText.Text = fileName;
-        ToolTipService.SetToolTip(OpenFolderButton, $"在文件资源管理器中定位：\n{_rosterFilePath}");
-        ToolTipService.SetToolTip(Md3OpenFolderBtn, $"在文件资源管理器中定位：\n{_rosterFilePath}");
-        ToolTipService.SetToolTip(LgOpenFolderBtn, $"在文件资源管理器中定位：\n{_rosterFilePath}");
-
-        HintText.Text = fileExists
-            ? "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后写回原文件"
-            : "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后将生成名单文件";
-
-        if (!string.IsNullOrWhiteSpace(noticeMessage))
+        WindowMotionHelper.PrepareWindowEntrance(RootGrid, _activeStyle);
+        RootGrid.Loaded += (_, _) =>
         {
-            ShowNotice(InfoBarSeverity.Warning, noticeMessage);
-        }
+            if (!_hasEntered)
+            {
+                _hasEntered = true;
+                if (IsLiquidGlassStyle && _lgRealized)
+                {
+                    LgSheetBackdrop.RefreshSurface();
+                }
 
-        RosterListView.ItemsSource = _visibleItems;
-        Md3RosterListView.ItemsSource = _visibleItems;
-        LgRosterListView.ItemsSource = _visibleItems;
+                WindowMotionHelper.PlayWindowEntrance(RootGrid, _activeStyle);
+            }
+        };
 
         app.ThemeChanged += OnAppThemeChanged;
         app.BackdropMaterialChanged += OnBackdropMaterialChanged;
@@ -119,9 +140,8 @@ public sealed partial class RosterManagerWindow : Window
             if (!_resultSet)
             {
                 WindowHelper.ApplyTheme(this, RootGrid, ((App)Application.Current).CurrentTheme);
-                UpdateEmptyIllustration();
-                ApplyMd3Brushes();
-                ApplyLiquidGlassBrushes();
+                UpdateEmptyIllustrationIfVisible();
+                ApplyActiveStyleBrushes();
             }
         };
         Activated += OnWindowActivated;
@@ -129,6 +149,45 @@ public sealed partial class RosterManagerWindow : Window
 
         ApplyFilter();
         UpdateStats(animate: false);
+    }
+
+    private void EnsureStyleSubtreeRealized(AppUiStyle style)
+    {
+        string fileName = Path.GetFileName(_rosterFilePath);
+        string folderTip = $"在文件资源管理器中定位：\n{_rosterFilePath}";
+
+        if (style == AppUiStyle.WinUI && !_winUiRealized)
+        {
+            FindName(nameof(WinUiRootContainer));
+            _winUiRealized = true;
+            AppTitleBar.Subtitle = fileName;
+            ToolTipService.SetToolTip(OpenFolderButton, folderTip);
+            HintText.Text = _rosterFileExists
+                ? "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后写回原文件"
+                : "点击学生行即可划掉/恢复 · 支持拖入 .txt 名单 · 保存后将生成名单文件";
+            SyncFilterControlsForStyle();
+            SyncNoticeControls();
+        }
+        else if (style == AppUiStyle.Material3 && !_md3Realized)
+        {
+            FindName(nameof(Md3RootContainer));
+            _md3Realized = true;
+            Md3SubtitleText.Text = fileName;
+            ToolTipService.SetToolTip(Md3OpenFolderBtn, folderTip);
+            InitializeMd3Controls();
+            SyncFilterControlsForStyle();
+            SyncNoticeControls();
+        }
+        else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
+        {
+            FindName(nameof(LiquidGlassRootContainer));
+            _lgRealized = true;
+            LgSubtitleText.Text = fileName;
+            ToolTipService.SetToolTip(LgOpenFolderBtn, folderTip);
+            InitializeLiquidGlassControls();
+            SyncFilterControlsForStyle();
+            SyncNoticeControls();
+        }
     }
 
     private void InitializeMd3Controls()
@@ -146,51 +205,177 @@ public sealed partial class RosterManagerWindow : Window
         Md3RestoreAllBtn.Click += (_, _) => OnRestoreAllClick(Md3RestoreAllBtn, new RoutedEventArgs());
         Md3ExcludeAllBtn.Click += (_, _) => OnExcludeAllClick(Md3ExcludeAllBtn, new RoutedEventArgs());
         Md3ClearFilterBtn.Click += (_, _) => OnClearFilterClick(Md3ClearFilterBtn, new RoutedEventArgs());
+        Md3SearchClearBtn.Click += (_, _) => ClearSearchKeyword();
+        Md3NoticeDismissBtn.Click += (_, _) => DismissNotice();
 
         Md3ChipAll.Click += (_, _) => SetOnlyExcludedFilter(false);
         Md3ChipExcluded.Click += (_, _) => SetOnlyExcludedFilter(true);
     }
 
-    private void ShowNotice(InfoBarSeverity severity, string message)
+    private void SyncFilterControlsForStyle()
     {
-        NoticeInfoBar.Severity = severity;
-        NoticeInfoBar.Message = message;
-        NoticeInfoBar.IsOpen = true;
-
-        Md3NoticeText.Text = message;
-        Md3NoticeBanner.Visibility = Visibility.Visible;
-        LgNoticeText.Text = message;
-        LgNoticeBanner.Visibility = Visibility.Visible;
-        if (_md3Brushes is not null)
+        _suppressFilterSync = true;
+        if (_winUiRealized)
         {
-            bool isWarn = severity == InfoBarSeverity.Warning;
-            Md3NoticeBanner.Background = isWarn ? _md3Brushes.ErrorContainer : _md3Brushes.TertiaryContainer;
-            Md3NoticeText.Foreground = isWarn ? _md3Brushes.OnErrorContainer : _md3Brushes.OnTertiaryContainer;
+            SearchBox.Text = _searchKeyword;
+            OnlyExcludedToggle.IsChecked = _onlyExcluded;
         }
 
-        ApplyLiquidGlassBrushes();
+        if (_md3Realized)
+        {
+            Md3SearchBox.Text = _searchKeyword;
+            Md3SearchClearBtn.Visibility = _searchKeyword.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Md3ChipAll.IsSelected = !_onlyExcluded;
+            Md3ChipExcluded.IsSelected = _onlyExcluded;
+        }
+
+        if (_lgRealized)
+        {
+            LgSearchBox.Text = _searchKeyword;
+            LgSearchClearBtn.Visibility = _searchKeyword.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LgFilterDock.SelectedIndex = _onlyExcluded ? 1 : 0;
+        }
+
+        _suppressFilterSync = false;
     }
 
-    private void ApplyStyleChromeAndBrushes(AppUiStyle style)
+    private void ClearSearchKeyword()
+    {
+        _searchKeyword = string.Empty;
+        SyncFilterControlsForStyle();
+        ApplyFilter();
+    }
+
+    private void ShowNotice(InfoBarSeverity severity, string message)
+    {
+        _noticeOpen = true;
+        _noticeSeverity = severity;
+        _noticeMessage = message;
+        SyncNoticeControls(animateOpen: true);
+        ApplyActiveStyleBrushes();
+    }
+
+    private void DismissNotice()
+    {
+        _noticeOpen = false;
+        SyncNoticeControls(animateOpen: false);
+    }
+
+    private void OnWinUiNoticeClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _noticeOpen = false;
+        if (_md3Realized) Md3NoticeBanner.Visibility = Visibility.Collapsed;
+        if (_lgRealized) LgNoticeBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void SyncNoticeControls(bool animateOpen = false)
+    {
+        string glyph = _noticeSeverity == InfoBarSeverity.Warning ? "\uE7BA" : "\uE946";
+        if (_winUiRealized)
+        {
+            NoticeInfoBar.Severity = _noticeSeverity;
+            NoticeInfoBar.Message = _noticeMessage;
+            NoticeInfoBar.IsOpen = _noticeOpen;
+        }
+
+        if (_md3Realized)
+        {
+            Md3NoticeIcon.Glyph = glyph;
+            Md3NoticeText.Text = _noticeMessage;
+            Md3NoticeBanner.Visibility = _noticeOpen ? Visibility.Visible : Visibility.Collapsed;
+            if (_noticeOpen && animateOpen && UiMotion.IsEnabled)
+            {
+                UiMotion.AnimateOpacity(Md3NoticeBanner, 1.0, 180, from: 0.0);
+            }
+        }
+
+        if (_lgRealized)
+        {
+            LgNoticeIcon.Glyph = glyph;
+            LgNoticeText.Text = _noticeMessage;
+            LgNoticeBanner.Visibility = _noticeOpen ? Visibility.Visible : Visibility.Collapsed;
+            if (_noticeOpen && animateOpen && UiMotion.IsEnabled)
+            {
+                UiMotion.AnimateOpacity(LgNoticeBanner, 1.0, 180, from: 0.0);
+            }
+        }
+    }
+
+    private void ApplyStyleChromeAndBrushes(AppUiStyle style, bool animateResize)
     {
         _activeStyle = style;
+        EnsureStyleSubtreeRealized(style);
+
         bool isWinUi = style == AppUiStyle.WinUI;
         bool isMd3 = style == AppUiStyle.Material3;
         bool isLiquid = style == AppUiStyle.LiquidGlass;
 
-        WinUiRootContainer.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
-        Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
-        LiquidGlassRootContainer.Visibility = isLiquid ? Visibility.Visible : Visibility.Collapsed;
+        if (_winUiRealized)
+        {
+            WinUiRootContainer.Visibility = isWinUi ? Visibility.Visible : Visibility.Collapsed;
+            RosterListView.ItemsSource = isWinUi ? _visibleItems : null;
+        }
+
+        if (_md3Realized)
+        {
+            Md3RootContainer.Visibility = isMd3 ? Visibility.Visible : Visibility.Collapsed;
+            Md3RosterListView.ItemsSource = isMd3 ? _visibleItems : null;
+        }
+
+        if (_lgRealized)
+        {
+            LiquidGlassRootContainer.Visibility = isLiquid ? Visibility.Visible : Visibility.Collapsed;
+            LgSheetBackdrop.SetActive(isLiquid);
+            LgRosterListView.ItemsSource = isLiquid ? _visibleItems : null;
+        }
+
+        if (isLiquid && _lgRealized)
+        {
+            TransparentWindowHelper.EnableDynamicGapClickThrough(this, LgSheetBackdrop.HitTestSheet);
+        }
+        else
+        {
+            TransparentWindowHelper.DisableDynamicGapClickThrough(this);
+        }
 
         var app = (App)Application.Current;
-        WindowHelper.ApplyWindowChromeForStyle(this, style, AppTitleBar, resizable: true, minimizable: false, tallTitleBar: true);
+        WindowHelper.ApplyWindowChromeForStyle(this, style, _winUiRealized ? AppTitleBar : null, resizable: true, minimizable: false, tallTitleBar: true);
         WindowHelper.TryApplyBackdropForStyle(this, style, app.CurrentBackdropMaterial, keepActiveWhenUnfocused: false);
-        ApplyMd3Brushes();
-        ApplyLiquidGlassBrushes();
+
+        if (animateResize)
+        {
+            WindowSizeDip targetSize = UiStyleWindowMetrics.GetRosterWindowSize(style);
+            _boundsAnimator.AnimateToDipSize(targetSize.Width, targetSize.Height, animate: UiMotion.IsEnabled);
+        }
+
+        ApplyActiveStyleBrushes();
+        UpdateStats(animate: false);
+        UpdateEmptyState(_searchKeyword.Trim(), _onlyExcluded);
+    }
+
+    private void ApplyActiveStyleBrushes()
+    {
+        if (IsMaterial3Style)
+        {
+            ApplyMd3Brushes();
+        }
+        else if (IsLiquidGlassStyle)
+        {
+            ApplyLiquidGlassBrushes();
+        }
+        else
+        {
+            RootGrid.Background = null;
+        }
     }
 
     private void ApplyMd3Brushes()
     {
+        if (!_md3Realized)
+        {
+            return;
+        }
+
         var app = (App)Application.Current;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
         Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
@@ -200,14 +385,6 @@ public sealed partial class RosterManagerWindow : Window
         if (IsMaterial3Style)
         {
             RootGrid.Background = brushes.SurfaceLow;
-        }
-        else if (IsLiquidGlassStyle)
-        {
-            RootGrid.Background = s_transparentBrush;
-        }
-        else
-        {
-            RootGrid.Background = null;
         }
 
         Md3HeaderShape.ShapeFill = brushes.TertiaryContainer;
@@ -222,12 +399,13 @@ public sealed partial class RosterManagerWindow : Window
         Md3CloseBtn.ApplyColors(s_transparentBrush, brushes.OnSurfaceVariant, brushes.SubtleHover);
         Md3CloseIcon.Foreground = brushes.OnSurfaceVariant;
 
-        if (Md3NoticeBanner.Visibility == Visibility.Visible)
-        {
-            bool isWarn = NoticeInfoBar.Severity == InfoBarSeverity.Warning;
-            Md3NoticeBanner.Background = isWarn ? brushes.ErrorContainer : brushes.TertiaryContainer;
-            Md3NoticeText.Foreground = isWarn ? brushes.OnErrorContainer : brushes.OnTertiaryContainer;
-        }
+        bool isWarn = _noticeSeverity == InfoBarSeverity.Warning;
+        Md3NoticeBanner.Background = isWarn ? brushes.ErrorContainer : brushes.TertiaryContainer;
+        SolidColorBrush noticeFg = isWarn ? brushes.OnErrorContainer : brushes.OnTertiaryContainer;
+        Md3NoticeIcon.Foreground = noticeFg;
+        Md3NoticeText.Foreground = noticeFg;
+        Md3NoticeDismissBtn.ApplyColors(s_transparentBrush, noticeFg, brushes.SubtleHover);
+        Md3NoticeDismissIcon.Foreground = noticeFg;
 
         Md3KpiCard0.Background = brushes.SurfaceContainer;
         Md3KpiLabel0.Foreground = brushes.OnSurfaceVariant;
@@ -245,6 +423,10 @@ public sealed partial class RosterManagerWindow : Window
         Md3SearchHost.BorderBrush = Md3SearchBox.FocusState != FocusState.Unfocused ? brushes.Primary : s_transparentBrush;
         Md3SearchIcon.Foreground = brushes.OnSurfaceVariant;
         Md3SearchBox.Foreground = brushes.OnSurface;
+        Md3SearchBox.PlaceholderForeground = brushes.OnSurfaceVariant;
+        Md3SearchBox.SelectionHighlightColor = brushes.Primary;
+        Md3SearchClearBtn.ApplyColors(s_transparentBrush, brushes.OnSurfaceVariant, brushes.SubtleHover);
+        Md3SearchClearIcon.Foreground = brushes.OnSurfaceVariant;
         Md3ChipAll.ApplyTheme(brushes);
         Md3ChipExcluded.ApplyTheme(brushes);
 
@@ -252,10 +434,13 @@ public sealed partial class RosterManagerWindow : Window
         Md3AddBar.Background = brushes.SurfaceHigh;
         Md3AddBar.BorderBrush = Md3AddStudentTextBox.FocusState != FocusState.Unfocused ? brushes.Primary : s_transparentBrush;
         Md3AddStudentTextBox.Foreground = brushes.OnSurface;
+        Md3AddStudentTextBox.PlaceholderForeground = brushes.OnSurfaceVariant;
+        Md3AddStudentTextBox.SelectionHighlightColor = brushes.Primary;
         Md3AddStudentBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover);
         Md3AddStudentText.Foreground = brushes.OnSecondaryContainer;
 
         Md3EmptyShape.ShapeFill = brushes.SurfaceHighest;
+        Md3EmptyIcon.Foreground = brushes.OnSurfaceVariant;
         Md3EmptyStateText.Foreground = brushes.OnSurfaceVariant;
         Md3ClearFilterBtn.ApplyColors(brushes.SecondaryContainer, brushes.OnSecondaryContainer, brushes.SubtleHover);
         Md3ClearFilterText.Foreground = brushes.OnSecondaryContainer;
@@ -276,7 +461,7 @@ public sealed partial class RosterManagerWindow : Window
             if (Md3RosterListView.ContainerFromItem(item) is ListViewItem container &&
                 container.ContentTemplateRoot is FrameworkElement root)
             {
-                SyncMd3RowVisuals(root, item, animateSwitch: false);
+                SyncMd3RowVisuals(root, item, animate: false);
             }
         }
     }
@@ -290,17 +475,18 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
-        WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
-        Md3TopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
-        LgTopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.72 : 1.0;
+        if (_winUiRealized) WindowHelper.ApplyTitleBarActivationVisual(AppTitleBar, args);
+        if (_md3Realized) Md3TopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.68 : 1.0;
+        if (_lgRealized) LgTopTitle.Opacity = args.WindowActivationState == WindowActivationState.Deactivated ? 0.72 : 1.0;
     }
 
     private void OnAppThemeChanged(ElementTheme theme)
     {
+        if (_resultSet) return;
         WindowHelper.ApplyTheme(this, RootGrid, theme);
-        UpdateEmptyIllustration();
-        ApplyMd3Brushes();
-        ApplyLiquidGlassBrushes();
+        UpdateEmptyIllustrationIfVisible();
+        ApplyActiveStyleBrushes();
+        WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
     }
 
     private void OnBackdropMaterialChanged(AppBackdropMaterial material)
@@ -313,37 +499,56 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnUiStyleChanged(AppUiStyle style)
     {
-        if (!_resultSet) ApplyStyleChromeAndBrushes(style);
+        if (_resultSet || style == _activeStyle) return;
+        _ = SwitchStyleWithMotionAsync(style);
+    }
+
+    private async Task SwitchStyleWithMotionAsync(AppUiStyle style)
+    {
+        int version = ++_styleSwitchVersion;
+        await WindowMotionHelper.PlayStyleSwitchOutAsync(RootGrid);
+        if (_resultSet || version != _styleSwitchVersion)
+        {
+            return;
+        }
+
+        ApplyStyleChromeAndBrushes(style, animateResize: true);
+        if (style == AppUiStyle.LiquidGlass && _lgRealized)
+        {
+            LgSheetBackdrop.RefreshSurface();
+        }
+
+        WindowMotionHelper.PlayStyleSwitchIn(RootGrid, style);
     }
 
     private void OnMonetSeedChanged(MonetSeedPreset _)
     {
-        if (!_resultSet) ApplyMd3Brushes();
+        if (!_resultSet && IsMaterial3Style)
+        {
+            ApplyMd3Brushes();
+            WindowMotionHelper.PlayThemeCrossDissolve(RootGrid);
+        }
     }
 
     private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (_suppressFilterSync) return;
-        _suppressFilterSync = true;
-        Md3SearchBox.Text = sender.Text;
-        LgSearchBox.Text = sender.Text;
-        _suppressFilterSync = false;
+        _searchKeyword = sender.Text ?? string.Empty;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
     private void OnMd3SearchTextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressFilterSync) return;
-        _suppressFilterSync = true;
-        SearchBox.Text = Md3SearchBox.Text;
-        LgSearchBox.Text = Md3SearchBox.Text;
-        _suppressFilterSync = false;
+        _searchKeyword = Md3SearchBox.Text ?? string.Empty;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
     private void OnMd3SearchGotFocus(object sender, RoutedEventArgs e)
     {
-        if (_md3Brushes is not null)
+        if (_md3Realized && _md3Brushes is not null)
         {
             Md3SearchHost.BorderBrush = _md3Brushes.Primary;
         }
@@ -351,12 +556,12 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnMd3SearchLostFocus(object sender, RoutedEventArgs e)
     {
-        Md3SearchHost.BorderBrush = s_transparentBrush;
+        if (_md3Realized) Md3SearchHost.BorderBrush = s_transparentBrush;
     }
 
     private void OnMd3AddGotFocus(object sender, RoutedEventArgs e)
     {
-        if (_md3Brushes is not null)
+        if (_md3Realized && _md3Brushes is not null)
         {
             Md3AddBar.BorderBrush = _md3Brushes.Primary;
         }
@@ -364,43 +569,29 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnMd3AddLostFocus(object sender, RoutedEventArgs e)
     {
-        Md3AddBar.BorderBrush = s_transparentBrush;
+        if (_md3Realized) Md3AddBar.BorderBrush = s_transparentBrush;
     }
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
         if (_suppressFilterSync) return;
-        bool onlyExcluded = OnlyExcludedToggle.IsChecked == true;
-        _suppressFilterSync = true;
-        Md3ChipAll.IsSelected = !onlyExcluded;
-        Md3ChipExcluded.IsSelected = onlyExcluded;
-        LgFilterDock.SelectedIndex = onlyExcluded ? 1 : 0;
-        _suppressFilterSync = false;
+        _onlyExcluded = _winUiRealized && OnlyExcludedToggle.IsChecked == true;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
     private void SetOnlyExcludedFilter(bool onlyExcluded)
     {
-        _suppressFilterSync = true;
-        OnlyExcludedToggle.IsChecked = onlyExcluded;
-        Md3ChipAll.IsSelected = !onlyExcluded;
-        Md3ChipExcluded.IsSelected = onlyExcluded;
-        LgFilterDock.SelectedIndex = onlyExcluded ? 1 : 0;
-        _suppressFilterSync = false;
+        _onlyExcluded = onlyExcluded;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
     private void OnClearFilterClick(object sender, RoutedEventArgs e)
     {
-        _suppressFilterSync = true;
-        SearchBox.Text = string.Empty;
-        Md3SearchBox.Text = string.Empty;
-        LgSearchBox.Text = string.Empty;
-        OnlyExcludedToggle.IsChecked = false;
-        Md3ChipAll.IsSelected = true;
-        Md3ChipExcluded.IsSelected = false;
-        LgFilterDock.SelectedIndex = 0;
-        _suppressFilterSync = false;
+        _searchKeyword = string.Empty;
+        _onlyExcluded = false;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
@@ -413,15 +604,14 @@ public sealed partial class RosterManagerWindow : Window
         }
     }
 
-    private void OnAddStudentClick(object sender, RoutedEventArgs e)
-    {
-        AddStudentsFromInput();
-    }
+    private void OnAddStudentClick(object sender, RoutedEventArgs e) => AddStudentsFromInput();
 
     private void AddStudentsFromInput()
     {
-        TextBox activeBox = IsLiquidGlassStyle ? LgAddStudentTextBox : (IsMaterial3Style ? Md3AddStudentTextBox : AddStudentTextBox);
-        string raw = activeBox.Text;
+        TextBox? activeBox = IsLiquidGlassStyle ? (_lgRealized ? LgAddStudentTextBox : null)
+            : (IsMaterial3Style ? (_md3Realized ? Md3AddStudentTextBox : null)
+                : (_winUiRealized ? AddStudentTextBox : null));
+        string raw = activeBox?.Text ?? string.Empty;
         if (string.IsNullOrWhiteSpace(raw))
         {
             return;
@@ -446,9 +636,9 @@ public sealed partial class RosterManagerWindow : Window
             addedCount++;
         }
 
-        AddStudentTextBox.Text = string.Empty;
-        Md3AddStudentTextBox.Text = string.Empty;
-        LgAddStudentTextBox.Text = string.Empty;
+        if (_winUiRealized) AddStudentTextBox.Text = string.Empty;
+        if (_md3Realized) Md3AddStudentTextBox.Text = string.Empty;
+        if (_lgRealized) LgAddStudentTextBox.Text = string.Empty;
         if (addedCount == 0)
         {
             return;
@@ -459,8 +649,10 @@ public sealed partial class RosterManagerWindow : Window
 
         if (lastAdded is not null && _visibleItems.Contains(lastAdded))
         {
-            ListView activeList = IsLiquidGlassStyle ? LgRosterListView : (IsMaterial3Style ? Md3RosterListView : RosterListView);
-            activeList.ScrollIntoView(lastAdded);
+            ListView? activeList = IsLiquidGlassStyle ? (_lgRealized ? LgRosterListView : null)
+                : (IsMaterial3Style ? (_md3Realized ? Md3RosterListView : null)
+                    : (_winUiRealized ? RosterListView : null));
+            activeList?.ScrollIntoView(lastAdded);
         }
     }
 
@@ -468,14 +660,8 @@ public sealed partial class RosterManagerWindow : Window
     {
         if (sender is FrameworkElement root && root.FindName("RowDeleteButton") is UIElement deleteBtn)
         {
-            if (UiMotion.IsEnabled)
-            {
-                UiMotion.AnimateOpacity(deleteBtn, 1.0, 120);
-            }
-            else
-            {
-                deleteBtn.Opacity = 1.0;
-            }
+            if (UiMotion.IsEnabled) UiMotion.AnimateOpacity(deleteBtn, 1.0, 120);
+            else deleteBtn.Opacity = 1.0;
         }
     }
 
@@ -483,14 +669,8 @@ public sealed partial class RosterManagerWindow : Window
     {
         if (sender is FrameworkElement root && root.FindName("RowDeleteButton") is UIElement deleteBtn)
         {
-            if (UiMotion.IsEnabled)
-            {
-                UiMotion.AnimateOpacity(deleteBtn, 0.0, 120);
-            }
-            else
-            {
-                deleteBtn.Opacity = 0.0;
-            }
+            if (UiMotion.IsEnabled) UiMotion.AnimateOpacity(deleteBtn, 0.0, 120);
+            else deleteBtn.Opacity = 0.0;
         }
     }
 
@@ -508,7 +688,7 @@ public sealed partial class RosterManagerWindow : Window
         _visibleItems.Remove(item);
         ReindexAllItems();
         UpdateStats(animate: true);
-        UpdateEmptyState(SearchBox.Text.Trim(), OnlyExcludedToggle.IsChecked == true);
+        UpdateEmptyState(_searchKeyword.Trim(), _onlyExcluded);
     }
 
     private void ReindexAllItems()
@@ -550,7 +730,7 @@ public sealed partial class RosterManagerWindow : Window
             e.AcceptedOperation = DataPackageOperation.Copy;
             e.DragUIOverride.Caption = "导入名单 (.txt)";
             e.DragUIOverride.IsGlyphVisible = true;
-            DropHintOverlay.Visibility = Visibility.Visible;
+            SetDropOverlayVisible(true);
         }
         else
         {
@@ -558,14 +738,11 @@ public sealed partial class RosterManagerWindow : Window
         }
     }
 
-    private void OnRootDragLeave(object sender, DragEventArgs e)
-    {
-        DropHintOverlay.Visibility = Visibility.Collapsed;
-    }
+    private void OnRootDragLeave(object sender, DragEventArgs e) => SetDropOverlayVisible(false);
 
     private async void OnRootDrop(object sender, DragEventArgs e)
     {
-        DropHintOverlay.Visibility = Visibility.Collapsed;
+        SetDropOverlayVisible(false);
         try
         {
             if (!e.DataView.Contains(StandardDataFormats.StorageItems))
@@ -592,6 +769,85 @@ public sealed partial class RosterManagerWindow : Window
         catch (Exception ex)
         {
             AppLogger.Error("RosterManagerWindow.Drop", "Failed to import dropped roster file.", ex);
+        }
+    }
+
+    private bool _dropOverlayBlockedClickThrough;
+
+    private void SetDropOverlayVisible(bool visible)
+    {
+        if (_isDropOverlayVisible == visible)
+        {
+            return;
+        }
+
+        _isDropOverlayVisible = visible;
+        if (visible)
+        {
+            ApplyDropOverlayStyle();
+            if (IsLiquidGlassStyle && !_dropOverlayBlockedClickThrough)
+            {
+                TransparentWindowHelper.PushClickThroughBlock(this);
+                _dropOverlayBlockedClickThrough = true;
+            }
+
+            DropHintOverlay.Visibility = Visibility.Visible;
+            if (UiMotion.IsEnabled)
+            {
+                UiMotion.AnimateScale(DropHintOverlay, from: 0.96, to: 1.0, durationMs: 150);
+                UiMotion.AnimateOpacity(DropHintOverlay, 0.96, 150, from: 0.0);
+            }
+            else
+            {
+                DropHintOverlay.Opacity = 0.96;
+            }
+        }
+        else
+        {
+            DropHintOverlay.Visibility = Visibility.Collapsed;
+            if (_dropOverlayBlockedClickThrough)
+            {
+                TransparentWindowHelper.PopClickThroughBlock(this);
+                _dropOverlayBlockedClickThrough = false;
+            }
+        }
+    }
+
+    private void ApplyDropOverlayStyle()
+    {
+        var app = (App)Application.Current;
+        bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
+
+        if (_activeStyle == AppUiStyle.Material3)
+        {
+            Md3ThemeBrushes brushes = app.CreateMd3Brushes(isDark);
+            DropHintOverlay.Margin = new Thickness(12);
+            DropHintOverlay.CornerRadius = new CornerRadius(24);
+            DropHintOverlay.Background = brushes.SurfaceHigh;
+            DropHintOverlay.BorderBrush = brushes.Primary;
+            DropHintIcon.Foreground = brushes.Primary;
+            DropHintText.Foreground = brushes.OnSurface;
+        }
+        else if (_activeStyle == AppUiStyle.LiquidGlass)
+        {
+            DropHintOverlay.Margin = new Thickness(22);
+            DropHintOverlay.CornerRadius = new CornerRadius(24);
+            DropHintOverlay.Background = new SolidColorBrush(
+                isDark ? Windows.UI.Color.FromArgb(228, 22, 26, 36) : Windows.UI.Color.FromArgb(236, 246, 250, 255));
+            DropHintOverlay.BorderBrush = new SolidColorBrush(
+                isDark ? Windows.UI.Color.FromArgb(215, 64, 156, 255) : Windows.UI.Color.FromArgb(215, 0, 122, 255));
+            DropHintIcon.Foreground = DropHintOverlay.BorderBrush;
+            DropHintText.Foreground = new SolidColorBrush(
+                isDark ? Windows.UI.Color.FromArgb(245, 248, 250, 255) : Windows.UI.Color.FromArgb(240, 18, 24, 38));
+        }
+        else
+        {
+            DropHintOverlay.Margin = new Thickness(12);
+            DropHintOverlay.CornerRadius = new CornerRadius(14);
+            DropHintOverlay.ClearValue(Border.BackgroundProperty);
+            DropHintOverlay.ClearValue(Border.BorderBrushProperty);
+            DropHintIcon.ClearValue(IconElement.ForegroundProperty);
+            DropHintText.ClearValue(TextBlock.ForegroundProperty);
         }
     }
 
@@ -624,15 +880,9 @@ public sealed partial class RosterManagerWindow : Window
 
         _importedNewRoster = true;
         _usedExcludeAll = false;
-        _suppressFilterSync = true;
-        SearchBox.Text = string.Empty;
-        Md3SearchBox.Text = string.Empty;
-        LgSearchBox.Text = string.Empty;
-        OnlyExcludedToggle.IsChecked = false;
-        Md3ChipAll.IsSelected = true;
-        Md3ChipExcluded.IsSelected = false;
-        LgFilterDock.SelectedIndex = 0;
-        _suppressFilterSync = false;
+        _searchKeyword = string.Empty;
+        _onlyExcluded = false;
+        SyncFilterControlsForStyle();
 
         ApplyFilter();
         UpdateStats(animate: true);
@@ -642,8 +892,8 @@ public sealed partial class RosterManagerWindow : Window
 
     private void ApplyFilter()
     {
-        string keyword = SearchBox.Text.Trim();
-        bool onlyExcluded = OnlyExcludedToggle.IsChecked == true;
+        string keyword = _searchKeyword.Trim();
+        bool onlyExcluded = _onlyExcluded;
 
         _visibleItems.Clear();
         foreach (RosterItemViewModel item in _allItems)
@@ -668,25 +918,9 @@ public sealed partial class RosterManagerWindow : Window
 
     private void UpdateEmptyState(string keyword, bool onlyExcluded)
     {
-        bool wasVisible = EmptyStatePanel.Visibility == Visibility.Visible;
         bool isEmpty = _visibleItems.Count == 0;
-        EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        Md3EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        LgEmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        if (!isEmpty)
-        {
-            UiMotion.StopAnimation(EmptyStatePanel, "Opacity");
-            EmptyStatePanel.Opacity = 0.0;
-            return;
-        }
-
         _emptyStateIsSearch = keyword.Length > 0;
-        Visibility clearVis = (keyword.Length > 0 || onlyExcluded)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        ClearFilterButton.Visibility = clearVis;
-        Md3ClearFilterBtn.Visibility = clearVis;
-        LgClearFilterBtn.Visibility = clearVis;
+        Visibility clearVis = (keyword.Length > 0 || onlyExcluded) ? Visibility.Visible : Visibility.Collapsed;
 
         string emptyText;
         if (onlyExcluded && keyword.Length == 0)
@@ -702,24 +936,61 @@ public sealed partial class RosterManagerWindow : Window
             emptyText = "名册为空";
         }
 
-        EmptyStateText.Text = emptyText;
-        Md3EmptyStateText.Text = emptyText;
-        LgEmptyStateText.Text = emptyText;
+        string iconGlyph = _emptyStateIsSearch ? "\uE721" : "\uE716";
 
-        UpdateEmptyIllustration();
-
-        if (!wasVisible)
+        if (_winUiRealized)
         {
-            UiMotion.AnimateOpacity(EmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+            bool wasVisible = EmptyStatePanel.Visibility == Visibility.Visible;
+            EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+            if (isEmpty)
+            {
+                ClearFilterButton.Visibility = clearVis;
+                EmptyStateText.Text = emptyText;
+                UpdateEmptyIllustrationIfVisible();
+                if (!wasVisible) UiMotion.AnimateOpacity(EmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+                else EmptyStatePanel.Opacity = 1.0;
+            }
+            else
+            {
+                UiMotion.StopAnimation(EmptyStatePanel, "Opacity");
+                EmptyStatePanel.Opacity = 0.0;
+            }
         }
-        else
+
+        if (_md3Realized)
         {
-            EmptyStatePanel.Opacity = 1.0;
+            bool wasVisible = Md3EmptyStatePanel.Visibility == Visibility.Visible;
+            Md3EmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+            if (isEmpty)
+            {
+                Md3ClearFilterBtn.Visibility = clearVis;
+                Md3EmptyIcon.Glyph = iconGlyph;
+                Md3EmptyStateText.Text = emptyText;
+                if (!wasVisible) UiMotion.AnimateOpacity(Md3EmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+            }
+        }
+
+        if (_lgRealized)
+        {
+            bool wasVisible = LgEmptyStatePanel.Visibility == Visibility.Visible;
+            LgEmptyStatePanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+            if (isEmpty)
+            {
+                LgClearFilterBtn.Visibility = clearVis;
+                LgEmptyIcon.Glyph = iconGlyph;
+                LgEmptyStateText.Text = emptyText;
+                if (!wasVisible) UiMotion.AnimateOpacity(LgEmptyStatePanel, 1.0, UiMotion.EmptyStateFadeDurationMs, from: 0.0);
+            }
         }
     }
 
-    private void UpdateEmptyIllustration()
+    private void UpdateEmptyIllustrationIfVisible()
     {
+        if (!_winUiRealized || EmptyStatePanel.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
         try
         {
             bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
@@ -746,26 +1017,36 @@ public sealed partial class RosterManagerWindow : Window
     {
         if (sender is FrameworkElement root && root.DataContext is RosterItemViewModel item)
         {
-            SyncMd3RowVisuals(root, item, animateSwitch: false);
+            SyncMd3RowVisuals(root, item, animate: false);
         }
     }
 
     private void OnMd3RosterContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (!args.InRecycleQueue &&
-            args.Item is RosterItemViewModel item &&
+        if (args.InRecycleQueue)
+        {
+            if (args.ItemContainer?.ContentTemplateRoot is FrameworkElement recycledRoot)
+            {
+                StopStyledRowAnimations(recycledRoot, "Md3RowIndexText", "Md3RowNameText", "Md3RowStrikeLine", "Md3RowExcludedPill");
+            }
+
+            return;
+        }
+
+        if (args.Item is RosterItemViewModel item &&
             args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
         {
-            SyncMd3RowVisuals(root, item, animateSwitch: false);
+            SyncMd3RowVisuals(root, item, animate: false);
         }
     }
 
-    private void SyncMd3RowVisuals(FrameworkElement root, RosterItemViewModel item, bool animateSwitch)
+    private void SyncMd3RowVisuals(FrameworkElement root, RosterItemViewModel item, bool animate)
     {
         if (_md3Brushes is not null)
         {
             if (root.FindName("Md3RowIndexText") is TextBlock idx) idx.Foreground = _md3Brushes.OnSurfaceVariant;
             if (root.FindName("Md3RowNameText") is TextBlock name) name.Foreground = _md3Brushes.OnSurface;
+            if (root.FindName("Md3RowStrikeLine") is Microsoft.UI.Xaml.Shapes.Rectangle strikeLine) strikeLine.Fill = _md3Brushes.Error;
             if (root.FindName("Md3RowExcludedPill") is Border pill &&
                 root.FindName("Md3RowExcludedText") is TextBlock pillText)
             {
@@ -773,6 +1054,15 @@ public sealed partial class RosterManagerWindow : Window
                 pillText.Foreground = _md3Brushes.OnErrorContainer;
             }
         }
+
+        ApplyStyledRowStrikeoutMotion(
+            root,
+            item.IsExcluded,
+            animate,
+            "Md3RowIndexText",
+            "Md3RowNameText",
+            "Md3RowStrikeLine",
+            "Md3RowExcludedPill");
 
         if (root.FindName("Md3RowSwitch") is Md3Switch sw)
         {
@@ -782,7 +1072,7 @@ public sealed partial class RosterManagerWindow : Window
                 sw.ApplyTheme(_md3Brushes);
             }
 
-            sw.SetIsOn(item.IsActive, animate: animateSwitch);
+            sw.SetIsOn(item.IsActive, animate: animate);
 
             if (!_wiredSwitches.TryGetValue(sw, out _))
             {
@@ -791,7 +1081,7 @@ public sealed partial class RosterManagerWindow : Window
                 {
                     if (sw.Tag is RosterItemViewModel boundItem)
                     {
-                        ApplyMd3ItemExcludedState(boundItem, !isOn);
+                        ApplyMd3ItemExcludedState(boundItem, !isOn, animateRow: true);
                     }
                 };
             }
@@ -825,20 +1115,13 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnMd3RosterItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not RosterItemViewModel item)
+        if (e.ClickedItem is RosterItemViewModel item)
         {
-            return;
-        }
-
-        ApplyMd3ItemExcludedState(item, !item.IsExcluded);
-        if (Md3RosterListView.ContainerFromItem(item) is ListViewItem container &&
-            container.ContentTemplateRoot is FrameworkElement root)
-        {
-            SyncMd3RowVisuals(root, item, animateSwitch: true);
+            ApplyMd3ItemExcludedState(item, !item.IsExcluded, animateRow: true);
         }
     }
 
-    private void ApplyMd3ItemExcludedState(RosterItemViewModel item, bool isExcluded)
+    private void ApplyMd3ItemExcludedState(RosterItemViewModel item, bool isExcluded, bool animateRow)
     {
         if (item.IsExcluded == isExcluded)
         {
@@ -846,11 +1129,18 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         item.IsExcluded = isExcluded;
+        if (_md3Realized &&
+            Md3RosterListView.ContainerFromItem(item) is ListViewItem container &&
+            container.ContentTemplateRoot is FrameworkElement root)
+        {
+            SyncMd3RowVisuals(root, item, animate: animateRow);
+        }
+
         UpdateStats(animate: true);
-        if (OnlyExcludedToggle.IsChecked == true && !item.IsExcluded)
+        if (_onlyExcluded && !item.IsExcluded)
         {
             _visibleItems.Remove(item);
-            UpdateEmptyState(SearchBox.Text.Trim(), onlyExcluded: true);
+            UpdateEmptyState(_searchKeyword.Trim(), onlyExcluded: true);
         }
     }
 
@@ -902,7 +1192,8 @@ public sealed partial class RosterManagerWindow : Window
         }
 
         item.IsExcluded = !item.IsExcluded;
-        if (RosterListView.ContainerFromItem(item) is ListViewItem container &&
+        if (_winUiRealized &&
+            RosterListView.ContainerFromItem(item) is ListViewItem container &&
             container.ContentTemplateRoot is FrameworkElement root)
         {
             ApplyRowVisualState(root, item.IsExcluded, animate: true);
@@ -910,10 +1201,10 @@ public sealed partial class RosterManagerWindow : Window
 
         UpdateStats(animate: true);
 
-        if (OnlyExcludedToggle.IsChecked == true && !item.IsExcluded)
+        if (_onlyExcluded && !item.IsExcluded)
         {
             _visibleItems.Remove(item);
-            UpdateEmptyState(SearchBox.Text.Trim(), onlyExcluded: true);
+            UpdateEmptyState(_searchKeyword.Trim(), onlyExcluded: true);
         }
     }
 
@@ -926,14 +1217,8 @@ public sealed partial class RosterManagerWindow : Window
 
         _usedExcludeAll = false;
         UpdateStats(animate: true);
-        if (OnlyExcludedToggle.IsChecked == true)
-        {
-            ApplyFilter();
-        }
-        else
-        {
-            AnimateAllRealizedRows();
-        }
+        if (_onlyExcluded) ApplyFilter();
+        else AnimateAllRealizedRows();
     }
 
     private void OnExcludeAllClick(object sender, RoutedEventArgs e)
@@ -945,14 +1230,8 @@ public sealed partial class RosterManagerWindow : Window
 
         _usedExcludeAll = true;
         UpdateStats(animate: true);
-        if (OnlyExcludedToggle.IsChecked == true)
-        {
-            ApplyFilter();
-        }
-        else
-        {
-            AnimateAllRealizedRows();
-        }
+        if (_onlyExcluded) ApplyFilter();
+        else AnimateAllRealizedRows();
     }
 
     private void AnimateAllRealizedRows()
@@ -960,22 +1239,23 @@ public sealed partial class RosterManagerWindow : Window
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
         foreach (RosterItemViewModel item in _visibleItems)
         {
-            if (RosterListView.ContainerFromItem(item) is ListViewItem container &&
+            if (_activeStyle == AppUiStyle.WinUI && _winUiRealized &&
+                RosterListView.ContainerFromItem(item) is ListViewItem container &&
                 container.ContentTemplateRoot is FrameworkElement root)
             {
                 ApplyRowVisualState(root, item.IsExcluded, animate: true);
             }
-
-            if (Md3RosterListView.ContainerFromItem(item) is ListViewItem md3Container &&
-                md3Container.ContentTemplateRoot is FrameworkElement md3Root)
+            else if (_activeStyle == AppUiStyle.Material3 && _md3Realized &&
+                     Md3RosterListView.ContainerFromItem(item) is ListViewItem md3Container &&
+                     md3Container.ContentTemplateRoot is FrameworkElement md3Root)
             {
-                SyncMd3RowVisuals(md3Root, item, animateSwitch: true);
+                SyncMd3RowVisuals(md3Root, item, animate: true);
             }
-
-            if (LgRosterListView.ContainerFromItem(item) is ListViewItem lgContainer &&
-                lgContainer.ContentTemplateRoot is FrameworkElement lgRoot)
+            else if (_activeStyle == AppUiStyle.LiquidGlass && _lgRealized &&
+                     LgRosterListView.ContainerFromItem(item) is ListViewItem lgContainer &&
+                     lgContainer.ContentTemplateRoot is FrameworkElement lgRoot)
             {
-                SyncLgRowVisuals(lgRoot, item, animateSwitch: true, isDark);
+                SyncLgRowVisuals(lgRoot, item, animate: true, isDark);
             }
         }
     }
@@ -983,26 +1263,37 @@ public sealed partial class RosterManagerWindow : Window
     private static void StopRowAnimations(FrameworkElement root)
     {
         if (root.FindName("ExcludedTintBorder") is UIElement tint) UiMotion.StopAnimation(tint, "Opacity");
-        if (root.FindName("RowIndexText") is UIElement idx) UiMotion.StopAnimation(idx, "Opacity");
-        if (root.FindName("RowNameText") is UIElement name) UiMotion.StopAnimation(name, "Opacity");
-        if (root.FindName("RowStrikeLine") is UIElement strike)
+        StopStyledRowAnimations(root, "RowIndexText", "RowNameText", "RowStrikeLine", "ExcludedPill");
+    }
+
+    private static void StopStyledRowAnimations(FrameworkElement root, string idxName, string nameName, string strikeName, string pillName)
+    {
+        if (root.FindName(idxName) is UIElement idx) UiMotion.StopAnimation(idx, "Opacity");
+        if (root.FindName(nameName) is UIElement name) UiMotion.StopAnimation(name, "Opacity");
+        if (root.FindName(strikeName) is UIElement strike)
         {
             UiMotion.StopAnimation(strike, "Opacity");
             UiMotion.StopAnimation(strike, "Transform.ScaleX");
         }
 
-        if (root.FindName("ExcludedPill") is UIElement pill)
+        if (root.FindName(pillName) is UIElement pill)
         {
             UiMotion.StopAnimation(pill, "Opacity");
             UiMotion.StopAnimation(pill, "Transform.TranslateX");
         }
     }
 
-    private static void ApplyRowVisualState(FrameworkElement root, bool isExcluded, bool animate)
+    private static void ApplyStyledRowStrikeoutMotion(
+        FrameworkElement root,
+        bool isExcluded,
+        bool animate,
+        string idxName,
+        string nameName,
+        string strikeName,
+        string pillName)
     {
-        double tintOpacity = isExcluded ? 1.0 : 0.0;
-        double textOpacity = isExcluded ? 0.55 : 1.0;
-        double strikeOpacity = isExcluded ? 1.0 : 0.0;
+        double textOpacity = isExcluded ? 0.52 : 1.0;
+        double strikeOpacity = isExcluded ? 0.92 : 0.0;
         double strikeScaleX = isExcluded ? 1.0 : 0.0;
         double pillOpacity = isExcluded ? 1.0 : 0.0;
         double pillTranslateX = isExcluded ? 0.0 : 6.0;
@@ -1010,25 +1301,19 @@ public sealed partial class RosterManagerWindow : Window
         bool runMotion = animate && UiMotion.IsEnabled;
         int dur = UiMotion.RowTransitionDurationMs;
 
-        if (root.FindName("ExcludedTintBorder") is UIElement tint)
-        {
-            if (runMotion) UiMotion.AnimateOpacity(tint, tintOpacity, dur);
-            else { UiMotion.StopAnimation(tint, "Opacity"); tint.Opacity = tintOpacity; }
-        }
-
-        if (root.FindName("RowIndexText") is UIElement idx)
+        if (root.FindName(idxName) is UIElement idx)
         {
             if (runMotion) UiMotion.AnimateOpacity(idx, textOpacity, dur);
             else { UiMotion.StopAnimation(idx, "Opacity"); idx.Opacity = textOpacity; }
         }
 
-        if (root.FindName("RowNameText") is UIElement name)
+        if (root.FindName(nameName) is UIElement name)
         {
             if (runMotion) UiMotion.AnimateOpacity(name, textOpacity, dur);
             else { UiMotion.StopAnimation(name, "Opacity"); name.Opacity = textOpacity; }
         }
 
-        if (root.FindName("RowStrikeLine") is UIElement strike)
+        if (root.FindName(strikeName) is UIElement strike)
         {
             CompositeTransform st = UiMotion.EnsureCompositeTransform(strike);
             if (runMotion)
@@ -1045,7 +1330,7 @@ public sealed partial class RosterManagerWindow : Window
             }
         }
 
-        if (root.FindName("ExcludedPill") is UIElement pill)
+        if (root.FindName(pillName) is UIElement pill)
         {
             CompositeTransform pt = UiMotion.EnsureCompositeTransform(pill);
             if (runMotion)
@@ -1063,42 +1348,90 @@ public sealed partial class RosterManagerWindow : Window
         }
     }
 
+    private static void ApplyRowVisualState(FrameworkElement root, bool isExcluded, bool animate)
+    {
+        double tintOpacity = isExcluded ? 1.0 : 0.0;
+        bool runMotion = animate && UiMotion.IsEnabled;
+        int dur = UiMotion.RowTransitionDurationMs;
+
+        if (root.FindName("ExcludedTintBorder") is UIElement tint)
+        {
+            if (runMotion) UiMotion.AnimateOpacity(tint, tintOpacity, dur);
+            else { UiMotion.StopAnimation(tint, "Opacity"); tint.Opacity = tintOpacity; }
+        }
+
+        ApplyStyledRowStrikeoutMotion(root, isExcluded, animate, "RowIndexText", "RowNameText", "RowStrikeLine", "ExcludedPill");
+    }
+
     private void UpdateStats(bool animate)
     {
         int total = _allItems.Count;
-        int excluded = _allItems.Count(item => item.IsExcluded);
+        int excluded = 0;
+        for (int i = 0; i < _allItems.Count; i++)
+        {
+            if (_allItems[i].IsExcluded) excluded++;
+        }
+
         int active = total - excluded;
 
-        if (animate)
+        if (_winUiRealized)
         {
-            TotalCountText.SetValue(total);
-            ActiveCountText.SetValue(active);
-            ExcludedCountText.SetValue(excluded);
+            if (animate)
+            {
+                TotalCountText.SetValue(total);
+                ActiveCountText.SetValue(active);
+                ExcludedCountText.SetValue(excluded);
+            }
+            else
+            {
+                TotalCountText.SnapToValue(total);
+                ActiveCountText.SnapToValue(active);
+                ExcludedCountText.SnapToValue(excluded);
+            }
+
+            RestoreAllButton.IsEnabled = excluded > 0;
+            ExcludeAllButton.IsEnabled = active > 0;
         }
-        else
+
+        if (_md3Realized)
         {
-            TotalCountText.SnapToValue(total);
-            ActiveCountText.SnapToValue(active);
-            ExcludedCountText.SnapToValue(excluded);
+            if (animate)
+            {
+                Md3TotalCountText.SetValue(total);
+                Md3ActiveCountText.SetValue(active);
+                Md3ExcludedCountText.SetValue(excluded);
+            }
+            else
+            {
+                Md3TotalCountText.SnapToValue(total);
+                Md3ActiveCountText.SnapToValue(active);
+                Md3ExcludedCountText.SnapToValue(excluded);
+            }
+
+            Md3RestoreAllBtn.IsEnabled = excluded > 0;
+            Md3ExcludeAllBtn.IsEnabled = active > 0;
         }
 
-        Md3TotalCountText.Text = total.ToString();
-        Md3ActiveCountText.Text = active.ToString();
-        Md3ExcludedCountText.Text = excluded.ToString();
+        if (_lgRealized)
+        {
+            if (animate)
+            {
+                LgTotalCountText.SetValue(total);
+                LgActiveCountText.SetValue(active);
+                LgExcludedCountText.SetValue(excluded);
+            }
+            else
+            {
+                LgTotalCountText.SnapToValue(total);
+                LgActiveCountText.SnapToValue(active);
+                LgExcludedCountText.SnapToValue(excluded);
+            }
 
-        LgTotalCountText.Text = total.ToString();
-        LgActiveCountText.Text = active.ToString();
-        LgExcludedCountText.Text = excluded.ToString();
-
-        RestoreAllButton.IsEnabled = excluded > 0;
-        ExcludeAllButton.IsEnabled = active > 0;
-        Md3RestoreAllBtn.IsEnabled = excluded > 0;
-        Md3ExcludeAllBtn.IsEnabled = active > 0;
-
-        LgRestoreAllBtn.Opacity = excluded > 0 ? 1.0 : 0.45;
-        LgRestoreAllBtn.IsHitTestVisible = excluded > 0;
-        LgExcludeAllBtn.Opacity = active > 0 ? 1.0 : 0.45;
-        LgExcludeAllBtn.IsHitTestVisible = active > 0;
+            LgRestoreAllBtn.Opacity = excluded > 0 ? 1.0 : 0.45;
+            LgRestoreAllBtn.IsHitTestVisible = excluded > 0;
+            LgExcludeAllBtn.Opacity = active > 0 ? 1.0 : 0.45;
+            LgExcludeAllBtn.IsHitTestVisible = active > 0;
+        }
     }
 
     private void OnOpenRosterFileLocationClick(object sender, RoutedEventArgs e)
@@ -1115,10 +1448,7 @@ public sealed partial class RosterManagerWindow : Window
 
             if (File.Exists(_rosterFilePath))
             {
-                var psi = new ProcessStartInfo(explorerPath)
-                {
-                    UseShellExecute = false
-                };
+                var psi = new ProcessStartInfo(explorerPath) { UseShellExecute = false };
                 psi.ArgumentList.Add($"/select,{_rosterFilePath}");
                 Process.Start(psi);
             }
@@ -1127,10 +1457,7 @@ public sealed partial class RosterManagerWindow : Window
                 string? dir = Path.GetDirectoryName(_rosterFilePath);
                 if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                 {
-                    var psi = new ProcessStartInfo(explorerPath)
-                    {
-                        UseShellExecute = false
-                    };
+                    var psi = new ProcessStartInfo(explorerPath) { UseShellExecute = false };
                     psi.ArgumentList.Add(dir);
                     Process.Start(psi);
                 }
@@ -1144,10 +1471,10 @@ public sealed partial class RosterManagerWindow : Window
 
     private void OnFindAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        Control target = IsLiquidGlassStyle
-            ? LgSearchBox
-            : (IsMaterial3Style ? Md3SearchBox : SearchBox);
-        target.Focus(FocusState.Programmatic);
+        Control? target = IsLiquidGlassStyle ? (_lgRealized ? LgSearchBox : null)
+            : (IsMaterial3Style ? (_md3Realized ? Md3SearchBox : null)
+                : (_winUiRealized ? SearchBox : null));
+        target?.Focus(FocusState.Programmatic);
         args.Handled = true;
     }
 
@@ -1173,17 +1500,38 @@ public sealed partial class RosterManagerWindow : Window
             .Select(item => new RosterEntry(item.Name, item.IsExcluded))
             .ToArray();
         Complete(result);
-        Close();
+        _ = CloseGracefullyAsync();
     }
 
     private void CancelAndClose()
     {
         Complete(null);
+        _ = CloseGracefullyAsync();
+    }
+
+    private async Task CloseGracefullyAsync()
+    {
+        if (_isClosingAnimated)
+        {
+            return;
+        }
+
+        _isClosingAnimated = true;
+        try
+        {
+            await WindowMotionHelper.PlayWindowExitAsync(RootGrid, _activeStyle);
+        }
+        catch
+        {
+        }
+
         Close();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        _boundsAnimator.Dispose();
+        TransparentWindowHelper.DisableDynamicGapClickThrough(this);
         CleanupLiquidGlassControls();
         var app = (App)Application.Current;
         app.ThemeChanged -= OnAppThemeChanged;
@@ -1198,7 +1546,7 @@ public sealed partial class RosterManagerWindow : Window
         }
         catch (Exception ex)
         {
-            Helpers.AppLogger.Warn("RosterManagerWindow", "Failed to reactivate owner window on close.", ex);
+            AppLogger.Warn("RosterManagerWindow", "Failed to reactivate owner window on close.", ex);
         }
     }
 
@@ -1218,22 +1566,16 @@ public sealed partial class RosterManagerWindow : Window
 
     internal void EnsureActiveChromeForCapture()
     {
-        AppTitleBar.Opacity = 1.0;
-        Md3TopTitle.Opacity = 1.0;
-        LgTopTitle.Opacity = 1.0;
+        if (_winUiRealized) AppTitleBar.Opacity = 1.0;
+        if (_md3Realized) Md3TopTitle.Opacity = 1.0;
+        if (_lgRealized) LgTopTitle.Opacity = 1.0;
     }
 
     internal void SetFilterForCapture(string keyword, bool onlyExcluded)
     {
-        _suppressFilterSync = true;
-        SearchBox.Text = keyword;
-        Md3SearchBox.Text = keyword;
-        LgSearchBox.Text = keyword;
-        OnlyExcludedToggle.IsChecked = onlyExcluded;
-        Md3ChipAll.IsSelected = !onlyExcluded;
-        Md3ChipExcluded.IsSelected = onlyExcluded;
-        LgFilterDock.SelectedIndex = onlyExcluded ? 1 : 0;
-        _suppressFilterSync = false;
+        _searchKeyword = keyword;
+        _onlyExcluded = onlyExcluded;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 #endif

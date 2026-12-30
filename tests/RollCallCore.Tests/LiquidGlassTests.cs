@@ -261,4 +261,139 @@ public class LiquidGlassTests
             Assert.True(Math.Abs(s.Value - 1.0) < 0.01, $"Spring ({spec.Stiffness}/{spec.Damping}) did not converge: {s.Value}");
         }
     }
+
+    [Fact]
+    public void DynamicIsland_CenteredPillGeometry_AndHitTesting()
+    {
+        double canvasW = LiquidGlassIslandLayout.CoreCompactWidth + LiquidGlassIslandLayout.DefaultShadowMargin * 2.0;
+        GlassRoundedRect pill = LiquidGlassIslandLayout.ComputeDockedDynamicIslandRect(canvasW, topOriginOffsetY: 24.0);
+
+        Assert.Equal(LiquidGlassIslandLayout.DynamicIslandWidth, pill.Width);
+        Assert.Equal(LiquidGlassIslandLayout.DynamicIslandHeight, pill.Height);
+        Assert.Equal(LiquidGlassIslandLayout.DynamicIslandRadius, pill.Radius);
+        Assert.Equal(24.0, pill.Y);
+        Assert.True(Math.Abs(pill.CenterX - canvasW * 0.5) <= 1.0);
+
+        // Center and near-edge inside hit slop must hit; surrounding transparent sky must click-through
+        Assert.True(LiquidGlassIslandLayout.HitTestDockedDynamicIsland(canvasW, pill.CenterX, pill.CenterY));
+        Assert.True(LiquidGlassIslandLayout.HitTestDockedDynamicIsland(canvasW, pill.X - 2.0, pill.CenterY));
+        Assert.False(LiquidGlassIslandLayout.HitTestDockedDynamicIsland(canvasW, 10.0, pill.CenterY));
+        Assert.False(LiquidGlassIslandLayout.HitTestDockedDynamicIsland(canvasW, pill.CenterX, pill.Bottom + 20.0));
+    }
+
+    [Fact]
+    public void MenuPhysics_KeyboardNavigation_SkipsSeparators_OpensAndPopsSubmenu()
+    {
+        var menu = new LiquidGlassMenuPhysics();
+        LiquidGlassMenuEntry[] rootItems = new[]
+        {
+            new LiquidGlassMenuEntry("item0", "名册管理"),
+            new LiquidGlassMenuEntry("sep", "", IsSeparator: true),
+            new LiquidGlassMenuEntry("style", "界面风格", HasSubmenu: true, SubmenuKey: "style"),
+            new LiquidGlassMenuEntry("close", "检查更新")
+        };
+        LiquidGlassMenuEntry[] subItems = new[]
+        {
+            new LiquidGlassMenuEntry("sub_winui", "Windows 11"),
+            new LiquidGlassMenuEntry("sub_lg", "Apple 液态玻璃", IsChecked: true)
+        };
+
+        menu.OpenRoot(rootItems, widthDip: 210.0, animate: false);
+
+        Assert.True(menu.MoveSelection(1));
+        Assert.Equal("item0", menu.GetSelectedEntry(out int cardIdx, out int rowIdx)?.Id);
+        Assert.Equal(0, cardIdx);
+        Assert.Equal(0, rowIdx);
+
+        // Next Down must skip separator (index 1) and land on "style" (index 2)
+        Assert.True(menu.MoveSelection(1));
+        Assert.Equal("style", menu.GetSelectedEntry(out _, out rowIdx)?.Id);
+        Assert.Equal(2, rowIdx);
+
+        // Right arrow opens submenu and selects first submenu entry
+        Assert.True(menu.TryOpenSelectedSubmenu(_ => subItems, widthDip: 178.0, animate: false));
+        Assert.Equal(2, menu.Depth);
+        Assert.Equal("sub_winui", menu.GetSelectedEntry(out cardIdx, out rowIdx)?.Id);
+        Assert.Equal(1, cardIdx);
+        Assert.Equal(0, rowIdx);
+
+        // Up wraps around inside submenu
+        Assert.True(menu.MoveSelection(-1));
+        Assert.Equal("sub_lg", menu.GetSelectedEntry(out _, out _)?.Id);
+
+        // Pop submenu restores selection on parent
+        menu.PopSubmenu(animate: false);
+        Assert.Equal(1, menu.Depth);
+        Assert.Equal("style", menu.GetSelectedEntry(out _, out _)?.Id);
+    }
+
+    [Fact]
+    public void Optics_ComputeMaxSamplerOffsetPx_StrictlyBoundsActualShiftPlusDispersion()
+    {
+        var hero = new GlassRoundedRect(24.0, 72.0, 420.0, 78.0, 39.0);
+        var droplet = LiquidGlassIslandLayout.ComputeSpotlightDropletRect(hero, dropletScale: 1.0);
+        LiquidGlassMaterialSpec[] specs = new[]
+        {
+            LiquidGlassMaterialSpec.CreateHeroPane(isDark: false, liveRefraction: true),
+            LiquidGlassMaterialSpec.CreateHeroPane(isDark: true, liveRefraction: true),
+            LiquidGlassMaterialSpec.CreateFloatingPill(isDark: false, liveRefraction: true),
+            LiquidGlassMaterialSpec.CreateMenuCard(isDark: false, liveRefraction: true),
+            LiquidGlassMaterialSpec.CreateSheetPanel(isDark: false, liveRefraction: true),
+            LiquidGlassMaterialSpec.CreateSpotlightDroplet(isDark: false)
+        };
+
+        foreach (double dpiScale in new[] { 1.0, 1.5, 2.0 })
+        {
+            foreach (LiquidGlassMaterialSpec spec in specs)
+            {
+                GlassRoundedRect rect = spec.Mode == LiquidGlassOpticsMode.RaisedTransparentLens ? droplet : hero;
+                double zoom = spec.Mode == LiquidGlassOpticsMode.RaisedTransparentLens
+                    ? LiquidGlassOptics.DropletTextMagnification
+                    : 1.0;
+                int maxOffsetPx = LiquidGlassOptics.ComputeMaxSamplerOffsetPx(rect, spec, dpiScale, zoom);
+
+                // Sample across bevel & corner points and confirm |shift| + 0.5*|disp| never exceeds maxOffsetPx
+                for (int ix = 0; ix <= 12; ix++)
+                {
+                    for (int iy = 0; iy <= 8; iy++)
+                    {
+                        double px = rect.X + rect.Width * (ix / 12.0);
+                        double py = rect.Y + rect.Height * (iy / 8.0);
+                        OpticalSampleResult sample = LiquidGlassOptics.Evaluate(rect, px, py, spec);
+                        double totalDipX = Math.Abs(sample.ShiftXDip) + 0.5 * Math.Abs(sample.DispersionXDip);
+                        double totalDipY = Math.Abs(sample.ShiftYDip) + 0.5 * Math.Abs(sample.DispersionYDip);
+                        double worstPx = Math.Max(totalDipX, totalDipY) * dpiScale;
+                        Assert.True(worstPx <= maxOffsetPx, $"Offset {worstPx:F2}px exceeded bound {maxOffsetPx}px");
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void SpotlightPhysics_FastForwardReveal_SnapsToWinnerAndSettlesQuickly()
+    {
+        var physics = new LiquidGlassSpotlightPhysics();
+        string[] roster = new[] { "苏玉婷", "陈思枚", "陈文俊", "张学诚" };
+        bool settled = false;
+        physics.RevealSettled += () => settled = true;
+
+        physics.StartRolling(roster);
+        for (int i = 0; i < 20; i++) physics.Step(1.0 / 60.0);
+
+        physics.BeginBraking("张学诚");
+        Assert.Equal(LiquidGlassSpotlightPhase.Braking, physics.Phase);
+
+        physics.FastForwardReveal(holdSeconds: 0.14);
+        Assert.Equal(LiquidGlassSpotlightPhase.Holding, physics.Phase);
+        Assert.Equal("张学诚", physics.GetCurrentCenterName());
+
+        // Zero-alloc Span API matches card count cleanly
+        var buffer = new SpotlightCardSample[5];
+        int count = physics.FillVisibleCards(buffer);
+        Assert.InRange(count, 1, 5);
+
+        for (int i = 0; i < 120 && !settled; i++) physics.Step(1.0 / 60.0);
+        Assert.True(settled);
+    }
 }

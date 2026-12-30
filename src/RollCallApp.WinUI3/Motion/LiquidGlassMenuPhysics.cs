@@ -232,6 +232,82 @@ public sealed class LiquidGlassMenuPhysics
         }
     }
 
+    public bool MoveSelection(int delta)
+    {
+        if (!IsOpen || _stack.Count == 0 || delta == 0)
+        {
+            return false;
+        }
+
+        LiquidGlassMenuCardState top = _stack[^1];
+        IReadOnlyList<LiquidGlassMenuEntry> items = top.Items;
+        int count = items.Count;
+        if (count == 0)
+        {
+            return false;
+        }
+
+        int step = delta > 0 ? 1 : -1;
+        int start = top.HoveredItemIndex;
+        if (start < 0 || start >= count)
+        {
+            start = step > 0 ? -1 : count;
+        }
+
+        for (int attempt = 0; attempt < count; attempt++)
+        {
+            int next = ((start + step * (attempt + 1)) % count + count) % count;
+            if (!items[next].IsSeparator)
+            {
+                top.HoveredItemIndex = next;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public LiquidGlassMenuEntry? GetSelectedEntry(out int cardIndex, out int rowIndex)
+    {
+        cardIndex = -1;
+        rowIndex = -1;
+        if (!IsOpen || _stack.Count == 0)
+        {
+            return null;
+        }
+
+        cardIndex = _stack.Count - 1;
+        LiquidGlassMenuCardState top = _stack[cardIndex];
+        rowIndex = top.HoveredItemIndex;
+        if (rowIndex >= 0 && rowIndex < top.Items.Count && !top.Items[rowIndex].IsSeparator)
+        {
+            return top.Items[rowIndex];
+        }
+
+        return null;
+    }
+
+    public bool TryOpenSelectedSubmenu(
+        Func<string, IReadOnlyList<LiquidGlassMenuEntry>> buildSubmenu,
+        double widthDip = 178.0,
+        bool animate = true)
+    {
+        LiquidGlassMenuEntry? selected = GetSelectedEntry(out _, out int rowIndex);
+        if (selected is null || !selected.HasSubmenu || string.IsNullOrEmpty(selected.SubmenuKey))
+        {
+            return false;
+        }
+
+        IReadOnlyList<LiquidGlassMenuEntry> subItems = buildSubmenu(selected.SubmenuKey);
+        PushSubmenu(selected.SubmenuKey, subItems, rowIndex, widthDip, animate);
+        if (_stack.Count > 1)
+        {
+            MoveSelection(1);
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Computes viewport-clamped rectangles, 0.95^d parent recession, 1.12x child unfold,
     /// and 90-degree chevron turn for every active card in the cascading menu stack.
@@ -247,7 +323,23 @@ public sealed class LiquidGlassMenuPhysics
             return Array.Empty<ComputedMenuCardLayout>();
         }
 
-        var layouts = new ComputedMenuCardLayout[_stack.Count];
+        var list = new List<ComputedMenuCardLayout>(_stack.Count);
+        ComputeCardLayouts(anchorButton, viewportWidth, viewportHeight, list, margin);
+        return list.ToArray();
+    }
+
+    public void ComputeCardLayouts(
+        GlassRoundedRect anchorButton,
+        double viewportWidth,
+        double viewportHeight,
+        List<ComputedMenuCardLayout> output,
+        double margin = 12.0)
+    {
+        output.Clear();
+        if (_stack.Count == 0)
+        {
+            return;
+        }
 
         // Root card drops directly below [⋮] right-aligned with the marble.
         // When a cascading submenu opens in a compact viewport, smoothly glide the receding
@@ -289,13 +381,13 @@ public sealed class LiquidGlassMenuPhysics
         double rootDim = Math.Min(0.24, rootDepth * 0.14);
         double rootChevronRad = Math.Min(1.0, rootDepth) * ChevronOpenRadians;
 
-        layouts[0] = new ComputedMenuCardLayout(
+        output.Add(new ComputedMenuCardLayout(
             root,
             new GlassRoundedRect(rootRectX, rootRectY, rootScaledW, rootScaledH, rootCorner),
             rootScale,
             Alpha: LiquidGlassSpring.Clamp01(rootOpen * 1.35),
             DimOverlayAlpha: rootDim,
-            ChevronTurnRad: rootChevronRad);
+            ChevronTurnRad: rootChevronRad));
 
         // Nested cascading submenu card(s): unfold horizontally (1.12x) to the left of root (or right if clamped)
         for (int i = 1; i < _stack.Count; i++)
@@ -310,7 +402,7 @@ public sealed class LiquidGlassMenuPhysics
             double w = Math.Round(card.BaseWidthDip * unfoldFactor);
             double h = card.ComputeHeightDip();
 
-            GlassRoundedRect parentRect = layouts[i - 1].Rect;
+            GlassRoundedRect parentRect = output[i - 1].Rect;
             double preferredLeftX = parentRect.X - w - cascadeGap;
             double preferredRightX = parentRect.Right + cascadeGap;
             double x = preferredLeftX >= margin
@@ -323,16 +415,14 @@ public sealed class LiquidGlassMenuPhysics
             double rectX = x + (w - scaledW) * 0.5;
             double rectY = y + (h - scaledH) * 0.5;
 
-            layouts[i] = new ComputedMenuCardLayout(
+            output.Add(new ComputedMenuCardLayout(
                 card,
                 new GlassRoundedRect(rectX, rectY, scaledW, scaledH, CardCornerRadiusDip),
                 scale,
                 Alpha: LiquidGlassSpring.Clamp01(open * 1.35),
                 DimOverlayAlpha: Math.Min(0.24, depth * 0.14),
-                ChevronTurnRad: Math.Min(1.0, depth) * ChevronOpenRadians);
+                ChevronTurnRad: Math.Min(1.0, depth) * ChevronOpenRadians));
         }
-
-        return layouts;
     }
 
     public static int HitTestRowIndex(ComputedMenuCardLayout cardLayout, double px, double py)

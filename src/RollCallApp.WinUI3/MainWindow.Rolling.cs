@@ -11,6 +11,8 @@ namespace RollCallApp.WinUI3;
 
 public sealed partial class MainWindow : Window
 {
+    private bool _winUiShowingStrikeCount;
+
     private void ApplyUiState(RollCallUiState state, bool syncDisplay)
     {
         if (syncDisplay)
@@ -18,16 +20,102 @@ public sealed partial class MainWindow : Window
             ShowStaticDisplay(state.DisplayName, isEmptyState: state.IsEmptyPool);
         }
 
-        UpdateActionButtonVisual(state.ActionButtonState);
-        TempExcludeButton.Content = state.TempExcludeButtonText;
-        TempExcludeButton.IsEnabled = state.CanTempExclude;
-        TempResetButton.IsEnabled = state.CanTempReset;
+        if (_winUiRealized)
+        {
+            UpdateActionButtonVisual(state.ActionButtonState);
+            UpdateWinUiTempExcludeButton(
+                state.TempExcludeButtonText,
+                animate: UiMotion.IsEnabled && !IsMaterial3Style && !IsLiquidGlassStyle);
+            TempExcludeButton.IsEnabled = state.CanTempExclude;
+            TempResetButton.IsEnabled = state.CanTempReset;
+        }
+
         SyncMd3UiState(state, syncDisplay);
         SyncLiquidGlassUiState(state, syncDisplay);
     }
 
+    private void UpdateWinUiTempExcludeButton(string label, bool animate)
+    {
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
+        string resolved = string.IsNullOrEmpty(label) ? "划掉" : label;
+        if (TryParseRemainingCountLabel(resolved, out int remaining))
+        {
+            bool wasShowingCount = _winUiShowingStrikeCount;
+            _winUiShowingStrikeCount = true;
+            TempExcludePlainText.Visibility = Visibility.Collapsed;
+            TempExcludeCountPanel.Visibility = Visibility.Visible;
+
+            if (!animate || !UiMotion.IsEnabled)
+            {
+                TempExcludeRollingCount.SnapToValue(remaining);
+            }
+            else if (!wasShowingCount)
+            {
+                TempExcludeRollingCount.SnapToValue(remaining + 1);
+                TempExcludeRollingCount.SetValue(remaining, animate: true);
+                UiMotion.AnimateOpacity(TempExcludeCountPanel, 1.0, 150, from: 0.35);
+            }
+            else
+            {
+                TempExcludeRollingCount.SetValue(remaining, animate: true);
+            }
+        }
+        else
+        {
+            _winUiShowingStrikeCount = false;
+            TempExcludePlainText.Text = resolved;
+            TempExcludeCountPanel.Visibility = Visibility.Collapsed;
+            TempExcludePlainText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static bool TryParseRemainingCountLabel(string text, out int count)
+    {
+        if (text.Length >= 4 &&
+            text.StartsWith("剩余", StringComparison.Ordinal) &&
+            text.EndsWith("人", StringComparison.Ordinal) &&
+            int.TryParse(text.AsSpan(2, text.Length - 3), out count) &&
+            count >= 0)
+        {
+            return true;
+        }
+
+        count = 0;
+        return false;
+    }
+
+    private void PlayWinUiPrimaryPressPulse()
+    {
+        if (!_winUiRealized || !UiMotion.IsEnabled || !ActionButton.IsEnabled)
+        {
+            return;
+        }
+
+        UiMotion.AnimateScale(
+            ActionButton,
+            from: 1.0,
+            to: 0.96,
+            durationMs: 75,
+            onCompleted: () =>
+            {
+                if (!_isClosed && _winUiRealized)
+                {
+                    UiMotion.AnimateScale(ActionButton, from: 0.96, to: 1.0, durationMs: 115);
+                }
+            });
+    }
+
     private void UpdateActionButtonVisual(SessionActionButtonState state)
     {
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
         switch (state)
         {
             case SessionActionButtonState.Rolling:
@@ -62,9 +150,14 @@ public sealed partial class MainWindow : Window
     {
         _session.SetStaticDisplayState(text);
         ShowMd3CompactDisplay(text, isEmptyState);
-        if (!_isLiquidGlassExpanded)
+        if (_lgRealized && !_isLiquidGlassExpanded)
         {
             LiquidGlassRootContainer.SetStaticDisplay(text, isEmptyState);
+        }
+
+        if (!_winUiRealized)
+        {
+            return;
         }
 
         DisplayNameText.Text = text;
@@ -104,15 +197,19 @@ public sealed partial class MainWindow : Window
             try { activeStrikeout.Cancel(); } catch (ObjectDisposedException) { }
         }
 
-        UiMotion.StopAnimation(ReelPresenter, "Opacity");
-        UiMotion.StopAnimation(DisplayNameText, "Opacity");
-        UiMotion.StopAnimation(TempStrikeLine, "Opacity");
-        UiMotion.StopAnimation(TempStrikeLine, "Transform.ScaleX");
+        if (_winUiRealized)
+        {
+            UiMotion.StopAnimation(ReelPresenter, "Opacity");
+            UiMotion.StopAnimation(DisplayNameText, "Opacity");
+            UiMotion.StopAnimation(TempStrikeLine, "Opacity");
+            UiMotion.StopAnimation(TempStrikeLine, "Transform.ScaleX");
 
-        ReelPresenter.Opacity = 1.0;
-        DisplayNameText.Opacity = 1.0;
-        TempStrikeLine.Opacity = 0.0;
-        UiMotion.EnsureCompositeTransform(TempStrikeLine).ScaleX = 0.0;
+            ReelPresenter.Opacity = 1.0;
+            DisplayNameText.Opacity = 1.0;
+            TempStrikeLine.Opacity = 0.0;
+            UiMotion.EnsureCompositeTransform(TempStrikeLine).ScaleX = 0.0;
+        }
+
         CancelMd3StrikeoutVisuals();
         CancelLiquidGlassStrikeoutVisuals();
     }
@@ -162,6 +259,13 @@ public sealed partial class MainWindow : Window
     private async Task RunTempStrikeoutAnimationAsync(string nextDisplay)
     {
         CancelTempStrikeoutAnimation();
+        if (!_winUiRealized)
+        {
+            _session.CommitTempStrikeoutDisplay(nextDisplay);
+            ApplyUiState(_session.ComputeUiState(), syncDisplay: true);
+            return;
+        }
+
         var cts = new CancellationTokenSource();
         _strikeoutCts = cts;
         CancellationToken ct = cts.Token;
@@ -242,7 +346,28 @@ public sealed partial class MainWindow : Window
         RollCallUiState ui = _session.ResetTemporaryExclusions();
         if (_session.ActiveNameCount > 0)
         {
-            ToolTipService.SetToolTip(NameCardBorder, null);
+            _lastEmptyCardTip = null;
+            if (_winUiRealized)
+            {
+                ToolTipService.SetToolTip(NameCardBorder, null);
+            }
+        }
+
+        if (IsLiquidGlassStyle && _lgRealized)
+        {
+            LiquidGlassRootContainer.PlayResetSpin();
+        }
+        else if (!IsMaterial3Style && _winUiRealized && UiMotion.IsEnabled)
+        {
+            CompositeTransform resetTransform = UiMotion.EnsureCompositeTransform(TempResetIcon);
+            UiMotion.AnimateTransformProperty(
+                TempResetIcon,
+                resetTransform,
+                "Rotation",
+                360.0,
+                380,
+                from: 0.0,
+                onCompleted: () => resetTransform.Rotation = 0.0);
         }
 
         ApplyUiState(ui, syncDisplay: _session.ActiveNameCount > 0);
@@ -285,12 +410,37 @@ public sealed partial class MainWindow : Window
 
     private void OnRootGridKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Route full keyboard navigation (Up/Down/Left/Right/Enter/Space/Esc) to Liquid Glass cascading menu first.
+        if (IsLiquidGlassStyle && _lgRealized && LiquidGlassRootContainer.HandleKeyDown(e.Key))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == VirtualKey.Space && e.OriginalSource is not Button)
         {
-            bool canSpaceAct = !_session.IsDeveloperAnimating &&
-                               (!_session.IsRevealing || (IsMaterial3Style && Md3DialPresenter.Phase == DualRingDialPhase.Locking));
+            bool canFastForward = _session.CanFastForwardReveal &&
+                                  ((IsMaterial3Style && _md3DialRealized && Md3DialPresenter.Phase == DualRingDialPhase.Locking) ||
+                                   (IsLiquidGlassStyle && _lgRealized &&
+                                    LiquidGlassRootContainer.SpotlightPhase is LiquidGlassSpotlightPhase.Braking or LiquidGlassSpotlightPhase.Holding) ||
+                                   (!IsMaterial3Style && !IsLiquidGlassStyle && _winUiRealized && ReelPresenter.IsBusy));
+
+            bool canSpaceAct = !_session.IsDeveloperAnimating && (!_session.IsRevealing || canFastForward);
             if (canSpaceAct)
             {
+                if (IsMaterial3Style && _md3Realized)
+                {
+                    Md3ActionRow.PlayPrimaryPressPulse();
+                }
+                else if (IsLiquidGlassStyle && _lgRealized)
+                {
+                    LiquidGlassRootContainer.TriggerPrimaryPressPulse();
+                }
+                else if (_winUiRealized)
+                {
+                    PlayWinUiPrimaryPressPulse();
+                }
+
                 ToggleRolling();
             }
 
@@ -312,7 +462,21 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (!_winUiRealized)
+        {
+            return;
+        }
+
         CancelTempStrikeoutAnimation();
+
+        // Support Space fast-forward reveal on WinUI slot reels too.
+        if (_session.CanFastForwardReveal && ReelPresenter.IsBusy)
+        {
+            string winner = _session.CurrentDisplayName;
+            ReelPresenter.ForceCompleteTo(winner);
+            ApplyUiState(_session.CompleteReveal(), syncDisplay: false);
+            return;
+        }
 
         bool canUseReelsForWinner(string winner) =>
             ShouldUseReelAnimation && ReelPresenter.IsRolling && ReelPresenter.CanDisplayAsReels(winner);
@@ -385,12 +549,13 @@ public sealed partial class MainWindow : Window
         CancelTempStrikeoutAnimation();
         StopDeveloperHoldTimer();
 
-        bool dialActive = _isMd3DialExpanded || Md3DialPresenter.Phase != DualRingDialPhase.Compact;
-        bool liquidActive = _isLiquidGlassExpanded || LiquidGlassRootContainer.SpotlightPhase != LiquidGlassSpotlightPhase.Idle;
-        bool presenterBusy = ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy || dialActive || liquidActive;
+        bool dialActive = _isMd3DialExpanded || (_md3DialRealized && Md3DialPresenter.Phase != DualRingDialPhase.Compact);
+        bool liquidActive = _isLiquidGlassExpanded || (_lgRealized && LiquidGlassRootContainer.SpotlightPhase != LiquidGlassSpotlightPhase.Idle);
+        bool winUiBusy = _winUiRealized && (ReelPresenter.IsDeveloperChoreographyActive || ReelPresenter.IsBusy);
+        bool presenterBusy = winUiBusy || dialActive || liquidActive;
         (bool hadDev, bool abortedSpin, bool wasRevealing, RollCallUiState ui) = _session.CancelActiveDrawAndSettle(presenterBusy);
 
-        if (hadDev || abortedSpin)
+        if ((hadDev || abortedSpin) && _winUiRealized)
         {
             ReelPresenter.ForceCompleteTo(string.Empty);
         }
@@ -410,7 +575,7 @@ public sealed partial class MainWindow : Window
 
     private void OnNameCardTapped(object sender, TappedRoutedEventArgs e)
     {
-        if (_isClosed || _isSecondaryWindowOpen)
+        if (_isClosed || _isSecondaryWindowOpen || !_winUiRealized)
         {
             return;
         }
@@ -429,7 +594,7 @@ public sealed partial class MainWindow : Window
 
     private void StartDeveloperEasterEgg()
     {
-        if (_isClosed)
+        if (_isClosed || !_winUiRealized)
         {
             return;
         }
@@ -457,7 +622,7 @@ public sealed partial class MainWindow : Window
 
     private void OnDeveloperChoreographyCompleted(object? sender, EventArgs e)
     {
-        if (_isClosed)
+        if (_isClosed || !_winUiRealized)
         {
             return;
         }
@@ -511,7 +676,7 @@ public sealed partial class MainWindow : Window
         }
 
         (bool isEmpty, string targetText) = _session.BeginDeveloperRollBack();
-        if (ShouldUseReelAnimation && ReelPresenter.IsDeveloperShowing)
+        if (_winUiRealized && ShouldUseReelAnimation && ReelPresenter.IsDeveloperShowing)
         {
             _session.SetDeveloperAnimating(true);
             ApplyUiState(_session.ComputeUiState(), syncDisplay: false);
@@ -526,7 +691,7 @@ public sealed partial class MainWindow : Window
 
     private void OnDeveloperRollBackCompleted(object? sender, bool returnToEmpty)
     {
-        if (_isClosed)
+        if (_isClosed || !_winUiRealized)
         {
             return;
         }

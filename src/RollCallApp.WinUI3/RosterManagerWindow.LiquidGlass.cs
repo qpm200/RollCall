@@ -16,12 +16,20 @@ public sealed partial class RosterManagerWindow : Window
     private readonly ConditionalWeakTable<IosLiquidSwitch, object> _wiredLgSwitches = new();
     private readonly ConditionalWeakTable<IosGlassPillButton, object> _wiredLgDeleteButtons = new();
 
+    private SolidColorBrush? _lgPrimaryInk;
+    private SolidColorBrush? _lgSecondaryInk;
+    private SolidColorBrush? _lgAccentInk;
+    private SolidColorBrush? _lgRedInk;
+    private SolidColorBrush? _lgCardBorder;
+    private SolidColorBrush? _lgExcludedBg;
+    private bool _lgBrushesDark;
+
     private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
 
     private void InitializeLiquidGlassControls()
     {
-        TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar);
         LgSheetBackdrop.AttachWindow(this);
+        TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());
 
         LgImportBtn.Click += (_, _) => OnImportRosterClick(LgImportBtn, new RoutedEventArgs());
         LgOpenFolderBtn.Click += (_, _) => OnOpenRosterFileLocationClick(LgOpenFolderBtn, new RoutedEventArgs());
@@ -31,6 +39,8 @@ public sealed partial class RosterManagerWindow : Window
         LgRestoreAllBtn.Click += (_, _) => OnRestoreAllClick(LgRestoreAllBtn, new RoutedEventArgs());
         LgExcludeAllBtn.Click += (_, _) => OnExcludeAllClick(LgExcludeAllBtn, new RoutedEventArgs());
         LgClearFilterBtn.Click += (_, _) => OnClearFilterClick(LgClearFilterBtn, new RoutedEventArgs());
+        LgSearchClearBtn.Click += (_, _) => ClearSearchKeyword();
+        LgNoticeDismissBtn.Click += (_, _) => DismissNotice();
 
         LgFilterDock.SetTabs("全部名单", "已划掉");
         LgFilterDock.SelectedIndexChanged += (_, idx) =>
@@ -44,20 +54,47 @@ public sealed partial class RosterManagerWindow : Window
 
     private void CleanupLiquidGlassControls()
     {
+        if (!_lgRealized)
+        {
+            return;
+        }
+
         LgFilterDock.Cleanup();
+        LgSheetBackdrop.SetActive(false);
         LgSheetBackdrop.Cleanup();
     }
 
     private void OnLiquidGlassRefractionChanged(bool _)
     {
-        if (!_resultSet)
+        if (!_resultSet && IsLiquidGlassStyle)
         {
             ApplyLiquidGlassBrushes();
         }
     }
 
+    private void EnsureLgBrushes(bool isDark)
+    {
+        if (_lgPrimaryInk is not null && _lgBrushesDark == isDark)
+        {
+            return;
+        }
+
+        _lgBrushesDark = isDark;
+        _lgPrimaryInk = new SolidColorBrush(isDark ? Color.FromArgb(245, 250, 252, 255) : Color.FromArgb(236, 18, 24, 38));
+        _lgSecondaryInk = new SolidColorBrush(isDark ? Color.FromArgb(182, 212, 222, 240) : Color.FromArgb(172, 46, 56, 76));
+        _lgAccentInk = new SolidColorBrush(isDark ? Color.FromArgb(255, 64, 156, 255) : Color.FromArgb(255, 0, 118, 255));
+        _lgRedInk = new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 92, 84) : Color.FromArgb(255, 226, 48, 38));
+        _lgCardBorder = new SolidColorBrush(isDark ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(46, 20, 30, 50));
+        _lgExcludedBg = new SolidColorBrush(isDark ? Color.FromArgb(72, 255, 69, 58) : Color.FromArgb(34, 255, 59, 48));
+    }
+
     private void ApplyLiquidGlassBrushes()
     {
+        if (!_lgRealized)
+        {
+            return;
+        }
+
         var app = (App)Application.Current;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, app.CurrentTheme);
         if (IsLiquidGlassStyle)
@@ -67,79 +104,85 @@ public sealed partial class RosterManagerWindow : Window
 
         LgSheetBackdrop.ApplyTheme(isDark, app.CurrentLiquidGlassDesktopRefraction);
         LgFilterDock.ApplyTheme(isDark);
+        EnsureLgBrushes(isDark);
 
-        var primaryInk = new SolidColorBrush(isDark ? Color.FromArgb(245, 250, 252, 255) : Color.FromArgb(236, 18, 24, 38));
-        var secondaryInk = new SolidColorBrush(isDark ? Color.FromArgb(182, 212, 222, 240) : Color.FromArgb(172, 46, 56, 76));
-        var accentInk = new SolidColorBrush(isDark ? Color.FromArgb(255, 64, 156, 255) : Color.FromArgb(255, 0, 118, 255));
-        var redInk = new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 92, 84) : Color.FromArgb(255, 226, 48, 38));
         var cardBg = new SolidColorBrush(isDark ? Color.FromArgb(62, 22, 26, 42) : Color.FromArgb(148, 255, 255, 255));
         var inputBg = new SolidColorBrush(isDark ? Color.FromArgb(72, 16, 20, 34) : Color.FromArgb(164, 255, 255, 255));
-        var cardBorder = new SolidColorBrush(isDark ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(46, 20, 30, 50));
 
-        LgTopTitle.Foreground = primaryInk;
-        LgSubtitleText.Foreground = secondaryInk;
+        LgTopTitle.Foreground = _lgPrimaryInk;
+        LgSubtitleText.Foreground = _lgSecondaryInk;
 
         LgImportBtn.ApplyTheme(isDark);
-        LgImportIcon.Foreground = secondaryInk;
+        LgImportIcon.Foreground = _lgSecondaryInk;
         LgOpenFolderBtn.ApplyTheme(isDark);
-        LgOpenFolderIcon.Foreground = secondaryInk;
+        LgOpenFolderIcon.Foreground = _lgSecondaryInk;
         LgCloseBtn.ApplyTheme(isDark);
-        LgCloseIcon.Foreground = secondaryInk;
+        LgCloseIcon.Foreground = _lgSecondaryInk;
 
-        if (LgNoticeBanner.Visibility == Visibility.Visible)
-        {
-            bool isWarn = NoticeInfoBar.Severity == InfoBarSeverity.Warning;
-            LgNoticeBanner.Background = new SolidColorBrush(isWarn
-                ? (isDark ? Color.FromArgb(78, 255, 69, 58) : Color.FromArgb(38, 255, 59, 48))
-                : (isDark ? Color.FromArgb(72, 10, 132, 255) : Color.FromArgb(38, 0, 122, 255)));
-            LgNoticeText.Foreground = isWarn ? redInk : accentInk;
-        }
+        bool isWarn = _noticeSeverity == InfoBarSeverity.Warning;
+        LgNoticeBanner.Background = new SolidColorBrush(isWarn
+            ? (isDark ? Color.FromArgb(78, 255, 69, 58) : Color.FromArgb(38, 255, 59, 48))
+            : (isDark ? Color.FromArgb(72, 10, 132, 255) : Color.FromArgb(38, 0, 122, 255)));
+        SolidColorBrush noticeFg = isWarn ? _lgRedInk! : _lgAccentInk!;
+        LgNoticeIcon.Foreground = noticeFg;
+        LgNoticeText.Foreground = noticeFg;
+        LgNoticeDismissBtn.ApplyTheme(isDark);
+        LgNoticeDismissIcon.Foreground = noticeFg;
 
         LgKpiCard0.Background = cardBg;
-        LgKpiCard0.BorderBrush = cardBorder;
-        LgKpiLabel0.Foreground = secondaryInk;
-        LgTotalCountText.Foreground = primaryInk;
+        LgKpiCard0.BorderBrush = _lgCardBorder;
+        LgKpiLabel0.Foreground = _lgSecondaryInk;
+        LgTotalCountText.Foreground = _lgPrimaryInk;
 
         LgKpiCard1.Background = new SolidColorBrush(isDark ? Color.FromArgb(72, 10, 132, 255) : Color.FromArgb(42, 0, 122, 255));
-        LgKpiCard1.BorderBrush = cardBorder;
-        LgKpiLabel1.Foreground = accentInk;
-        LgActiveCountText.Foreground = accentInk;
+        LgKpiCard1.BorderBrush = _lgCardBorder;
+        LgKpiLabel1.Foreground = _lgAccentInk;
+        LgActiveCountText.Foreground = _lgAccentInk;
 
         LgKpiCard2.Background = cardBg;
-        LgKpiCard2.BorderBrush = cardBorder;
-        LgKpiLabel2.Foreground = secondaryInk;
-        LgExcludedCountText.Foreground = redInk;
+        LgKpiCard2.BorderBrush = _lgCardBorder;
+        LgKpiLabel2.Foreground = _lgSecondaryInk;
+        LgExcludedCountText.Foreground = _lgRedInk;
 
         LgSearchHost.Background = inputBg;
-        LgSearchHost.BorderBrush = LgSearchBox.FocusState != FocusState.Unfocused ? accentInk : cardBorder;
-        LgSearchIcon.Foreground = secondaryInk;
-        LgSearchBox.Foreground = primaryInk;
+        LgSearchHost.BorderBrush = LgSearchBox.FocusState != FocusState.Unfocused ? _lgAccentInk : _lgCardBorder;
+        LgSearchIcon.Foreground = _lgSecondaryInk;
+        LgSearchBox.Foreground = _lgPrimaryInk;
+        LgSearchBox.PlaceholderForeground = _lgSecondaryInk;
+        LgSearchBox.SelectionHighlightColor = _lgAccentInk;
+        LgSearchClearBtn.ApplyTheme(isDark);
+        LgSearchClearIcon.Foreground = _lgSecondaryInk;
 
         LgListCard.Background = cardBg;
-        LgListCard.BorderBrush = cardBorder;
+        LgListCard.BorderBrush = _lgCardBorder;
         LgAddBar.Background = inputBg;
-        LgAddBar.BorderBrush = LgAddStudentTextBox.FocusState != FocusState.Unfocused ? accentInk : cardBorder;
-        LgAddStudentTextBox.Foreground = primaryInk;
+        LgAddBar.BorderBrush = LgAddStudentTextBox.FocusState != FocusState.Unfocused ? _lgAccentInk : _lgCardBorder;
+        LgAddStudentTextBox.Foreground = _lgPrimaryInk;
+        LgAddStudentTextBox.PlaceholderForeground = _lgSecondaryInk;
+        LgAddStudentTextBox.SelectionHighlightColor = _lgAccentInk;
         LgAddStudentBtn.ApplyTheme(isDark);
-        LgAddStudentText.Foreground = accentInk;
+        LgAddStudentText.Foreground = _lgAccentInk;
 
-        LgEmptyStateText.Foreground = secondaryInk;
+        LgEmptyBadge.Background = cardBg;
+        LgEmptyBadge.BorderBrush = _lgCardBorder;
+        LgEmptyIcon.Foreground = _lgAccentInk;
+        LgEmptyStateText.Foreground = _lgSecondaryInk;
         LgClearFilterBtn.ApplyTheme(isDark);
-        LgClearFilterText.Foreground = accentInk;
+        LgClearFilterText.Foreground = _lgAccentInk;
 
         LgRestoreAllBtn.ApplyTheme(isDark);
-        LgRestoreAllText.Foreground = primaryInk;
+        LgRestoreAllText.Foreground = _lgPrimaryInk;
         LgExcludeAllBtn.ApplyTheme(isDark);
-        LgExcludeAllText.Foreground = redInk;
+        LgExcludeAllText.Foreground = _lgRedInk;
         LgSaveBtn.ApplyTheme(isDark);
-        LgSaveText.Foreground = accentInk;
+        LgSaveText.Foreground = _lgAccentInk;
 
         foreach (RosterItemViewModel item in _visibleItems)
         {
             if (LgRosterListView.ContainerFromItem(item) is ListViewItem container &&
                 container.ContentTemplateRoot is FrameworkElement root)
             {
-                SyncLgRowVisuals(root, item, animateSwitch: false, isDark);
+                SyncLgRowVisuals(root, item, animate: false, isDark);
             }
         }
     }
@@ -147,46 +190,67 @@ public sealed partial class RosterManagerWindow : Window
     private void OnLgSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressFilterSync) return;
-        _suppressFilterSync = true;
-        SearchBox.Text = LgSearchBox.Text;
-        Md3SearchBox.Text = LgSearchBox.Text;
-        _suppressFilterSync = false;
+        _searchKeyword = LgSearchBox.Text ?? string.Empty;
+        SyncFilterControlsForStyle();
         ApplyFilter();
     }
 
-    private void OnLgSearchGotFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
-    private void OnLgSearchLostFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
-    private void OnLgAddGotFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
-    private void OnLgAddLostFocus(object sender, RoutedEventArgs e) => ApplyLiquidGlassBrushes();
+    // Zero-cost focus ring updates (only touch the single border brush — no full-window repaint or BitBlt!)
+    private void OnLgSearchGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (_lgRealized && _lgAccentInk is not null) LgSearchHost.BorderBrush = _lgAccentInk;
+    }
+
+    private void OnLgSearchLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_lgRealized && _lgCardBorder is not null) LgSearchHost.BorderBrush = _lgCardBorder;
+    }
+
+    private void OnLgAddGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (_lgRealized && _lgAccentInk is not null) LgAddBar.BorderBrush = _lgAccentInk;
+    }
+
+    private void OnLgAddLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_lgRealized && _lgCardBorder is not null) LgAddBar.BorderBrush = _lgCardBorder;
+    }
 
     private void OnLgRosterRowLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement root && root.DataContext is RosterItemViewModel item)
         {
             bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
-            SyncLgRowVisuals(root, item, animateSwitch: false, isDark);
+            SyncLgRowVisuals(root, item, animate: false, isDark);
         }
     }
 
     private void OnLgRosterContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (!args.InRecycleQueue &&
-            args.Item is RosterItemViewModel item &&
+        if (args.InRecycleQueue)
+        {
+            if (args.ItemContainer?.ContentTemplateRoot is FrameworkElement recycledRoot)
+            {
+                StopStyledRowAnimations(recycledRoot, "LgRowIndexText", "LgRowNameText", "LgRowStrikeLine", "LgRowExcludedBadge");
+            }
+
+            return;
+        }
+
+        if (args.Item is RosterItemViewModel item &&
             args.ItemContainer?.ContentTemplateRoot is FrameworkElement root)
         {
             bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
-            SyncLgRowVisuals(root, item, animateSwitch: false, isDark);
+            SyncLgRowVisuals(root, item, animate: false, isDark);
         }
     }
 
     private void OnLgRosterItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not RosterItemViewModel item)
+        if (e.ClickedItem is RosterItemViewModel item)
         {
-            return;
+            ToggleLgItemExcluded(item, !item.IsExcluded);
         }
-
-        ToggleLgItemExcluded(item, !item.IsExcluded);
     }
 
     private void ToggleLgItemExcluded(RosterItemViewModel item, bool excluded)
@@ -198,49 +262,46 @@ public sealed partial class RosterManagerWindow : Window
 
         item.IsExcluded = excluded;
         bool isDark = WindowHelper.IsDarkTheme(RootGrid, ((App)Application.Current).CurrentTheme);
-        if (LgRosterListView.ContainerFromItem(item) is ListViewItem container &&
+        if (_lgRealized &&
+            LgRosterListView.ContainerFromItem(item) is ListViewItem container &&
             container.ContentTemplateRoot is FrameworkElement root)
         {
-            SyncLgRowVisuals(root, item, animateSwitch: true, isDark);
+            SyncLgRowVisuals(root, item, animate: true, isDark);
         }
 
         UpdateStats(animate: true);
-        if (OnlyExcludedToggle.IsChecked == true && !item.IsExcluded)
+        if (_onlyExcluded && !item.IsExcluded)
         {
             _visibleItems.Remove(item);
-            UpdateEmptyState(SearchBox.Text.Trim(), onlyExcluded: true);
+            UpdateEmptyState(_searchKeyword.Trim(), onlyExcluded: true);
         }
     }
 
-    private void SyncLgRowVisuals(FrameworkElement root, RosterItemViewModel item, bool animateSwitch, bool isDark)
+    private void SyncLgRowVisuals(FrameworkElement root, RosterItemViewModel item, bool animate, bool isDark)
     {
-        var primaryInk = new SolidColorBrush(isDark ? Color.FromArgb(245, 250, 252, 255) : Color.FromArgb(236, 18, 24, 38));
-        var secondaryInk = new SolidColorBrush(isDark ? Color.FromArgb(172, 206, 216, 236) : Color.FromArgb(164, 52, 62, 82));
-        var redInk = new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 92, 84) : Color.FromArgb(255, 226, 48, 38));
+        EnsureLgBrushes(isDark);
 
-        double textOpacity = item.IsExcluded ? 0.50 : 1.0;
-
-        if (root.FindName("LgRowIndexText") is TextBlock idxText)
-        {
-            idxText.Foreground = secondaryInk;
-            idxText.Opacity = textOpacity;
-        }
-
-        if (root.FindName("LgRowNameText") is TextBlock nameText)
-        {
-            nameText.Foreground = primaryInk;
-            nameText.Opacity = textOpacity;
-        }
+        if (root.FindName("LgRowIndexText") is TextBlock idxText) idxText.Foreground = _lgSecondaryInk;
+        if (root.FindName("LgRowNameText") is TextBlock nameText) nameText.Foreground = _lgPrimaryInk;
+        if (root.FindName("LgRowStrikeLine") is Microsoft.UI.Xaml.Shapes.Rectangle strikeLine) strikeLine.Fill = _lgRedInk;
 
         if (root.FindName("LgRowExcludedBadge") is Border badge)
         {
-            badge.Visibility = item.IsExcluded ? Visibility.Visible : Visibility.Collapsed;
-            badge.Background = new SolidColorBrush(isDark ? Color.FromArgb(72, 255, 69, 58) : Color.FromArgb(34, 255, 59, 48));
+            badge.Background = _lgExcludedBg;
             if (root.FindName("LgRowExcludedText") is TextBlock badgeText)
             {
-                badgeText.Foreground = redInk;
+                badgeText.Foreground = _lgRedInk;
             }
         }
+
+        ApplyStyledRowStrikeoutMotion(
+            root,
+            item.IsExcluded,
+            animate,
+            "LgRowIndexText",
+            "LgRowNameText",
+            "LgRowStrikeLine",
+            "LgRowExcludedBadge");
 
         if (root.FindName("LgRowSwitch") is IosLiquidSwitch sw)
         {
@@ -258,14 +319,8 @@ public sealed partial class RosterManagerWindow : Window
             }
 
             sw.ApplyTheme(isDark);
-            if (animateSwitch)
-            {
-                sw.IsOn = !item.IsExcluded;
-            }
-            else
-            {
-                sw.SetCheckedImmediate(!item.IsExcluded);
-            }
+            if (animate) sw.IsOn = !item.IsExcluded;
+            else sw.SetCheckedImmediate(!item.IsExcluded);
         }
 
         if (root.FindName("LgRowDeleteBtn") is IosGlassPillButton delBtn)
@@ -286,7 +341,7 @@ public sealed partial class RosterManagerWindow : Window
             delBtn.ApplyTheme(isDark);
             if (root.FindName("LgRowDeleteIcon") is FontIcon delIcon)
             {
-                delIcon.Foreground = secondaryInk;
+                delIcon.Foreground = _lgSecondaryInk;
             }
         }
     }
@@ -294,8 +349,12 @@ public sealed partial class RosterManagerWindow : Window
 #if INCLUDE_CI_TOOLS
     internal void SetLiquidGlassPreviewWallpaper(bool enabled)
     {
-        LgSheetBackdrop.SetPreviewWallpaper(enabled);
-        ApplyLiquidGlassBrushes();
+        if (_lgRealized)
+        {
+            LgSheetBackdrop.SetActive(true);
+            LgSheetBackdrop.SetPreviewWallpaper(enabled);
+            ApplyLiquidGlassBrushes();
+        }
     }
 #endif
 }

@@ -32,8 +32,11 @@ public sealed class Md3WavyTrack : UserControl
     private double _wavePhaseRad;
     private double _lastTickSec;
     private double _builtWidth = -1;
+    private bool _isAnimationActive;
     private bool _isRendering;
     private Md3ThemeBrushes? _brushes;
+    private Brush? _lastAppliedStroke;
+    private double _lastAppliedOpacity = -1.0;
 
     public Md3WavyTrack()
     {
@@ -63,9 +66,22 @@ public sealed class Md3WavyTrack : UserControl
         Unloaded += (_, _) => StopLoop();
     }
 
+    public void SetAnimationActive(bool active)
+    {
+        if (_isAnimationActive == active)
+        {
+            return;
+        }
+
+        _isAnimationActive = active;
+        SyncLoop();
+    }
+
     public void ApplyTheme(Md3ThemeBrushes brushes)
     {
         _brushes = brushes;
+        _lastAppliedStroke = null;
+        _lastAppliedOpacity = -1.0;
         UpdateStrokeAppearance();
     }
 
@@ -100,7 +116,7 @@ public sealed class Md3WavyTrack : UserControl
 
     private void SyncLoop()
     {
-        if (!IsLoaded)
+        if (!IsLoaded || !_isAnimationActive)
         {
             StopLoop();
             return;
@@ -164,15 +180,29 @@ public sealed class Md3WavyTrack : UserControl
         }
 
         double amp = Math.Max(0.0, _ampSpring.Value);
+        Brush targetStroke;
+        double targetOpacity;
         if (_phase == DualRingDialPhase.Spinning || amp > 2.0)
         {
-            _waveLine.Stroke = _brushes.Primary;
-            _waveLine.Opacity = 0.85;
+            targetStroke = _brushes.Primary;
+            targetOpacity = 0.85;
         }
         else
         {
-            _waveLine.Stroke = _brushes.OnSurfaceVariant;
-            _waveLine.Opacity = amp < 0.25 ? 0.26 : 0.42;
+            targetStroke = _brushes.OnSurfaceVariant;
+            targetOpacity = amp < 0.25 ? 0.26 : 0.42;
+        }
+
+        if (!ReferenceEquals(_lastAppliedStroke, targetStroke))
+        {
+            _lastAppliedStroke = targetStroke;
+            _waveLine.Stroke = targetStroke;
+        }
+
+        if (Math.Abs(_lastAppliedOpacity - targetOpacity) > 1e-3)
+        {
+            _lastAppliedOpacity = targetOpacity;
+            _waveLine.Opacity = targetOpacity;
         }
     }
 

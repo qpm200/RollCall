@@ -178,7 +178,7 @@ internal static class WindowHelper
 
     public static void ConfigurePrimaryWindow(
         Window window,
-        UIElement titleBarElement,
+        UIElement? titleBarElement,
         int widthDip,
         int heightDip,
         bool alwaysOnTop,
@@ -187,7 +187,10 @@ internal static class WindowHelper
         int? savedTopPx = null)
     {
         window.ExtendsContentIntoTitleBar = true;
-        window.SetTitleBar(titleBarElement);
+        if (titleBarElement is not null)
+        {
+            window.SetTitleBar(titleBarElement);
+        }
 
         AppWindow appWindow = window.AppWindow;
         ApplyIcon(appWindow);
@@ -260,7 +263,7 @@ internal static class WindowHelper
     public static void ConfigureOwnedChildWindow(
         Window childWindow,
         Window owner,
-        UIElement titleBarElement,
+        UIElement? titleBarElement,
         int widthDip,
         int heightDip,
         bool resizable,
@@ -270,7 +273,10 @@ internal static class WindowHelper
         int minHeightDip = 0)
     {
         childWindow.ExtendsContentIntoTitleBar = true;
-        childWindow.SetTitleBar(titleBarElement);
+        if (titleBarElement is not null)
+        {
+            childWindow.SetTitleBar(titleBarElement);
+        }
 
         AppWindow appWindow = childWindow.AppWindow;
         ApplyIcon(appWindow);

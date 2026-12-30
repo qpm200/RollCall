@@ -1,4 +1,5 @@
 using System;
+using RollCallApp.WinUI3.Motion;
 using RollCallApp.WinUI3.Styling;
 using Xunit;
 
@@ -101,6 +102,65 @@ namespace RollCallCore.Tests
             WindowSizeDip expanded = UiStyleWindowMetrics.GetMainWindowSize(AppUiStyle.Material3, expanded: true);
             Assert.Equal(compact.Width, expanded.Width);
             Assert.True(expanded.Height > compact.Height + 200);
+        }
+
+        [Theory]
+        [InlineData(56)]
+        [InlineData(64)]
+        [InlineData(84)]
+        public void MaterialShapes_StaticLutMatchesAnalyticEvaluationWithin1e12(int pointCount)
+        {
+            var dest = new ShapePoint[pointCount];
+            double cx = 48.0;
+            double cy = 52.0;
+            double baseRadius = 32.0;
+            double rot = 0.73;
+            double morphT = 0.37;
+
+            foreach (MaterialShapeKind from in Enum.GetValues<MaterialShapeKind>())
+            {
+                MaterialShapeKind to = MaterialShapeKind.SoftBurst;
+                MaterialShapes.FillInterpolatedPolygon(
+                    dest, from, to, morphT, rot, cx, cy, baseRadius);
+
+                double step = (Math.PI * 2.0) / pointCount;
+                for (int i = 0; i < pointCount; i++)
+                {
+                    double theta = i * step;
+                    double r0 = MaterialShapes.EvaluateRadius(from, theta);
+                    double r1 = MaterialShapes.EvaluateRadius(to, theta);
+                    double r = (r0 + (r1 - r0) * morphT) * baseRadius;
+                    double expectedX = cx + Math.Cos(theta + rot) * r;
+                    double expectedY = cy + Math.Sin(theta + rot) * r;
+                    Assert.True(Math.Abs(dest[i].X - expectedX) < 1e-11, $"X mismatch at {from}/{i}");
+                    Assert.True(Math.Abs(dest[i].Y - expectedY) < 1e-11, $"Y mismatch at {from}/{i}");
+                }
+            }
+        }
+
+        [Fact]
+        public void WavyCurveMath_PeriodicShiftIsEquivalentToPhaseOffset()
+        {
+            const double wavelength = 24.0;
+            double freq = (Math.PI * 2.0) / wavelength;
+            double shiftPx = 9.25;
+            double phaseRad = shiftPx * freq;
+
+            // Sampling sin(x * freq - phaseRad) equals shifting a static curve sin((x - shiftPx) * freq)
+            ShapePoint[] phased = WavyCurveMath.BuildWavePolyline(
+                startX: 0.0,
+                endX: 120.0,
+                centerY: 8.0,
+                amplitude: 2.2,
+                spatialFrequency: freq,
+                phaseRad: phaseRad,
+                stepPx: 2.0);
+
+            foreach (ShapePoint p in phased)
+            {
+                double tiledY = 8.0 + Math.Sin((p.X - shiftPx) * freq) * 2.2;
+                Assert.True(Math.Abs(p.Y - tiledY) < 1e-12);
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ public sealed class Md3ShapeHost : UserControl
     private double _ambientAngleRad;
     private double _lastTickSec;
     private double _radiusRatio = 0.43;
+    private bool _isAnimationActive = true;
     private bool _isRendering;
     private bool _isPulseActive;
     private double _pulseElapsedSec;
@@ -81,6 +82,17 @@ public sealed class Md3ShapeHost : UserControl
         }
     }
 
+    public void SetAnimationActive(bool active)
+    {
+        if (_isAnimationActive == active)
+        {
+            return;
+        }
+
+        _isAnimationActive = active;
+        SyncRenderSubscription();
+    }
+
     public Md3ShapeHost()
     {
         _shapePath.IsHitTestVisible = false;
@@ -113,7 +125,7 @@ public sealed class Md3ShapeHost : UserControl
     {
         _fromShape = _toShape;
         _toShape = nextShape;
-        if (!animate || !UiMotion.IsEnabled)
+        if (!animate || !UiMotion.IsEnabled || !_isAnimationActive)
         {
             _morphSpring.Snap(1.0);
             RebuildGeometryIfNeeded(force: true);
@@ -131,7 +143,7 @@ public sealed class Md3ShapeHost : UserControl
 
     public void SetTargetRotation(double radians, bool animate = true)
     {
-        if (!animate || !UiMotion.IsEnabled)
+        if (!animate || !UiMotion.IsEnabled || !_isAnimationActive)
         {
             _rotationSpring.Snap(radians);
             ApplyRotationTransform();
@@ -150,6 +162,7 @@ public sealed class Md3ShapeHost : UserControl
             return;
         }
 
+        _isAnimationActive = true;
         _isPulseActive = true;
         _pulseElapsedSec = 0.0;
         _pulseDoneCallback = onCompleted;
@@ -160,7 +173,7 @@ public sealed class Md3ShapeHost : UserControl
 
     private void SyncRenderSubscription()
     {
-        if (!IsLoaded)
+        if (!IsLoaded || (!_isAnimationActive && !_isPulseActive))
         {
             StopRendering();
             return;

@@ -8,8 +8,12 @@
     Title="修改标题">
 
     <Grid x:Name="RootGrid">
-        <!-- Style 1: Windows 11 Fluent -->
-        <Grid x:Name="WinUiRootContainer">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked" />
+        </Grid.KeyboardAccelerators>
+
+        <!-- Style 1: Windows 11 Fluent (lazy-loaded via x:Load) -->
+        <Grid x:Name="WinUiRootContainer" x:Load="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -71,8 +75,8 @@
             </Border>
         </Grid>
 
-        <!-- Style 2: Android 16 Material 3 Expressive -->
-        <Grid x:Name="Md3RootContainer" Visibility="Collapsed">
+        <!-- Style 2: Android 16 Material 3 Expressive (lazy-loaded via x:Load) -->
+        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -208,8 +212,8 @@
             </StackPanel>
         </Grid>
 
-        <!-- Style 3: Apple Liquid Glass Crystal Sheet -->
-        <Grid x:Name="LiquidGlassRootContainer" Visibility="Collapsed">
+        <!-- Style 3: Apple Liquid Glass Crystal Sheet (lazy-loaded via x:Load) -->
+        <Grid x:Name="LiquidGlassRootContainer" x:Load="False" Visibility="Collapsed">
             <lg:LiquidGlassSheetBackground
                 x:Name="LgSheetBackdrop"
                 PanelMarginDip="14"

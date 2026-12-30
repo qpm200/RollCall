@@ -12,6 +12,7 @@ using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Motion;
 using RollCallApp.WinUI3.Styling;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 
 namespace RollCallApp.WinUI3.Controls.Material3;
@@ -19,12 +20,24 @@ namespace RollCallApp.WinUI3.Controls.Material3;
 /// <summary>
 /// Native Android 16 Material 3 Expressive cascading popup menu replacing WinUI's Fluent MenuFlyout
 /// when Material 3 mode is active. Features Monet SurfaceHigh rounded cards (20dp), Expressive pill
-/// rows with Ink Ripple &amp; SpatialFast press morphing, Monet color swatches, and spring-animated
-/// cascading submenus that extend freely outside compact windows via ShouldConstrainToRootBounds=false.
+/// rows with Ink Ripple &amp; SpatialFast press morphing, cached Monet color swatches, WorkArea clamping,
+/// spring open/close animations, and full keyboard navigation (Up/Down/Left/Right/Enter/Space/Esc).
 /// </summary>
 internal sealed class Md3ExpressiveMenu : IDisposable
 {
     private static readonly SolidColorBrush s_transparent = new(Colors.Transparent);
+
+    private static readonly (MonetSeedPreset Preset, string Label, SolidColorBrush Swatch)[] s_monetPresets =
+    [
+        (MonetSeedPreset.System,    "跟随系统", new SolidColorBrush(Color.FromArgb(255, 118, 128, 146))),
+        (MonetSeedPreset.PixelBlue, "Pixel 蓝", new SolidColorBrush(Color.FromArgb(255, 44, 98, 184))),
+        (MonetSeedPreset.Sage,      "鼠尾草",   new SolidColorBrush(Color.FromArgb(255, 58, 115, 76))),
+        (MonetSeedPreset.Lavender,  "淡紫灰",   new SolidColorBrush(Color.FromArgb(255, 107, 84, 158))),
+        (MonetSeedPreset.Sand,      "暖陶砂",   new SolidColorBrush(Color.FromArgb(255, 156, 94, 62))),
+        (MonetSeedPreset.Slate,     "静谧青",   new SolidColorBrush(Color.FromArgb(255, 46, 112, 122)))
+    ];
+
+    private sealed record SubmenuTriggerMeta(string Key, double OffsetY);
 
     private readonly MainWindowMenuBindings _bindings;
     private readonly Popup _popup;
@@ -38,11 +51,16 @@ internal sealed class Md3ExpressiveMenu : IDisposable
     private readonly StackPanel _subList = new() { Spacing = 2 };
     private readonly CompositeTransform _subTransform = new();
 
+    private readonly List<Md3RippleButton> _rootButtons = new(16);
+    private readonly List<Md3RippleButton> _subButtons = new(8);
+    private readonly Dictionary<Md3RippleButton, SubmenuTriggerMeta> _submenuMeta = new(4);
+
     private readonly Stopwatch _clock = new();
     private readonly Md3SpringState _openSpring = new(Md3SpringState.SpatialFast, 0.0);
     private readonly Md3SpringState _subSpring = new(Md3SpringState.SpatialFast, 0.0);
 
     private bool _isRendering;
+    private bool _isClosing;
     private double _lastTickSec;
     private string? _activeSubKey;
     private Md3RippleButton? _activeParentRow;
@@ -51,7 +69,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
     private bool _subOpensLeft;
     private bool _disposed;
 
-    public bool IsOpen => _popup.IsOpen;
+    public bool IsOpen => _popup.IsOpen && !_isClosing;
 
     public Md3ExpressiveMenu(MainWindowMenuBindings bindings)
     {
@@ -94,6 +112,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         _cardsHost.Children.Add(_subCard);
 
         _overlayCanvas.Children.Add(_cardsHost);
+        _overlayCanvas.KeyDown += OnMenuKeyDown;
 
         _popup = new Popup
         {
@@ -105,6 +124,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         _popup.Closed += (_, _) =>
         {
             StopAnimation();
+            _isClosing = false;
             _activeSubKey = null;
             _activeParentRow = null;
             _subCard.Visibility = Visibility.Collapsed;
@@ -112,7 +132,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         };
     }
 
-    public void ShowAt(FrameworkElement anchor, Md3ThemeBrushes brushes)
+    public void ShowAt(FrameworkElement anchor, Md3ThemeBrushes brushes, Window? hostWindow = null)
     {
         if (_disposed || anchor.XamlRoot is null)
         {
@@ -121,11 +141,12 @@ internal sealed class Md3ExpressiveMenu : IDisposable
 
         if (_popup.IsOpen)
         {
-            Close();
+            Close(animate: true);
             return;
         }
 
         _brushes = brushes;
+        _isClosing = false;
         _activeSubKey = null;
         _activeParentRow = null;
         _subCard.Visibility = Visibility.Collapsed;
@@ -146,23 +167,68 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         double rootX = anchorTopLeft.X + anchor.ActualWidth - rootWidth;
         double rootY = anchorTopLeft.Y + anchor.ActualHeight + 6.0;
 
-        // Open submenu to the left by default when anchor sits on the right side of the window
+        // Estimate popup dimensions and clamp inside monitor WorkArea so cascading menu never clips off screen
+        double estRootHeight = Math.Max(340.0, _rootButtons.Count * 38.0 + 42.0);
+        double subWidth = 204.0;
         _subOpensLeft = anchorTopLeft.X >= 180.0;
+
+        if (hostWindow is not null)
+        {
+            try
+            {
+                double scale = WindowHelper.GetScaleFactor(hostWindow);
+                Microsoft.UI.Windowing.DisplayArea display = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
+                    hostWindow.AppWindow.Id,
+                    Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
+                Windows.Graphics.RectInt32 work = display.WorkArea;
+                Windows.Graphics.PointInt32 winPos = hostWindow.AppWindow.Position;
+
+                double workLeftDip = (work.X - winPos.X) / scale;
+                double workTopDip = (work.Y - winPos.Y) / scale;
+                double workRightDip = (work.X + work.Width - winPos.X) / scale;
+                double workBottomDip = (work.Y + work.Height - winPos.Y) / scale;
+
+                // Flip submenu side if preferred side overflows WorkArea
+                if (_subOpensLeft && (rootX - subWidth) < workLeftDip + 6.0 && (rootX + rootWidth + subWidth) <= workRightDip - 6.0)
+                {
+                    _subOpensLeft = false;
+                }
+                else if (!_subOpensLeft && (anchorTopLeft.X + rootWidth + subWidth) > workRightDip - 6.0)
+                {
+                    _subOpensLeft = true;
+                }
+
+                // Shift upward if menu bottom overflows WorkArea bottom
+                if (rootY + estRootHeight > workBottomDip - 8.0)
+                {
+                    rootY = Math.Max(workTopDip + 8.0, workBottomDip - estRootHeight - 8.0);
+                }
+
+                rootX = Math.Clamp(rootX, workLeftDip + 8.0, Math.Max(workLeftDip + 8.0, workRightDip - rootWidth - 8.0));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Md3ExpressiveMenu", "Failed clamping MD3 menu to monitor WorkArea.", ex);
+            }
+        }
+
+        double horizOffset;
         if (_subOpensLeft)
         {
             Grid.SetColumn(_subCard, 0);
             Grid.SetColumn(_rootCard, 1);
             _subCard.RenderTransformOrigin = new Point(1.0, 0.0);
-            _popup.HorizontalOffset = rootX - 204.0;
+            horizOffset = rootX - subWidth;
         }
         else
         {
             Grid.SetColumn(_rootCard, 0);
             Grid.SetColumn(_subCard, 1);
             _subCard.RenderTransformOrigin = new Point(0.0, 0.0);
-            _popup.HorizontalOffset = Math.Max(4.0, anchorTopLeft.X);
+            horizOffset = Math.Max(4.0, anchorTopLeft.X);
         }
 
+        _popup.HorizontalOffset = horizOffset;
         _popup.VerticalOffset = rootY;
 
         if (UiMotion.IsEnabled)
@@ -179,14 +245,147 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             ApplyOpenFrame(1.0);
             _popup.IsOpen = true;
         }
+
+        if (_rootButtons.Count > 0)
+        {
+            _rootButtons[0].Focus(FocusState.Programmatic);
+        }
     }
 
-    public void Close()
+    public void Close(bool animate = false)
     {
-        if (_popup.IsOpen)
+        if (!_popup.IsOpen)
         {
-            _popup.IsOpen = false;
+            return;
         }
+
+        if (!animate || !UiMotion.IsEnabled)
+        {
+            _isClosing = false;
+            StopAnimation();
+            _popup.IsOpen = false;
+            return;
+        }
+
+        if (_isClosing)
+        {
+            return;
+        }
+
+        _isClosing = true;
+        _openSpring.Target = 0.0;
+        if (_subCard.Visibility == Visibility.Visible)
+        {
+            _subSpring.Target = 0.0;
+        }
+
+        StartAnimation();
+    }
+
+    private void OnMenuKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!_popup.IsOpen || _isClosing)
+        {
+            return;
+        }
+
+        bool inSub = _subCard.Visibility == Visibility.Visible && IsFocusInList(_subButtons);
+        List<Md3RippleButton> activeList = inSub ? _subButtons : _rootButtons;
+
+        switch (e.Key)
+        {
+            case VirtualKey.Down:
+                MoveFocusInList(activeList, +1);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Up:
+                MoveFocusInList(activeList, -1);
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Right:
+            case VirtualKey.Left:
+            {
+                bool towardSub = (_subOpensLeft && e.Key == VirtualKey.Left) || (!_subOpensLeft && e.Key == VirtualKey.Right);
+                if (towardSub && !inSub)
+                {
+                    Md3RippleButton? focused = FindFocusedButton(_rootButtons);
+                    if (focused is not null && _submenuMeta.TryGetValue(focused, out SubmenuTriggerMeta? meta))
+                    {
+                        OpenSubmenu(meta.Key, focused, meta.OffsetY, animate: true);
+                        if (_subButtons.Count > 0)
+                        {
+                            _subButtons[0].Focus(FocusState.Keyboard);
+                        }
+
+                        e.Handled = true;
+                    }
+                }
+                else if (!towardSub && inSub)
+                {
+                    Md3RippleButton? parent = _activeParentRow;
+                    CollapseSubmenu();
+                    parent?.Focus(FocusState.Keyboard);
+                    e.Handled = true;
+                }
+
+                break;
+            }
+
+            case VirtualKey.Escape:
+                if (inSub)
+                {
+                    Md3RippleButton? parent = _activeParentRow;
+                    CollapseSubmenu();
+                    parent?.Focus(FocusState.Keyboard);
+                }
+                else
+                {
+                    Close(animate: true);
+                }
+
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private static bool IsFocusInList(List<Md3RippleButton> buttons) => FindFocusedButton(buttons) is not null;
+
+    private static Md3RippleButton? FindFocusedButton(List<Md3RippleButton> buttons)
+    {
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            if (buttons[i].FocusState != FocusState.Unfocused)
+            {
+                return buttons[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static void MoveFocusInList(List<Md3RippleButton> buttons, int delta)
+    {
+        if (buttons.Count == 0)
+        {
+            return;
+        }
+
+        int current = -1;
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            if (buttons[i].FocusState != FocusState.Unfocused)
+            {
+                current = i;
+                break;
+            }
+        }
+
+        int next = current < 0
+            ? (delta > 0 ? 0 : buttons.Count - 1)
+            : ((current + delta) % buttons.Count + buttons.Count) % buttons.Count;
+        buttons[next].Focus(FocusState.Keyboard);
     }
 
     /// <summary>
@@ -208,6 +407,8 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         wrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         wrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var subPanel = new StackPanel { Spacing = 2 };
+        PopulateSubmenuPanel(subPanel, openSubmenuKey, brushes, captureButtons: false);
         var subSnap = new Border
         {
             CornerRadius = new CornerRadius(20),
@@ -218,7 +419,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             Width = 136,
             Margin = new Thickness(0, 124, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
-            Child = BuildSubmenuStack(openSubmenuKey, brushes)
+            Child = subPanel
         };
         var rootSnap = new Border
         {
@@ -250,11 +451,14 @@ internal sealed class Md3ExpressiveMenu : IDisposable
     private void RebuildRootItems(Md3ThemeBrushes brushes)
     {
         _rootList.Children.Clear();
+        _rootButtons.Clear();
+        _submenuMeta.Clear();
 
+        double extraTopOffset = 0.0;
         UpdateReleaseInfo? available = _bindings.GetAvailableUpdate();
         if (available is not null)
         {
-            _rootList.Children.Add(CreateActionRow(
+            AddRootButton(CreateActionRow(
                 brushes,
                 "\uE896",
                 $"发现新版本 {available.TagName}",
@@ -266,19 +470,20 @@ internal sealed class Md3ExpressiveMenu : IDisposable
                     _bindings.OnNewUpdateBanner(this, new RoutedEventArgs());
                 }));
             _rootList.Children.Add(CreateDivider(brushes));
+            extraTopOffset = 47.0; // 36dp row + 2dp spacing + 9dp divider
         }
 
-        _rootList.Children.Add(CreateActionRow(brushes, "\uE8FD", "名册管理...", "Ctrl+M", false, () =>
+        AddRootButton(CreateActionRow(brushes, "\uE8FD", "名册管理...", "Ctrl+M", false, () =>
         {
             Close();
             _bindings.OnManageRoster(this, new RoutedEventArgs());
         }));
-        _rootList.Children.Add(CreateActionRow(brushes, "\uE734", "点名排行榜...", "Ctrl+R", false, () =>
+        AddRootButton(CreateActionRow(brushes, "\uE734", "点名排行榜...", "Ctrl+R", false, () =>
         {
             Close();
             _bindings.OnLeaderboard(this, new RoutedEventArgs());
         }));
-        _rootList.Children.Add(CreateActionRow(brushes, "\uE70F", "修改标题...", "Ctrl+T", false, () =>
+        AddRootButton(CreateActionRow(brushes, "\uE70F", "修改标题...", "Ctrl+T", false, () =>
         {
             Close();
             _bindings.OnChangeTitle(this, new RoutedEventArgs());
@@ -286,22 +491,22 @@ internal sealed class Md3ExpressiveMenu : IDisposable
 
         _rootList.Children.Add(CreateDivider(brushes));
 
-        _rootList.Children.Add(CreateToggleRow(brushes, "\uE9D5", "抽一个划掉一个", _bindings.IsDrawAndExcludeEnabled(), next =>
+        AddRootButton(CreateToggleRow(brushes, "\uE9D5", "抽一个划掉一个", null, _bindings.IsDrawAndExcludeEnabled(), next =>
         {
             _bindings.OnSetAutoExcludeMode(next);
             Close();
         }));
-        _rootList.Children.Add(CreateToggleRow(brushes, "\uE718", "窗口始终置顶", _bindings.IsAlwaysOnTop(), _ =>
+        AddRootButton(CreateToggleRow(brushes, "\uE718", "窗口始终置顶", "Alt+P", _bindings.IsAlwaysOnTop(), _ =>
         {
             _bindings.OnTogglePin(this, new RoutedEventArgs());
             Close();
         }));
-        _rootList.Children.Add(CreateToggleRow(brushes, "\uE89F", "贴边自动隐藏", _bindings.IsEdgeAutoHideEnabled(), next =>
+        AddRootButton(CreateToggleRow(brushes, "\uE89F", "贴边自动隐藏", null, _bindings.IsEdgeAutoHideEnabled(), next =>
         {
             _bindings.OnSetAutoHideEnabled(next);
             Close();
         }));
-        _rootList.Children.Add(CreateToggleRow(brushes, "\uE895", "抽取动效", _bindings.IsReelAnimationEnabled(), next =>
+        AddRootButton(CreateToggleRow(brushes, "\uE895", "抽取动效", null, _bindings.IsReelAnimationEnabled(), next =>
         {
             _bindings.OnSetReelAnimationEnabled(next);
             Close();
@@ -309,40 +514,58 @@ internal sealed class Md3ExpressiveMenu : IDisposable
 
         _rootList.Children.Add(CreateDivider(brushes));
 
-        _rootList.Children.Add(CreateSubmenuTriggerRow(
+        double styleOffset = 210.0 + extraTopOffset;
+        double monetOffset = 248.0 + extraTopOffset;
+        double themeOffset = 286.0 + extraTopOffset;
+
+        Md3RippleButton styleBtn = CreateSubmenuTriggerRow(
             brushes,
             "style",
             "\uE771",
             "界面风格",
             UiStyleHelper.GetStyleShortName(_bindings.GetCurrentUiStyle()),
-            offsetY: 210));
-        _rootList.Children.Add(CreateSubmenuTriggerRow(
+            offsetY: styleOffset);
+        _submenuMeta[styleBtn] = new SubmenuTriggerMeta("style", styleOffset);
+        AddRootButton(styleBtn);
+
+        Md3RippleButton monetBtn = CreateSubmenuTriggerRow(
             brushes,
             "monet",
             "\uE790",
             "莫奈配色",
             UiStyleHelper.GetMonetDisplayName(_bindings.GetCurrentMonetSeed()),
-            offsetY: 248));
-        _rootList.Children.Add(CreateSubmenuTriggerRow(
+            offsetY: monetOffset);
+        _submenuMeta[monetBtn] = new SubmenuTriggerMeta("monet", monetOffset);
+        AddRootButton(monetBtn);
+
+        Md3RippleButton themeBtn = CreateSubmenuTriggerRow(
             brushes,
             "theme",
             "\uE706",
             "外观主题",
             GetThemeLabel(_bindings.GetCurrentTheme()),
-            offsetY: 286));
+            offsetY: themeOffset);
+        _submenuMeta[themeBtn] = new SubmenuTriggerMeta("theme", themeOffset);
+        AddRootButton(themeBtn);
 
         _rootList.Children.Add(CreateDivider(brushes));
 
-        _rootList.Children.Add(CreateActionRow(brushes, "\uE777", $"检查更新... (v{_bindings.AppVersion})", null, false, () =>
+        AddRootButton(CreateActionRow(brushes, "\uE777", $"检查更新... (v{_bindings.AppVersion})", null, false, () =>
         {
             Close();
             _bindings.OnCheckUpdate(this, new RoutedEventArgs());
         }));
-        _rootList.Children.Add(CreateActionRow(brushes, "\uE8A7", "作者 GitHub", null, false, () =>
+        AddRootButton(CreateActionRow(brushes, "\uE8A7", "作者 GitHub", null, false, () =>
         {
             Close();
             _bindings.OnHomepage(this, new RoutedEventArgs());
         }));
+    }
+
+    private void AddRootButton(Md3RippleButton btn)
+    {
+        _rootButtons.Add(btn);
+        _rootList.Children.Add(btn);
     }
 
     private StackPanel BuildCompactPreviewRootStack(Md3ThemeBrushes brushes, string highlightedSubKey)
@@ -351,8 +574,8 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         stack.Children.Add(CreateActionRow(brushes, "\uE8FD", "名册管理...", "Ctrl+M", false, () => { }));
         stack.Children.Add(CreateActionRow(brushes, "\uE734", "点名排行榜...", "Ctrl+R", false, () => { }));
         stack.Children.Add(CreateDivider(brushes));
-        stack.Children.Add(CreateToggleRow(brushes, "\uE9D5", "抽一个划掉一个", _bindings.IsDrawAndExcludeEnabled(), _ => { }));
-        stack.Children.Add(CreateToggleRow(brushes, "\uE718", "窗口始终置顶", _bindings.IsAlwaysOnTop(), _ => { }));
+        stack.Children.Add(CreateToggleRow(brushes, "\uE9D5", "抽一个划掉一个", null, _bindings.IsDrawAndExcludeEnabled(), _ => { }));
+        stack.Children.Add(CreateToggleRow(brushes, "\uE718", "窗口始终置顶", "Alt+P", _bindings.IsAlwaysOnTop(), _ => { }));
         stack.Children.Add(CreateDivider(brushes));
         stack.Children.Add(CreateSubmenuTriggerRow(brushes, "style", "\uE771", "界面风格", "Material 3", 0, forceHighlighted: highlightedSubKey == "style"));
         stack.Children.Add(CreateSubmenuTriggerRow(brushes, "monet", "\uE790", "莫奈配色", UiStyleHelper.GetMonetDisplayName(_bindings.GetCurrentMonetSeed()), 0, forceHighlighted: highlightedSubKey == "monet"));
@@ -360,24 +583,28 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         return stack;
     }
 
-    private StackPanel BuildSubmenuStack(string key, Md3ThemeBrushes brushes)
+    private void PopulateSubmenuPanel(StackPanel target, string key, Md3ThemeBrushes brushes, bool captureButtons)
     {
-        var panel = new StackPanel { Spacing = 2 };
+        target.Children.Clear();
+        if (captureButtons)
+        {
+            _subButtons.Clear();
+        }
 
         if (key == "style")
         {
             AppUiStyle cur = _bindings.GetCurrentUiStyle();
-            AddRadioRow(panel, brushes, "Windows 11 (Fluent)", cur == AppUiStyle.WinUI, null, () =>
+            AddRadioRow(target, brushes, "Windows 11 (Fluent)", cur == AppUiStyle.WinUI, null, captureButtons, () =>
             {
                 Close();
                 _bindings.OnSelectUiStyle(AppUiStyle.WinUI);
             });
-            AddRadioRow(panel, brushes, "Android 原生 (Material 3)", cur == AppUiStyle.Material3, null, () =>
+            AddRadioRow(target, brushes, "Android 原生 (Material 3)", cur == AppUiStyle.Material3, null, captureButtons, () =>
             {
                 Close();
                 _bindings.OnSelectUiStyle(AppUiStyle.Material3);
             });
-            AddRadioRow(panel, brushes, "Apple 液态玻璃", cur == AppUiStyle.LiquidGlass, null, () =>
+            AddRadioRow(target, brushes, "Apple 液态玻璃", cur == AppUiStyle.LiquidGlass, null, captureButtons, () =>
             {
                 Close();
                 _bindings.OnSelectUiStyle(AppUiStyle.LiquidGlass);
@@ -386,20 +613,11 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         else if (key == "monet")
         {
             MonetSeedPreset cur = _bindings.GetCurrentMonetSeed();
-            (MonetSeedPreset Preset, string Label, Color Swatch)[] presets =
-            [
-                (MonetSeedPreset.System,    "跟随系统", Color.FromArgb(255, 118, 128, 146)),
-                (MonetSeedPreset.PixelBlue, "Pixel 蓝", Color.FromArgb(255, 44, 98, 184)),
-                (MonetSeedPreset.Sage,      "鼠尾草",   Color.FromArgb(255, 58, 115, 76)),
-                (MonetSeedPreset.Lavender,  "淡紫灰",   Color.FromArgb(255, 107, 84, 158)),
-                (MonetSeedPreset.Sand,      "暖陶砂",   Color.FromArgb(255, 156, 94, 62)),
-                (MonetSeedPreset.Slate,     "静谧青",   Color.FromArgb(255, 46, 112, 122))
-            ];
-
-            foreach (var p in presets)
+            for (int i = 0; i < s_monetPresets.Length; i++)
             {
+                var p = s_monetPresets[i];
                 MonetSeedPreset captured = p.Preset;
-                AddRadioRow(panel, brushes, p.Label, cur == p.Preset, p.Swatch, () =>
+                AddRadioRow(target, brushes, p.Label, cur == p.Preset, p.Swatch, captureButtons, () =>
                 {
                     Close();
                     _bindings.OnSelectMonetSeed(captured);
@@ -409,12 +627,10 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         else if (key == "theme")
         {
             ElementTheme cur = _bindings.GetCurrentTheme();
-            AddRadioRow(panel, brushes, "跟随系统", cur == ElementTheme.Default, null, () => SelectTheme(ElementTheme.Default));
-            AddRadioRow(panel, brushes, "浅色", cur == ElementTheme.Light, null, () => SelectTheme(ElementTheme.Light));
-            AddRadioRow(panel, brushes, "深色", cur == ElementTheme.Dark, null, () => SelectTheme(ElementTheme.Dark));
+            AddRadioRow(target, brushes, "跟随系统", cur == ElementTheme.Default, null, captureButtons, () => SelectTheme(ElementTheme.Default));
+            AddRadioRow(target, brushes, "浅色", cur == ElementTheme.Light, null, captureButtons, () => SelectTheme(ElementTheme.Light));
+            AddRadioRow(target, brushes, "深色", cur == ElementTheme.Dark, null, captureButtons, () => SelectTheme(ElementTheme.Dark));
         }
-
-        return panel;
     }
 
     private void SelectTheme(ElementTheme theme)
@@ -443,14 +659,8 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             parentRow.ApplyColors(_brushes.SecondaryContainer, _brushes.OnSecondaryContainer, _brushes.SubtleHover);
         }
 
-        _subList.Children.Clear();
-        StackPanel built = BuildSubmenuStack(key, _brushes);
-        while (built.Children.Count > 0)
-        {
-            UIElement child = built.Children[0];
-            built.Children.RemoveAt(0);
-            _subList.Children.Add(child);
-        }
+        // Populate _subList directly (no throwaway StackPanel reparenting!)
+        PopulateSubmenuPanel(_subList, key, _brushes, captureButtons: true);
 
         _subOffsetY = Math.Max(0.0, offsetY);
         _subCard.Margin = new Thickness(0, _subOffsetY, 0, 0);
@@ -484,6 +694,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         }
 
         _activeSubKey = null;
+        _subButtons.Clear();
         _subCard.Visibility = Visibility.Collapsed;
     }
 
@@ -558,12 +769,14 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         Md3ThemeBrushes brushes,
         string glyph,
         string label,
+        string? shortcut,
         bool isChecked,
         Action<bool> onToggle)
     {
-        var grid = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var grid = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var icon = new FontIcon
@@ -587,6 +800,20 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         grid.Children.Add(icon);
         grid.Children.Add(text);
 
+        if (!string.IsNullOrEmpty(shortcut))
+        {
+            var sc = new TextBlock
+            {
+                Text = shortcut,
+                FontSize = 11.5,
+                Foreground = brushes.OnSurfaceVariant,
+                Opacity = 0.72,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(sc, 2);
+            grid.Children.Add(sc);
+        }
+
         if (isChecked)
         {
             var checkPill = new Border
@@ -604,7 +831,7 @@ internal sealed class Md3ExpressiveMenu : IDisposable
                     VerticalAlignment = VerticalAlignment.Center
                 }
             };
-            Grid.SetColumn(checkPill, 2);
+            Grid.SetColumn(checkPill, 3);
             grid.Children.Add(checkPill);
         }
 
@@ -705,12 +932,13 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         return btn;
     }
 
-    private static void AddRadioRow(
+    private void AddRadioRow(
         StackPanel panel,
         Md3ThemeBrushes brushes,
         string label,
         bool isSelected,
-        Color? swatchColor,
+        SolidColorBrush? swatchBrush,
+        bool captureButton,
         Action onClick)
     {
         var grid = new Grid { ColumnSpacing = 9, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -718,13 +946,13 @@ internal sealed class Md3ExpressiveMenu : IDisposable
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        if (swatchColor.HasValue)
+        if (swatchBrush is not null)
         {
             var dot = new Ellipse
             {
                 Width = 14,
                 Height = 14,
-                Fill = new SolidColorBrush(swatchColor.Value),
+                Fill = swatchBrush,
                 Stroke = brushes.OutlineVariant,
                 StrokeThickness = 1,
                 VerticalAlignment = VerticalAlignment.Center
@@ -772,6 +1000,11 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             isSelected ? brushes.OnPrimaryContainer : brushes.OnSurface,
             brushes.SubtleHover);
         btn.Click += (_, _) => onClick();
+        if (captureButton)
+        {
+            _subButtons.Add(btn);
+        }
+
         panel.Children.Add(btn);
     }
 
@@ -830,6 +1063,18 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             ApplySubFrame(subP);
         }
 
+        if (_isClosing)
+        {
+            if (openP <= 0.03)
+            {
+                _isClosing = false;
+                StopAnimation();
+                _popup.IsOpen = false;
+            }
+
+            return;
+        }
+
         if (_openSpring.IsSettled(0.003, 0.02) && (!subActive || _subSpring.IsSettled(0.003, 0.02)))
         {
             ApplyOpenFrame(1.0);
@@ -861,6 +1106,6 @@ internal sealed class Md3ExpressiveMenu : IDisposable
     {
         _disposed = true;
         StopAnimation();
-        Close();
+        Close(animate: false);
     }
 }

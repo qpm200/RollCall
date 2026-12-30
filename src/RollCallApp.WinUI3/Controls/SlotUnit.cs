@@ -50,15 +50,19 @@ internal enum SlotMotionState
 /// </summary>
 internal sealed class SlotUnit
 {
+    private static readonly string[] DigitStrings = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
     internal sealed class GlyphVisual
     {
         public required Grid Container { get; init; }
         public required TextBlock MainText { get; init; }
-        public required TextBlock ShadowText { get; init; }
+        public TextBlock? ShadowText { get; init; }
         public required CompositeTransform Transform { get; init; }
         public required SolidColorBrush MainBrush { get; init; }
-        public required SolidColorBrush ShadowBrush { get; init; }
+        public SolidColorBrush? ShadowBrush { get; init; }
     }
+
+    private readonly List<int> _pruneScratch = [];
 
     public required SlotKind Kind { get; init; }
     public required Grid Root { get; init; }
@@ -161,20 +165,35 @@ internal sealed class SlotUnit
         {
             var gTransform = new CompositeTransform();
             var mainBrush = new SolidColorBrush(Color.FromArgb(255, 24, 24, 24));
-            var shadowBrush = new SolidColorBrush(Color.FromArgb(48, 0, 0, 0));
+            SolidColorBrush? shadowBrush = null;
+            TextBlock? shadowText = null;
 
-            var shadowText = new TextBlock
+            var container = new Grid
             {
-                FontFamily = displayFont,
-                FontSize = fontSize,
-                FontWeight = weight,
-                Foreground = shadowBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Center,
-                IsTextScaleFactorEnabled = false,
-                Visibility = enableGlyphDropShadow ? Visibility.Visible : Visibility.Collapsed,
-                RenderTransform = new TranslateTransform { X = 0, Y = 4 }
+                Height = cellHeight,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = gTransform,
+                IsHitTestVisible = false
             };
+
+            if (enableGlyphDropShadow)
+            {
+                shadowBrush = new SolidColorBrush(Color.FromArgb(48, 0, 0, 0));
+                shadowText = new TextBlock
+                {
+                    FontFamily = displayFont,
+                    FontSize = fontSize,
+                    FontWeight = weight,
+                    Foreground = shadowBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsTextScaleFactorEnabled = false,
+                    RenderTransform = new TranslateTransform { X = 0, Y = 4 }
+                };
+                container.Children.Add(shadowText);
+            }
 
             var mainText = new TextBlock
             {
@@ -187,16 +206,6 @@ internal sealed class SlotUnit
                 IsTextScaleFactorEnabled = false
             };
 
-            var container = new Grid
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Center,
-                Height = cellHeight,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = gTransform,
-                IsHitTestVisible = false
-            };
-            container.Children.Add(shadowText);
             container.Children.Add(mainText);
             root.Children.Add(container);
 
@@ -378,22 +387,18 @@ internal sealed class SlotUnit
         }
 
         int center = (int)Math.Round(Pos);
-        List<int>? stale = null;
+        _pruneScratch.Clear();
         foreach (int k in Strip.Keys)
         {
             if (Math.Abs(k - center) > 12)
             {
-                stale ??= [];
-                stale.Add(k);
+                _pruneScratch.Add(k);
             }
         }
 
-        if (stale is not null)
+        for (int i = 0; i < _pruneScratch.Count; i++)
         {
-            foreach (int k in stale)
-            {
-                Strip.Remove(k);
-            }
+            Strip.Remove(_pruneScratch[i]);
         }
     }
 
@@ -448,7 +453,10 @@ internal sealed class SlotUnit
                     if (gv.MainText.Text != FixedGlyph)
                     {
                         gv.MainText.Text = FixedGlyph;
-                        gv.ShadowText.Text = FixedGlyph;
+                        if (gv.ShadowText is not null)
+                        {
+                            gv.ShadowText.Text = FixedGlyph;
+                        }
                     }
 
                     if (gv.MainBrush.Color != staticColor)
@@ -456,7 +464,7 @@ internal sealed class SlotUnit
                         gv.MainBrush.Color = staticColor;
                     }
 
-                    if (gv.ShadowBrush.Color != shadowColor)
+                    if (gv.ShadowBrush is not null && gv.ShadowBrush.Color != shadowColor)
                     {
                         gv.ShadowBrush.Color = shadowColor;
                     }
@@ -477,21 +485,35 @@ internal sealed class SlotUnit
         double halfH = stageHeight / 2.0;
         int baseIdx = (int)Math.Round(Pos);
         double accentMix = SlotReelPhysics.EvaluateAccentFlash(LockAccentT);
+        bool drumHidden = DrumPresence <= 0.001;
 
         for (int j = 0; j < Glyphs.Length; j++)
         {
             int idx = baseIdx + (j - 2);
             GlyphVisual gv = Glyphs[j];
 
+            if (drumHidden && idx != baseIdx)
+            {
+                if (gv.Container.Opacity != 0.0)
+                {
+                    gv.Container.Opacity = 0.0;
+                }
+
+                continue;
+            }
+
             double offsetY = (Pos - idx) * cellHeight;
             string glyphText = Kind == SlotKind.Digit
-                ? (((idx % 10) + 10) % 10).ToString()
+                ? DigitStrings[((idx % 10) + 10) % 10]
                 : getStripChar(this, idx);
 
             if (gv.MainText.Text != glyphText)
             {
                 gv.MainText.Text = glyphText;
-                gv.ShadowText.Text = glyphText;
+                if (gv.ShadowText is not null)
+                {
+                    gv.ShadowText.Text = glyphText;
+                }
             }
 
             double normDist = Math.Abs(offsetY) / cellHeight;
@@ -523,7 +545,7 @@ internal sealed class SlotUnit
                 gv.MainBrush.Color = targetMain;
             }
 
-            if (gv.ShadowBrush.Color != shadowColor)
+            if (gv.ShadowBrush is not null && gv.ShadowBrush.Color != shadowColor)
             {
                 gv.ShadowBrush.Color = shadowColor;
             }
