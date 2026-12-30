@@ -352,7 +352,7 @@ namespace RollCallCore.Tests
             int redirectHits = 0;
             int cdnRangeHits = 0;
 
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
@@ -371,6 +371,10 @@ namespace RollCallCore.Tests
                         break;
                     }
                     catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    catch (SocketException)
                     {
                         break;
                     }
