@@ -41,7 +41,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _ = RootGrid.FindName(nameof(Md3RootContainer));
+        IsMd3Loaded = true;
+        Bindings?.Initialize();
+        Bindings?.Update();
         _md3Realized = true;
 
         TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
@@ -86,7 +88,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _ = RootGrid.FindName(nameof(Md3DialPresenter));
+        IsMd3DialLoaded = true;
+        Bindings?.Initialize();
+        Bindings?.Update();
         _md3DialRealized = true;
         Md3DialPresenter.PhaseChanged += OnMd3DialPhaseChanged;
         Md3DialPresenter.ReadyToCollapse += OnMd3DialReadyToCollapse;
@@ -364,7 +368,9 @@ public sealed partial class MainWindow : Window
             {
                 if (!_styleMorphPulseRealized)
                 {
-                    _ = RootGrid.FindName(nameof(StyleMorphPulseHost));
+                    IsStyleMorphPulseLoaded = true;
+                    Bindings?.Initialize();
+                    Bindings?.Update();
                     _styleMorphPulseRealized = true;
                 }
 

@@ -58,6 +58,10 @@ public sealed partial class LeaderboardWindow : Window
     private bool IsMaterial3Style => _activeStyle == AppUiStyle.Material3;
     private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
 
+    public bool IsWinUiLoaded { get; private set; }
+    public bool IsMd3Loaded { get; private set; }
+    public bool IsLiquidGlassLoaded { get; private set; }
+
     public LeaderboardWindow(
         Window owner,
         IEnumerable<LeaderboardItem> items,
@@ -126,12 +130,16 @@ public sealed partial class LeaderboardWindow : Window
     {
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            RootGrid.FindName(nameof(WinUiRootContainer));
+            IsWinUiLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _winUiRealized = true;
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            RootGrid.FindName(nameof(Md3RootContainer));
+            IsMd3Loaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _md3Realized = true;
             TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
             Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
@@ -142,7 +150,9 @@ public sealed partial class LeaderboardWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            RootGrid.FindName(nameof(LiquidGlassRootContainer));
+            IsLiquidGlassLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _lgRealized = true;
             LgSheetBackdrop.AttachWindow(this);
             TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());

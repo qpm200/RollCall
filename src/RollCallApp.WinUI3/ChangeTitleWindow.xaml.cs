@@ -37,6 +37,10 @@ public sealed partial class ChangeTitleWindow : Window
     private bool IsLiquidGlassStyle => _activeStyle == AppUiStyle.LiquidGlass;
     private TextBox? ActiveTitleBox => IsLiquidGlassStyle ? LgTitleTextBox : (IsMaterial3Style ? Md3TitleTextBox : TitleTextBox);
 
+    public bool IsWinUiLoaded { get; private set; }
+    public bool IsMd3Loaded { get; private set; }
+    public bool IsLiquidGlassLoaded { get; private set; }
+
     public ChangeTitleWindow(Window owner, string currentTitle, string defaultTitle = AppSettings.DefaultWindowTitle)
     {
         _owner = owner;
@@ -117,13 +121,17 @@ public sealed partial class ChangeTitleWindow : Window
     {
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            RootGrid.FindName(nameof(WinUiRootContainer));
+            IsWinUiLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _winUiRealized = true;
             TitleTextBox.Text = _currentTitleText;
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            RootGrid.FindName(nameof(Md3RootContainer));
+            IsMd3Loaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _md3Realized = true;
             TransparentWindowHelper.AttachEmptySpaceDrag(this, Md3TopBar);
             Md3HeaderShape.SetStaticShape(MaterialShapeKind.Cookie7Sided);
@@ -135,7 +143,9 @@ public sealed partial class ChangeTitleWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            RootGrid.FindName(nameof(LiquidGlassRootContainer));
+            IsLiquidGlassLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _lgRealized = true;
             LgSheetBackdrop.AttachWindow(this);
             TransparentWindowHelper.AttachEmptySpaceDrag(this, LgTopBar, () => LgSheetBackdrop.RefreshSurface());

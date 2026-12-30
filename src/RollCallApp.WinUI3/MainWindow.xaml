@@ -26,7 +26,7 @@
         <!-- =============================================================== -->
         <!-- Style 1: Windows 11 Fluent Design (Default, 100% Preserved)     -->
         <!-- =============================================================== -->
-        <Grid x:Name="WinUiRootContainer" x:Load="False">
+        <Grid x:Name="WinUiRootContainer" x:Load="{x:Bind IsWinUiLoaded, Mode=OneWay}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -318,7 +318,7 @@
         <!-- =============================================================== -->
         <!-- Style 2: Android 16 Material 3 Expressive                       -->
         <!-- =============================================================== -->
-        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
+        <Grid x:Name="Md3RootContainer" x:Load="{x:Bind IsMd3Loaded, Mode=OneWay}" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -528,7 +528,7 @@
                     <!-- Expanded 24-character AOSP dual-ring clock dial (deferred until first draw) -->
                     <md3:Md3ClockDialPresenter
                         x:Name="Md3DialPresenter"
-                        x:Load="False"
+                        x:Load="{x:Bind IsMd3DialLoaded, Mode=OneWay}"
                         Grid.Row="0"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
@@ -554,13 +554,13 @@
         <!-- =============================================================== -->
         <lg:LiquidGlassFloatingMainPresenter
             x:Name="LiquidGlassRootContainer"
-            x:Load="False"
+            x:Load="{x:Bind IsLiquidGlassLoaded, Mode=OneWay}"
             Visibility="Collapsed" />
 
         <!-- Centered Circle -> SoftBurst morph pulse when switching into Material 3 -->
         <md3:Md3ShapeHost
             x:Name="StyleMorphPulseHost"
-            x:Load="False"
+            x:Load="{x:Bind IsStyleMorphPulseLoaded, Mode=OneWay}"
             Width="104"
             Height="104"
             HorizontalAlignment="Center"

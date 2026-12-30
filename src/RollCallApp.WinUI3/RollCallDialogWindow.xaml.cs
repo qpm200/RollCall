@@ -95,6 +95,10 @@ public sealed partial class RollCallDialogWindow : Window
     private bool _hasEntered;
     private double _lastProgressFraction;
 
+    public bool IsWinUiLoaded { get; private set; }
+    public bool IsMd3Loaded { get; private set; }
+    public bool IsLiquidGlassLoaded { get; private set; }
+
     public RollCallDialogWindow(Window owner, RollCallDialogRequest request, AppUiStyle? overrideStyle = null, bool? overrideDark = null)
     {
         _owner = owner;
@@ -278,7 +282,9 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (_style == AppUiStyle.Material3)
         {
-            RootGrid.FindName(nameof(Md3DialogRoot));
+            IsMd3Loaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             Md3ThemeBrushes brushes = app.CreateMd3Brushes(_isDark);
             RootGrid.Background = brushes.SurfaceLow;
 
@@ -375,7 +381,9 @@ public sealed partial class RollCallDialogWindow : Window
 
         if (_style == AppUiStyle.LiquidGlass)
         {
-            RootGrid.FindName(nameof(LiquidGlassDialogRoot));
+            IsLiquidGlassLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             RootGrid.Background = new SolidColorBrush(Colors.Transparent);
 
             LgDialogBackdrop.AttachWindow(this);
@@ -466,7 +474,9 @@ public sealed partial class RollCallDialogWindow : Window
         }
 
         // WinUI Fluent standalone layout
-        RootGrid.FindName(nameof(WinUiDialogRoot));
+        IsWinUiLoaded = true;
+        Bindings?.Initialize();
+        Bindings?.Update();
         WinUiTitleText.Text = _request.Title;
 
         if (_request.IsBusyIndeterminate)

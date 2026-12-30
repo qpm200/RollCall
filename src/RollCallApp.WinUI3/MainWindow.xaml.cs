@@ -40,6 +40,12 @@ public sealed partial class MainWindow : Window
     private string? _lastStatusNoticeTip;
     private string? _lastEmptyCardTip;
 
+    public bool IsWinUiLoaded { get; private set; }
+    public bool IsMd3Loaded { get; private set; }
+    public bool IsMd3DialLoaded { get; private set; }
+    public bool IsLiquidGlassLoaded { get; private set; }
+    public bool IsStyleMorphPulseLoaded { get; private set; }
+
     private MenuFlyout? _contextMenu;
     private MenuFlyout? _moreMenu;
     private DispatcherTimer? _developerHoldTimer;
@@ -99,7 +105,15 @@ public sealed partial class MainWindow : Window
             : AppSettings.DefaultWindowTitle;
         Title = initialTitle;
 
-        // Realize ONLY the active startup style subtree (other styles stay unloaded via x:Load="False").
+        _edgeAutoHide = new EdgeAutoHideController(this);
+        _edgeAutoHide.DynamicIslandDockedChanged += OnEdgeDynamicIslandDockedChanged;
+        _edgeAutoHide.RestoredFromEdge += OnEdgeRestoredFromEdge;
+        if (initialSettings is not null)
+        {
+            _edgeAutoHide.SetEnabled(initialSettings.EdgeAutoHideEnabled);
+        }
+
+        // Realize ONLY the active startup style subtree (other styles stay unloaded via x:Load="{x:Bind ...}").
         AppUiStyle startupStyle = app.CurrentUiStyle;
         EnsureStyleSubtreeRealized(startupStyle);
 
@@ -113,14 +127,6 @@ public sealed partial class MainWindow : Window
             tallTitleBar: true,
             savedLeftPx: initialSettings?.WindowLeftPx,
             savedTopPx: initialSettings?.WindowTopPx);
-
-        _edgeAutoHide = new EdgeAutoHideController(this);
-        _edgeAutoHide.DynamicIslandDockedChanged += OnEdgeDynamicIslandDockedChanged;
-        _edgeAutoHide.RestoredFromEdge += OnEdgeRestoredFromEdge;
-        if (initialSettings is not null)
-        {
-            _edgeAutoHide.SetEnabled(initialSettings.EdgeAutoHideEnabled);
-        }
 
         AppWindow.Changed += OnMainAppWindowChanged;
 
@@ -189,7 +195,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _ = RootGrid.FindName(nameof(WinUiRootContainer));
+        IsWinUiLoaded = true;
+        Bindings?.Initialize();
+        Bindings?.Update();
         _winUiRealized = true;
 
         AppTitleBar.Title = Title;

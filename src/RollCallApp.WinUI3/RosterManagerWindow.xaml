@@ -22,7 +22,7 @@
         </Grid.KeyboardAccelerators>
 
         <!-- Style 1: Windows 11 Fluent (lazy-loaded via x:Load) -->
-        <Grid x:Name="WinUiRootContainer" x:Load="False">
+        <Grid x:Name="WinUiRootContainer" x:Load="{x:Bind IsWinUiLoaded, Mode=OneWay}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -336,7 +336,7 @@
         </Grid>
 
         <!-- Style 2: Android 16 Material 3 Expressive (lazy-loaded via x:Load) -->
-        <Grid x:Name="Md3RootContainer" x:Load="False" Visibility="Collapsed">
+        <Grid x:Name="Md3RootContainer" x:Load="{x:Bind IsMd3Loaded, Mode=OneWay}" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -706,7 +706,7 @@
         </Grid>
 
         <!-- Style 3: Apple Liquid Glass Crystal Sheet (lazy-loaded via x:Load) -->
-        <Grid x:Name="LiquidGlassRootContainer" x:Load="False" Visibility="Collapsed">
+        <Grid x:Name="LiquidGlassRootContainer" x:Load="{x:Bind IsLiquidGlassLoaded, Mode=OneWay}" Visibility="Collapsed">
             <lg:LiquidGlassSheetBackground x:Name="LgSheetBackdrop" PanelMarginDip="14" CornerRadiusDip="28" />
 
             <Grid Margin="14">

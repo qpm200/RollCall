@@ -26,7 +26,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _ = RootGrid.FindName(nameof(LiquidGlassRootContainer));
+        IsLiquidGlassLoaded = true;
+        Bindings?.Initialize();
+        Bindings?.Update();
         _lgRealized = true;
 
         LiquidGlassRootContainer.AttachHost(this, CreateMenuBindings());

@@ -66,6 +66,9 @@ public sealed partial class RosterManagerWindow : Window
 
     public bool UsedExcludeAll => _usedExcludeAll;
     public bool ImportedNewRoster => _importedNewRoster;
+    public bool IsWinUiLoaded { get; private set; }
+    public bool IsMd3Loaded { get; private set; }
+    public bool IsLiquidGlassLoaded { get; private set; }
 
     public RosterManagerWindow(
         Window owner,
@@ -158,7 +161,9 @@ public sealed partial class RosterManagerWindow : Window
 
         if (style == AppUiStyle.WinUI && !_winUiRealized)
         {
-            RootGrid.FindName(nameof(WinUiRootContainer));
+            IsWinUiLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _winUiRealized = true;
             AppTitleBar.Subtitle = fileName;
             ToolTipService.SetToolTip(OpenFolderButton, folderTip);
@@ -170,7 +175,9 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.Material3 && !_md3Realized)
         {
-            RootGrid.FindName(nameof(Md3RootContainer));
+            IsMd3Loaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _md3Realized = true;
             Md3SubtitleText.Text = fileName;
             ToolTipService.SetToolTip(Md3OpenFolderBtn, folderTip);
@@ -180,7 +187,9 @@ public sealed partial class RosterManagerWindow : Window
         }
         else if (style == AppUiStyle.LiquidGlass && !_lgRealized)
         {
-            RootGrid.FindName(nameof(LiquidGlassRootContainer));
+            IsLiquidGlassLoaded = true;
+            Bindings?.Initialize();
+            Bindings?.Update();
             _lgRealized = true;
             LgSubtitleText.Text = fileName;
             ToolTipService.SetToolTip(LgOpenFolderBtn, folderTip);
