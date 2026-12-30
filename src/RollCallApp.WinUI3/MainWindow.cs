@@ -1,6 +1,8 @@
 #nullable enable
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RollCallApp.WinUI3.Helpers;
+using RollCallApp.WinUI3.ViewModels;
 using RollCallCore;
 
 namespace RollCallApp.WinUI3;

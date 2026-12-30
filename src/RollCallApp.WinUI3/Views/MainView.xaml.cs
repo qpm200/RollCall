@@ -232,7 +232,7 @@ public sealed partial class MainView : UserControl
         }
     }
 
-    private void OnMainAppWindowChanged(_hostWindow.AppWindow sender, AppWindowChangedEventArgs args)
+    private void OnMainAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_isClosed)
         {

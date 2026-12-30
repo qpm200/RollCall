@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RollCallApp.WinUI3.Models;
+using RollCallCore;
 
 namespace RollCallApp.WinUI3;
 
