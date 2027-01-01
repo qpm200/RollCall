@@ -50,29 +50,20 @@ internal static class TransparentWindowHelper
 
     private const uint WmEraseBkgnd = 0x0014;
     private const uint WmNcDestroy = 0x0082;
-    private const uint WmNcHitTest = 0x0084;
-    private const uint WmDpiChanged = 0x02E0;
     private const uint WmDwmCompositionChanged = 0x031E;
 
     private const int WmNcLButtonDown = 0x00A1;
-    private const nint HtTransparent = -1;
     private const nint HtCaption = 2;
 
     private static nint s_dispatcherQueueController;
     private static Windows.UI.Composition.Compositor? s_sharedCompositor;
     private static nuint s_subclassIdCounter = 7001;
     private static readonly ConditionalWeakTable<Window, WindowTransparencyState> s_windowStates = new();
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, WindowTransparencyState> s_hwndStates = new();
 
     internal static string LastDiagnostics { get; private set; } = "uninitialized";
 
     private sealed class WindowTransparencyState
     {
-        public Window? HostWindow;
-        public nint Hwnd;
-        public double CachedDpiScale;
-        public int LastClientX = int.MinValue;
-        public int LastClientY = int.MinValue;
         public bool IsTransparentActive;
         public bool HasSavedStyles;
         public nint SavedStyle;
@@ -361,37 +352,27 @@ internal static class TransparentWindowHelper
     }
 
     /// <summary>
-    /// Event-driven gap click-through: stays at 0Hz when cursor is outside the window or hovering
-    /// over an opaque island pill (handled directly in WM_NCHITTEST with 0ms latency), and only
-    /// activates a lightweight recovery timer while WS_EX_TRANSPARENT is engaged inside a gap so
-    /// leaving the gap restores interactive hit-testing immediately.
+    /// Continuously polls cursor hit-testing against floating Liquid Glass islands so mouse clicks
+    /// in transparent gaps pass directly through to PowerPoint/Desktop while never swallowing first
+    /// clicks or missing layout expansions when the cursor is stationary.
     /// </summary>
     public static void EnableDynamicGapClickThrough(Window window, Func<Point, bool> isInteractiveHitDip)
     {
         WindowTransparencyState state = s_windowStates.GetOrCreateValue(window);
-        state.HostWindow = window;
         state.HitTestCallback = isInteractiveHitDip;
-        state.LastClientX = int.MinValue;
-        state.LastClientY = int.MinValue;
 
-        nint hwnd = WindowNative.GetWindowHandle(window);
-        if (hwnd != 0)
+        if (state.ClickThroughTimer is not null)
         {
-            state.Hwnd = hwnd;
-            state.CachedDpiScale = WindowHelper.GetScaleFactor(window);
-            s_hwndStates[hwnd] = state;
+            state.ClickThroughTimer.Start();
+            UpdateGapClickThroughState(window, state);
+            return;
         }
 
-        if (state.ClickThroughTimer is null)
-        {
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(24) };
-            timer.Tick += (_, _) => PollGapExitTick(window, state);
-            state.ClickThroughTimer = timer;
-        }
-
-        // Start stopped (0Hz idle): WM_NCHITTEST will engage click-through on demand.
-        state.ClickThroughTimer.Stop();
-        SetClickThroughFlag(window, state, enable: false);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(28) };
+        timer.Tick += (_, _) => UpdateGapClickThroughState(window, state);
+        state.ClickThroughTimer = timer;
+        timer.Start();
+        UpdateGapClickThroughState(window, state);
     }
 
     public static void DisableDynamicGapClickThrough(Window window)
@@ -399,11 +380,6 @@ internal static class TransparentWindowHelper
         if (!s_windowStates.TryGetValue(window, out WindowTransparencyState? state))
         {
             return;
-        }
-
-        if (state.Hwnd != 0)
-        {
-            s_hwndStates.TryRemove(state.Hwnd, out _);
         }
 
         if (state.ClickThroughTimer is not null)
@@ -429,7 +405,6 @@ internal static class TransparentWindowHelper
         }
 
         state.ClickThroughBlockCount++;
-        state.ClickThroughTimer?.Stop();
         SetClickThroughFlag(window, state, enable: false);
     }
 
@@ -445,75 +420,20 @@ internal static class TransparentWindowHelper
             state.ClickThroughBlockCount--;
         }
 
-        state.LastClientX = int.MinValue;
-        state.LastClientY = int.MinValue;
+        UpdateGapClickThroughState(window, state);
     }
 
-    private static bool TryHandleNcHitTestGap(nint hwnd, nint lParam)
-    {
-        if (!s_hwndStates.TryGetValue(hwnd, out WindowTransparencyState? state) ||
-            !state.IsTransparentActive ||
-            state.HitTestCallback is null ||
-            state.ClickThroughBlockCount > 0)
-        {
-            return false;
-        }
-
-        int screenX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
-        int screenY = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
-        var pt = new WindowHelper.POINT { X = screenX, Y = screenY };
-        if (!ScreenToClient(hwnd, ref pt) || !GetClientRect(hwnd, out RECT clientRect))
-        {
-            return false;
-        }
-
-        bool insideClient = pt.X >= clientRect.Left && pt.X < clientRect.Right &&
-                            pt.Y >= clientRect.Top && pt.Y < clientRect.Bottom;
-        if (!insideClient)
-        {
-            return false;
-        }
-
-        double scale = state.CachedDpiScale;
-        if (scale <= 0.1)
-        {
-            uint dpi = WindowHelper.GetDpiForWindow(hwnd);
-            scale = dpi == 0 ? 1.0 : dpi / 96.0;
-            state.CachedDpiScale = scale;
-        }
-
-        state.LastClientX = pt.X;
-        state.LastClientY = pt.Y;
-
-        var dipPoint = new Point(pt.X / scale, pt.Y / scale);
-        bool hitIsland = state.HitTestCallback(dipPoint);
-        if (!hitIsland && state.HostWindow is not null)
-        {
-            SetClickThroughFlag(state.HostWindow, state, enable: true);
-            if (state.ClickThroughTimer is DispatcherTimer timer && !timer.IsEnabled)
-            {
-                timer.Start();
-            }
-
-            return true;
-        }
-
-        return false;
-    }
-
-    private static void PollGapExitTick(Window window, WindowTransparencyState state)
+    private static void UpdateGapClickThroughState(Window window, WindowTransparencyState state)
     {
         if (!state.IsTransparentActive || state.HitTestCallback is null || state.ClickThroughBlockCount > 0)
         {
-            state.ClickThroughTimer?.Stop();
             SetClickThroughFlag(window, state, enable: false);
             return;
         }
 
-        nint hwnd = state.Hwnd != 0 ? state.Hwnd : WindowNative.GetWindowHandle(window);
+        nint hwnd = WindowNative.GetWindowHandle(window);
         if (hwnd == 0 || !IsWindowVisible(hwnd))
         {
-            state.ClickThroughTimer?.Stop();
             SetClickThroughFlag(window, state, enable: false);
             return;
         }
@@ -525,7 +445,6 @@ internal static class TransparentWindowHelper
 
         if (!ScreenToClient(hwnd, ref pt) || !GetClientRect(hwnd, out RECT clientRect))
         {
-            state.ClickThroughTimer?.Stop();
             SetClickThroughFlag(window, state, enable: false);
             return;
         }
@@ -534,32 +453,14 @@ internal static class TransparentWindowHelper
                             pt.Y >= clientRect.Top && pt.Y < clientRect.Bottom;
         if (!insideClient)
         {
-            // Cursor exited the transparent window -> turn off WS_EX_TRANSPARENT & stop timer (0Hz idle!)
-            state.LastClientX = int.MinValue;
-            state.LastClientY = int.MinValue;
-            state.ClickThroughTimer?.Stop();
             SetClickThroughFlag(window, state, enable: false);
             return;
         }
 
-        if (pt.X == state.LastClientX && pt.Y == state.LastClientY)
-        {
-            return;
-        }
-
-        state.LastClientX = pt.X;
-        state.LastClientY = pt.Y;
-
-        double scale = state.CachedDpiScale > 0.1 ? state.CachedDpiScale : WindowHelper.GetScaleFactor(window);
-        state.CachedDpiScale = scale;
+        double scale = WindowHelper.GetScaleFactor(window);
         var dipPoint = new Point(pt.X / scale, pt.Y / scale);
         bool hitIsland = state.HitTestCallback(dipPoint);
-        if (hitIsland)
-        {
-            // Cursor moved back onto an interactive glass capsule -> immediately restore clicks & stop timer (0Hz!)
-            state.ClickThroughTimer?.Stop();
-            SetClickThroughFlag(window, state, enable: false);
-        }
+        SetClickThroughFlag(window, state, enable: !hitIsland);
     }
 
     private static void SetClickThroughFlag(Window window, WindowTransparencyState state, bool enable)
@@ -960,20 +861,6 @@ internal static class TransparentWindowHelper
                         return 1;
                     }
                 }
-                else if (uMsg == WmNcHitTest)
-                {
-                    if (TryHandleNcHitTestGap(hWnd, lParam))
-                    {
-                        return HtTransparent;
-                    }
-                }
-                else if (uMsg == WmDpiChanged)
-                {
-                    if (s_hwndStates.TryGetValue(hWnd, out WindowTransparencyState? dpiState))
-                    {
-                        dpiState.CachedDpiScale = 0.0;
-                    }
-                }
                 else if (uMsg == WmDwmCompositionChanged)
                 {
                     ConfigureDwmForTransparency(hWnd);
@@ -981,7 +868,6 @@ internal static class TransparentWindowHelper
                 }
                 else if (uMsg == WmNcDestroy)
                 {
-                    s_hwndStates.TryRemove(hWnd, out _);
                     nint res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
                     DetachSubclass();
                     return res;

@@ -517,7 +517,7 @@ public sealed partial class RosterManagerView : UserControl
             return;
         }
 
-        ApplyStyleChromeAndBrushes(style, animateResize: true);
+        ApplyStyleChromeAndBrushes(style, animateResize: false);
         if (style == AppUiStyle.LiquidGlass && _lgRealized)
         {
             LgSheetBackdrop.RefreshSurface();
@@ -1504,24 +1504,23 @@ public sealed partial class RosterManagerView : UserControl
         RosterEntry[] result = _allItems
             .Select(item => new RosterEntry(item.Name, item.IsExcluded))
             .ToArray();
-        Complete(result);
-        _ = CloseGracefullyAsync();
+        _ = CloseGracefullyAsync(result);
     }
 
     private void CancelAndClose()
     {
-        Complete(null);
-        _ = CloseGracefullyAsync();
+        _ = CloseGracefullyAsync(null);
     }
 
-    private async Task CloseGracefullyAsync()
+    private async Task CloseGracefullyAsync(RosterEntry[]? result)
     {
-        if (_isClosingAnimated)
+        if (_isClosingAnimated || _resultSet)
         {
             return;
         }
 
         _isClosingAnimated = true;
+        IsHitTestVisible = false;
         try
         {
             await WindowMotionHelper.PlayWindowExitAsync(RootGrid, _activeStyle);
@@ -1530,6 +1529,7 @@ public sealed partial class RosterManagerView : UserControl
         {
         }
 
+        Complete(result);
         _hostWindow.Close();
     }
 

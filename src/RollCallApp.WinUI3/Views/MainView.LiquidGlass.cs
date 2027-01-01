@@ -16,6 +16,8 @@ public sealed partial class MainView : UserControl
     private bool _lgRealized;
     private bool _isLiquidGlassExpanded;
     private bool _isLiquidGlassMenuExpanded;
+    private bool _lgExpandPausedEdgeHide;
+    private bool _lgMenuPausedEdgeHide;
     private PointInt32? _lgPreMenuPos;
 
     internal bool IsLiquidGlassStyle => _activeUiStyle == AppUiStyle.LiquidGlass;
@@ -203,6 +205,11 @@ public sealed partial class MainView : UserControl
     {
         CancelTempStrikeoutAnimation();
 
+        if (_edgeAutoHide.IsHiddenAtEdge)
+        {
+            _edgeAutoHide.ForceShowFromEdge(animate: false);
+        }
+
         // Allow Space (or clicking primary button) during spotlight braking/holding to fast-forward settle.
         if (_session.CanFastForwardReveal &&
             _lgRealized &&
@@ -267,7 +274,17 @@ public sealed partial class MainView : UserControl
     private void ExpandAndStartLiquidGlassSpotlight(RollCallUiState rollingState)
     {
         EnsureLiquidGlassSubtreeRealized();
-        _edgeAutoHide.Pause();
+        if (_edgeAutoHide.IsHiddenAtEdge)
+        {
+            _edgeAutoHide.ForceShowFromEdge(animate: false);
+        }
+
+        if (!_lgExpandPausedEdgeHide)
+        {
+            _lgExpandPausedEdgeHide = true;
+            _edgeAutoHide.Pause();
+        }
+
         if (_isLiquidGlassMenuExpanded)
         {
             LiquidGlassRootContainer.CloseMenu(animate: false);
@@ -299,6 +316,30 @@ public sealed partial class MainView : UserControl
         ApplyUiState(ui, syncDisplay: true);
     }
 
+    private void ReleaseLiquidGlassExpandEdgePause()
+    {
+        if (_lgExpandPausedEdgeHide)
+        {
+            _lgExpandPausedEdgeHide = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
+    private void ReleaseLiquidGlassMenuEdgePause()
+    {
+        if (_lgMenuPausedEdgeHide)
+        {
+            _lgMenuPausedEdgeHide = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
+        }
+    }
+
     private void CollapseLiquidGlassIsland(bool animate)
     {
         _isLiquidGlassExpanded = false;
@@ -316,26 +357,32 @@ public sealed partial class MainView : UserControl
             returnToSavedCompactAnchor: true,
             onCompleted: () =>
             {
-                if (!_isClosed && !_isSecondaryWindowOpen && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
+                ReleaseLiquidGlassExpandEdgePause();
+                if (!_isClosed && _lgRealized)
                 {
-                    _edgeAutoHide.Resume();
-                    if (_lgRealized)
-                    {
-                        LiquidGlassRootContainer.RefreshBackdrop();
-                    }
+                    LiquidGlassRootContainer.RefreshBackdrop();
                 }
             });
 
-        if (!animate && !_isClosed && !_isSecondaryWindowOpen && !_isLiquidGlassMenuExpanded)
+        if (!animate)
         {
-            _edgeAutoHide.Resume();
+            ReleaseLiquidGlassExpandEdgePause();
         }
     }
 
     private void OnLiquidGlassMenuOpenChanged(bool open)
     {
-        if (_isClosed || !IsLiquidGlassStyle || !_lgRealized)
+        if (_isClosed || !_lgRealized)
         {
+            ReleaseLiquidGlassMenuEdgePause();
+            return;
+        }
+
+        if (!IsLiquidGlassStyle)
+        {
+            _isLiquidGlassMenuExpanded = false;
+            _lgPreMenuPos = null;
+            ReleaseLiquidGlassMenuEdgePause();
             return;
         }
 
@@ -344,7 +391,12 @@ public sealed partial class MainView : UserControl
 
         if (open)
         {
-            _edgeAutoHide.Pause();
+            if (!_lgMenuPausedEdgeHide)
+            {
+                _lgMenuPausedEdgeHide = true;
+                _edgeAutoHide.Pause();
+            }
+
             PointInt32 currentPos = _hostWindow.AppWindow.Position;
             _lgPreMenuPos = currentPos;
 
@@ -403,12 +455,7 @@ public sealed partial class MainView : UserControl
             }
 
             _lgPreMenuPos = null;
-
-            if (!_isSecondaryWindowOpen && !_isLiquidGlassExpanded)
-            {
-                _edgeAutoHide.Resume();
-            }
-
+            ReleaseLiquidGlassMenuEdgePause();
             LiquidGlassRootContainer.RefreshBackdrop();
         }
     }

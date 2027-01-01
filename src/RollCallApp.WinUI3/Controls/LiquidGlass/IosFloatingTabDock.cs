@@ -47,11 +47,6 @@ public sealed class IosFloatingTabDock : Grid
     private int _targetW;
     private int _targetH;
     private float _targetDpi;
-    private bool _dockContentDirty = true;
-    private int _renderedActiveIdx = -1;
-    private CanvasGeometry? _railClipGeom;
-    private float _railClipW;
-    private float _railClipH;
     private bool _hasKeyboardFocus;
 
     public event EventHandler<int>? SelectedIndexChanged;
@@ -69,7 +64,6 @@ public sealed class IosFloatingTabDock : Grid
 
             _selectedIndex = clamped;
             _posSpring.Target = clamped;
-            _dockContentDirty = true;
             if (!UiMotion.IsEnabled)
             {
                 _posSpring.Snap(clamped);
@@ -189,7 +183,6 @@ public sealed class IosFloatingTabDock : Grid
         _labels = labels;
         _selectedIndex = Math.Clamp(_selectedIndex, 0, _labels.Length - 1);
         _posSpring.Snap(_selectedIndex);
-        _dockContentDirty = true;
         _canvas.Invalidate();
     }
 
@@ -201,7 +194,6 @@ public sealed class IosFloatingTabDock : Grid
         }
 
         _isDark = isDark;
-        _dockContentDirty = true;
         _canvas.Invalidate();
     }
 
@@ -226,13 +218,8 @@ public sealed class IosFloatingTabDock : Grid
         _renderer.ResetDeviceResources();
         _dockContentTarget?.Dispose();
         _dockContentTarget = null;
-        _railClipGeom?.Dispose();
-        _railClipGeom = null;
         _targetW = 0;
         _targetH = 0;
-        _railClipW = 0f;
-        _railClipH = 0f;
-        _dockContentDirty = true;
     }
 
     private void OnDockPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -288,7 +275,6 @@ public sealed class IosFloatingTabDock : Grid
         bool changed = targetIdx != _selectedIndex;
         _selectedIndex = targetIdx;
         _posSpring.Target = targetIdx;
-        _dockContentDirty = true;
         StartLoop();
 
         if (changed)
@@ -392,8 +378,7 @@ public sealed class IosFloatingTabDock : Grid
             _targetW = tw;
             _targetH = th;
             _targetDpi = sender.Dpi;
-            _dockContentDirty = true;
-        }
+            }
 
         float segW = (w - pad * 2f) / _labels.Length;
         double lift = Math.Clamp(_liftSpring.Value, 0.0, 1.15);
@@ -411,11 +396,8 @@ public sealed class IosFloatingTabDock : Grid
             thumbH * 0.5);
 
         int currentActiveIdx = Math.Clamp((int)Math.Round(_posSpring.Value), 0, _labels.Length - 1);
-        if (_dockContentDirty || _renderedActiveIdx != currentActiveIdx)
+        using (CanvasDrawingSession cds = _dockContentTarget.CreateDrawingSession())
         {
-            _dockContentDirty = false;
-            _renderedActiveIdx = currentActiveIdx;
-            using CanvasDrawingSession cds = _dockContentTarget.CreateDrawingSession();
             cds.Clear(railFill);
             for (int i = 0; i < _labels.Length; i++)
             {
@@ -429,22 +411,16 @@ public sealed class IosFloatingTabDock : Grid
             }
         }
 
-        if (_railClipGeom is null || Math.Abs(_railClipW - w) > 0.25f || Math.Abs(_railClipH - h) > 0.25f)
-        {
-            _railClipGeom?.Dispose();
-            _railClipGeom = CanvasGeometry.CreateRoundedRectangle(
-                sender,
-                (float)railRect.X,
-                (float)railRect.Y,
-                (float)railRect.Width,
-                (float)railRect.Height,
-                (float)railRect.EffectiveRadius,
-                (float)railRect.EffectiveRadius);
-            _railClipW = w;
-            _railClipH = h;
-        }
+        using CanvasGeometry railClip = CanvasGeometry.CreateRoundedRectangle(
+            sender,
+            (float)railRect.X,
+            (float)railRect.Y,
+            (float)railRect.Width,
+            (float)railRect.Height,
+            (float)railRect.EffectiveRadius,
+            (float)railRect.EffectiveRadius);
 
-        using (ds.CreateLayer(1.0f, _railClipGeom))
+        using (ds.CreateLayer(1.0f, railClip))
         {
             ds.DrawImage(_dockContentTarget);
         }

@@ -139,10 +139,17 @@ internal sealed class Md3ExpressiveMenu : IDisposable
             return;
         }
 
-        if (_popup.IsOpen)
+        if (_popup.IsOpen && !_isClosing)
         {
             Close(animate: true);
             return;
+        }
+
+        if (_popup.IsOpen)
+        {
+            _isClosing = false;
+            StopAnimation();
+            _popup.IsOpen = false;
         }
 
         _brushes = brushes;

@@ -28,24 +28,6 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
 
     private static readonly Lazy<byte[]?> s_shaderBytes = new(LoadEmbeddedShaderBytes);
 
-    private readonly record struct ShadowCacheKey(
-        int WidthHalfDip,
-        int HeightHalfDip,
-        int RadiusHalfDip,
-        int BlurHalfDip,
-        int OffsetYHalfDip,
-        bool IsDark,
-        int DpiInt);
-
-    private sealed class ShadowCacheEntry
-    {
-        public required CanvasRenderTarget Target;
-        public required float PadDip;
-        public long LastUsedTick;
-    }
-
-    private const int MaxShadowCacheEntries = 28;
-
     private PixelShaderEffect? _shaderEffect;
     private bool _shaderChecked;
     private bool _shaderSupported;
@@ -60,9 +42,6 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
     private int _scenicH;
     private float _scenicDpi;
     private bool _scenicIsDark;
-
-    private readonly Dictionary<ShadowCacheKey, ShadowCacheEntry> _shadowCache = new();
-    private long _shadowUseCounter;
 
     private bool _disposed;
 
@@ -87,8 +66,7 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
         {
             var effect = new PixelShaderEffect(bytes)
             {
-                Source1Mapping = SamplerCoordinateMapping.Offset,
-                MaxSamplerOffset = 64,
+                Source1Mapping = SamplerCoordinateMapping.Unknown,
                 Source1BorderMode = EffectBorderMode.Hard,
                 Source1Interpolation = CanvasImageInterpolation.Linear
             };
@@ -125,23 +103,11 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
 
         _scenicCache?.Dispose();
         _scenicCache = null;
-
-        ClearShadowCache();
-    }
-
-    private void ClearShadowCache()
-    {
-        foreach (ShadowCacheEntry entry in _shadowCache.Values)
-        {
-            entry.Target.Dispose();
-        }
-
-        _shadowCache.Clear();
     }
 
     /// <summary>
     /// Uploads the latest DesktopBackdropSampler BGRA frame into a reusable Win2D CanvasBitmap
-    /// with CanvasAlphaMode.Ignore (zero CPU alpha-fix loop!) and skips GPU upload when generation matches.
+    /// without reallocating GPU textures when dimensions match.
     /// </summary>
     public CanvasBitmap? GetOrUpdateDesktopBitmap(
         ICanvasResourceCreator creator,
@@ -170,8 +136,7 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
                 w,
                 h,
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
-                dpi,
-                CanvasAlphaMode.Ignore);
+                dpi);
             _desktopBmpW = w;
             _desktopBmpH = h;
             _uploadedGeneration = sampler.CaptureGeneration;
@@ -218,109 +183,6 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
         using CanvasDrawingSession ds = _scenicCache.CreateDrawingSession();
         DrawScenicWallpaper(ds, w, h, isDark);
         return _scenicCache;
-    }
-
-    /// <summary>
-    /// Draws a cached hollow cutout drop shadow strictly OUTSIDE the glass capsule:
-    /// static capsule shadows render once into a tight offscreen target and blit in O(1)
-    /// (eliminating 8-18 GaussianBlurEffect GPU passes + boolean geometry exclusions per frame).
-    /// </summary>
-    public void DrawCachedCutoutShadow(
-        CanvasDrawingSession ds,
-        ICanvasResourceCreator creator,
-        GlassRoundedRect rect,
-        float blurDip,
-        float offsetYDip,
-        float dpi,
-        bool isDark,
-        float opacityScale = 1.0f,
-        bool allowCache = true)
-    {
-        if (opacityScale <= 0.01f || rect.Width <= 1.0 || rect.Height <= 1.0)
-        {
-            return;
-        }
-
-        if (!allowCache || _disposed)
-        {
-            DrawCutoutShadow(ds, creator, rect, blurDip, offsetYDip, isDark, opacityScale);
-            return;
-        }
-
-        var key = new ShadowCacheKey(
-            WidthHalfDip: (int)Math.Round(rect.Width * 2.0),
-            HeightHalfDip: (int)Math.Round(rect.Height * 2.0),
-            RadiusHalfDip: (int)Math.Round(rect.EffectiveRadius * 2.0),
-            BlurHalfDip: (int)Math.Round(blurDip * 2.0),
-            OffsetYHalfDip: (int)Math.Round(offsetYDip * 2.0),
-            IsDark: isDark,
-            DpiInt: (int)Math.Round(dpi));
-
-        if (!_shadowCache.TryGetValue(key, out ShadowCacheEntry? entry))
-        {
-            if (_shadowCache.Count >= MaxShadowCacheEntries)
-            {
-                EvictOldestShadowEntry();
-            }
-
-            float pad = MathF.Ceiling(blurDip * 2.4f + MathF.Abs(offsetYDip) + 4f);
-            float targetW = (float)Math.Ceiling(rect.Width + pad * 2f);
-            float targetH = (float)Math.Ceiling(rect.Height + pad * 2f);
-            var target = new CanvasRenderTarget(creator, targetW, targetH, dpi);
-            var localRect = new GlassRoundedRect(pad, pad, rect.Width, rect.Height, rect.EffectiveRadius);
-
-            using (CanvasDrawingSession sds = target.CreateDrawingSession())
-            {
-                sds.Clear(Color.FromArgb(0, 0, 0, 0));
-                DrawCutoutShadow(sds, creator, localRect, blurDip, offsetYDip, isDark, opacityScale: 1.0f);
-            }
-
-            entry = new ShadowCacheEntry
-            {
-                Target = target,
-                PadDip = pad,
-                LastUsedTick = ++_shadowUseCounter
-            };
-            _shadowCache[key] = entry;
-        }
-        else
-        {
-            entry.LastUsedTick = ++_shadowUseCounter;
-        }
-
-        var destOrigin = new Vector2((float)(rect.X - entry.PadDip), (float)(rect.Y - entry.PadDip));
-        if (opacityScale >= 0.999f)
-        {
-            ds.DrawImage(entry.Target, destOrigin);
-        }
-        else
-        {
-            var srcBounds = entry.Target.Bounds;
-            var destRect = new Rect(destOrigin.X, destOrigin.Y, srcBounds.Width, srcBounds.Height);
-            ds.DrawImage(entry.Target, destRect, srcBounds, opacityScale);
-        }
-    }
-
-    private void EvictOldestShadowEntry()
-    {
-        ShadowCacheKey oldestKey = default;
-        long oldestTick = long.MaxValue;
-        bool found = false;
-
-        foreach (var kv in _shadowCache)
-        {
-            if (kv.Value.LastUsedTick < oldestTick)
-            {
-                oldestTick = kv.Value.LastUsedTick;
-                oldestKey = kv.Key;
-                found = true;
-            }
-        }
-
-        if (found && _shadowCache.Remove(oldestKey, out ShadowCacheEntry? removed))
-        {
-            removed.Target.Dispose();
-        }
     }
 
     /// <summary>
@@ -431,9 +293,7 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
         if (_shaderSupported && _shaderEffect is not null && sourceBackdrop is not null)
         {
             float dpiScale = Math.Max(0.5f, dpi / 96.0f);
-            float safeMagnify = Math.Max(1.0f, lensMagnify);
             _shaderEffect.Source1 = sourceBackdrop;
-            _shaderEffect.MaxSamplerOffset = LiquidGlassOptics.ComputeMaxSamplerOffsetPx(rect, spec, dpiScale, safeMagnify);
             _shaderEffect.Properties["uRect"] = new Vector4(
                 (float)rect.X,
                 (float)rect.Y,
@@ -463,21 +323,12 @@ internal sealed class Win2dLiquidGlassRenderer : IDisposable
                 dpiScale,
                 spec.Mode == LiquidGlassOpticsMode.RaisedTransparentLens ? 1.0f : 0.0f,
                 isDark ? 1.0f : 0.0f,
-                safeMagnify);
+                Math.Max(1.0f, lensMagnify));
 
             var clipRect = new Rect(rect.X - 1.5, rect.Y - 1.5, rect.Width + 3.0, rect.Height + 3.0);
-            if (opacity >= 0.999f)
+            using (ds.CreateLayer(opacity, clipRect))
             {
-                // Draw sourceRect at identical origin: clips output cleanly with zero D2D PushLayer/PopLayer
-                // while keeping D2DGetScenePosition() 1:1 aligned with canvas DIP coordinates.
-                ds.DrawImage(_shaderEffect, new Vector2((float)clipRect.X, (float)clipRect.Y), clipRect);
-            }
-            else
-            {
-                using (ds.CreateLayer(opacity, clipRect))
-                {
-                    ds.DrawImage(_shaderEffect, new Vector2((float)clipRect.X, (float)clipRect.Y), clipRect);
-                }
+                ds.DrawImage(_shaderEffect);
             }
 
             return;

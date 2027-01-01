@@ -664,12 +664,27 @@ public sealed class Md3FilterChip : UserControl
 }
 
 /// <summary>
-/// Authentic Material 3 Expressive 52x32 Switch with thumb diameter morph (18dp <-> 24dp, widening on press),
-/// inner cross/check glyph swap (× <-> ✓), and keyboard focus ring + Space/Enter toggle.
+/// Authentic Android Material 3 52x32 Switch:
+/// - Track 52x32 (radius 16): OFF uses SurfaceHighest + 2dp outline; ON uses solid Primary with NO outline (zero AA seam).
+/// - Thumb: 16dp clean circle when OFF (center x=16dp), 24dp circle with ✓ when ON (center x=36dp, exact 4dp inset),
+///   28dp centered circle on press, with layout rounding and pixel-snapped positioning.
 /// </summary>
 public sealed class Md3Switch : UserControl
 {
-    private readonly Grid _host = new() { Width = 52, Height = 32 };
+    private const double TrackWidthDip = 52.0;
+    private const double TrackHeightDip = 32.0;
+    private const double OffThumbSizeDip = 16.0;
+    private const double OnThumbSizeDip = 24.0;
+    private const double PressedThumbSizeDip = 28.0;
+    private const double OffCenterXDip = 16.0;
+    private const double OnCenterXDip = 36.0;
+
+    private readonly Grid _host = new()
+    {
+        Width = TrackWidthDip,
+        Height = TrackHeightDip,
+        UseLayoutRounding = true
+    };
     private readonly Border _focusRing = new()
     {
         Margin = new Thickness(-3),
@@ -679,33 +694,52 @@ public sealed class Md3Switch : UserControl
         IsHitTestVisible = false,
         Opacity = 0.0
     };
-    private readonly Border _track = new()
+    private readonly Border _trackFill = new()
     {
-        Width = 52,
-        Height = 32,
+        Width = TrackWidthDip,
+        Height = TrackHeightDip,
         CornerRadius = new CornerRadius(16),
-        BorderThickness = new Thickness(2)
+        BorderThickness = new Thickness(0),
+        IsHitTestVisible = false
+    };
+    private readonly Border _trackOutline = new()
+    {
+        Width = TrackWidthDip,
+        Height = TrackHeightDip,
+        CornerRadius = new CornerRadius(16),
+        BorderThickness = new Thickness(2),
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false
     };
 
-    private readonly Canvas _canvas = new() { Width = 48, Height = 28 };
+    private readonly Canvas _canvas = new()
+    {
+        Width = TrackWidthDip,
+        Height = TrackHeightDip,
+        UseLayoutRounding = true,
+        IsHitTestVisible = false
+    };
     private readonly Border _thumb = new()
     {
-        Width = 18,
-        Height = 18,
-        CornerRadius = new CornerRadius(12)
+        Width = OffThumbSizeDip,
+        Height = OffThumbSizeDip,
+        CornerRadius = new CornerRadius(OffThumbSizeDip * 0.5),
+        BorderThickness = new Thickness(0),
+        UseLayoutRounding = true,
+        IsHitTestVisible = false
     };
     private readonly FontIcon _glyph = new()
     {
-        Glyph = "\uE711", // ×
-        FontSize = 10,
+        Glyph = "\uE73E", // ✓
+        FontSize = 13,
         HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center
+        VerticalAlignment = VerticalAlignment.Center,
+        Opacity = 0.0
     };
 
     private readonly Stopwatch _clock = new();
     private readonly Md3SpringState _posSpring = new(Md3SpringState.SpatialFast, 0.0);
     private double _lastTickSec;
-    private double _lastAppliedFontSize = 10.0;
     private bool _isRendering;
     private bool _isOn;
     private bool _isPressed;
@@ -723,12 +757,16 @@ public sealed class Md3Switch : UserControl
     {
         IsTabStop = true;
         UseSystemFocusVisuals = false;
-        Width = 52;
-        Height = 32;
+        UseLayoutRounding = true;
+        Width = TrackWidthDip;
+        Height = TrackHeightDip;
+        Background = new SolidColorBrush(Colors.Transparent);
+
         _thumb.Child = _glyph;
         _canvas.Children.Add(_thumb);
-        _track.Child = _canvas;
-        _host.Children.Add(_track);
+        _host.Children.Add(_trackFill);
+        _host.Children.Add(_trackOutline);
+        _host.Children.Add(_canvas);
         _host.Children.Add(_focusRing);
         Content = _host;
 
@@ -776,7 +814,6 @@ public sealed class Md3Switch : UserControl
     public void SetIsOn(bool on, bool animate)
     {
         _isOn = on;
-        _glyph.Glyph = on ? "\uE73E" : "\uE711"; // ✓ vs ×
         _posSpring.Target = on ? 1.0 : 0.0;
         if (!animate || !IsLoaded)
         {
@@ -802,15 +839,15 @@ public sealed class Md3Switch : UserControl
         if (_brushes is null) return;
         if (_isOn)
         {
-            _track.Background = _brushes.Primary;
-            _track.BorderBrush = _brushes.Primary;
+            _trackFill.Background = _brushes.Primary;
+            _trackOutline.BorderBrush = _brushes.OnSurfaceVariant;
             _thumb.Background = _brushes.OnPrimary;
             _glyph.Foreground = _brushes.Primary;
         }
         else
         {
-            _track.Background = _brushes.SurfaceHighest;
-            _track.BorderBrush = _brushes.OnSurfaceVariant;
+            _trackFill.Background = _brushes.SurfaceHighest;
+            _trackOutline.BorderBrush = _brushes.OnSurfaceVariant;
             _thumb.Background = _brushes.OnSurfaceVariant;
             _glyph.Foreground = _brushes.SurfaceHighest;
         }
@@ -850,28 +887,31 @@ public sealed class Md3Switch : UserControl
     private void UpdateThumbGeometry()
     {
         double p = Math.Clamp(_posSpring.Value, 0.0, 1.0);
-        double baseSize = 18.0 + 6.0 * p;
-        double w = _isPressed ? 26.0 : baseSize;
-        double h = _isPressed ? 22.0 : baseSize;
-        _thumb.Width = w;
-        _thumb.Height = h;
-        _thumb.CornerRadius = new CornerRadius(Math.Min(w, h) * 0.5);
 
-        double fontSize = p > 0.5 ? 12.0 : 9.5;
-        if (Math.Abs(_lastAppliedFontSize - fontSize) > 0.01)
-        {
-            _lastAppliedFontSize = fontSize;
-            _glyph.FontSize = fontSize;
-        }
+        // Outline is strictly OFF-only per M3 spec; collapse completely when ON so zero AA ring appears.
+        double outlineOpacity = 1.0 - p;
+        _trackOutline.Opacity = outlineOpacity;
+        _trackOutline.Visibility = outlineOpacity <= 0.005 ? Visibility.Collapsed : Visibility.Visible;
 
-        double leftOff = 5.0 + (22.0 - 5.0) * p;
-        if (_isPressed && p > 0.5)
-        {
-            leftOff -= 2.0;
-        }
+        double baseDiameter = OffThumbSizeDip + (OnThumbSizeDip - OffThumbSizeDip) * p;
+        double size = _isPressed ? PressedThumbSizeDip : baseDiameter;
+        double snappedSize = Math.Round(size * 2.0) * 0.5;
+        _thumb.Width = snappedSize;
+        _thumb.Height = snappedSize;
+        _thumb.CornerRadius = new CornerRadius(snappedSize * 0.5);
 
-        double clampedLeft = Math.Clamp(leftOff, 2.0, 46.0 - w);
-        Canvas.SetLeft(_thumb, clampedLeft);
-        Canvas.SetTop(_thumb, (28.0 - h) * 0.5);
+        // Show ✓ cleanly on ON thumb (24dp) and fade out smoothly toward OFF (16dp clean circle).
+        double glyphOpacity = Math.Clamp((p - 0.35) / 0.45, 0.0, 1.0);
+        _glyph.Opacity = glyphOpacity;
+        _glyph.Visibility = glyphOpacity <= 0.01 ? Visibility.Collapsed : Visibility.Visible;
+
+        double centerX = OffCenterXDip + (OnCenterXDip - OffCenterXDip) * p;
+        double rawLeft = Math.Clamp(centerX - snappedSize * 0.5, 2.0, TrackWidthDip - 2.0 - snappedSize);
+        double rawTop = (TrackHeightDip - snappedSize) * 0.5;
+
+        double snappedLeft = Math.Round(rawLeft * 2.0) * 0.5;
+        double snappedTop = Math.Round(rawTop * 2.0) * 0.5;
+        Canvas.SetLeft(_thumb, snappedLeft);
+        Canvas.SetTop(_thumb, snappedTop);
     }
 }

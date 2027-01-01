@@ -406,7 +406,7 @@ public sealed partial class MainView : UserControl
         OnMenuOpening = () => _edgeAutoHide.Pause(),
         OnMenuClosed = () =>
         {
-            if (!_isSecondaryWindowOpen && !_isClosed && !_isMd3DialExpanded && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
+            if (!_isClosed)
             {
                 _edgeAutoHide.Resume();
             }

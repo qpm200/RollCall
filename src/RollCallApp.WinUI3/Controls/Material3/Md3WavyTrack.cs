@@ -32,7 +32,7 @@ public sealed class Md3WavyTrack : UserControl
     private double _wavePhaseRad;
     private double _lastTickSec;
     private double _builtWidth = -1;
-    private bool _isAnimationActive;
+    private bool _isAnimationActive = true;
     private bool _isRendering;
     private Md3ThemeBrushes? _brushes;
     private Brush? _lastAppliedStroke;

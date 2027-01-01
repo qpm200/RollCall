@@ -205,6 +205,11 @@ public sealed class IosLiquidSwitch : Grid
 
     private void OnSwitchKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (!_isEnabled)
+        {
+            return;
+        }
+
         if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
         {
             bool next = !IsOn;

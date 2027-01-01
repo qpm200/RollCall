@@ -26,6 +26,7 @@ public sealed class LiquidGlassSheetBackground : Grid
 {
     private readonly CanvasControl _canvas;
     private readonly Win2dLiquidGlassRenderer _renderer = new();
+    private readonly DispatcherTimer _refreshTimer;
     private DesktopBackdropSampler? _sampler;
     private Window? _hostWindow;
     private bool _isActive;
@@ -67,6 +68,12 @@ public sealed class LiquidGlassSheetBackground : Grid
         _canvas.CreateResources += (_, _) => _renderer.ResetDeviceResources();
         _canvas.Draw += OnCanvasDraw;
         Children.Add(_canvas);
+
+        _refreshTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(450)
+        };
+        _refreshTimer.Tick += OnRefreshTimerTick;
     }
 
     public void AttachWindow(Window window)
@@ -78,14 +85,8 @@ public sealed class LiquidGlassSheetBackground : Grid
 
         DetachHostWindowEvents();
         _hostWindow = window;
-        if (_sampler is not null)
-        {
-            _sampler.BackdropUpdated -= OnSamplerBackdropUpdated;
-            _sampler.Dispose();
-        }
-
+        _sampler?.Dispose();
         _sampler = new DesktopBackdropSampler(window);
-        _sampler.BackdropUpdated += OnSamplerBackdropUpdated;
 
         try
         {
@@ -98,16 +99,6 @@ public sealed class LiquidGlassSheetBackground : Grid
 
         SyncSamplerState();
         RefreshSurface();
-    }
-
-    private void OnSamplerBackdropUpdated()
-    {
-        if (_disposed || !_isActive)
-        {
-            return;
-        }
-
-        DispatcherQueue?.TryEnqueue(RefreshSurface);
     }
 
     public void SetActive(bool active)
@@ -130,7 +121,7 @@ public sealed class LiquidGlassSheetBackground : Grid
         _isDark = isDark;
         _liveRefraction = liveRefraction;
         SyncSamplerState();
-        if (_isActive)
+        if (_isActive || _showPreviewWallpaper)
         {
             _canvas.Invalidate();
         }
@@ -145,8 +136,13 @@ public sealed class LiquidGlassSheetBackground : Grid
 
     public void RefreshSurface()
     {
-        if (!_disposed && _isActive)
+        if (!_disposed && (_isActive || _showPreviewWallpaper))
         {
+            if (_liveRefraction && !_showPreviewWallpaper)
+            {
+                _sampler?.TryRefresh(highFrequency: true, force: true);
+            }
+
             _canvas.Invalidate();
         }
     }
@@ -178,13 +174,11 @@ public sealed class LiquidGlassSheetBackground : Grid
 
         _disposed = true;
         _isActive = false;
+        _refreshTimer.Stop();
+        _refreshTimer.Tick -= OnRefreshTimerTick;
         DetachHostWindowEvents();
-        if (_sampler is not null)
-        {
-            _sampler.BackdropUpdated -= OnSamplerBackdropUpdated;
-            _sampler.Dispose();
-            _sampler = null;
-        }
+        _sampler?.Dispose();
+        _sampler = null;
 
         _renderer.Dispose();
         _canvas.Draw -= OnCanvasDraw;
@@ -193,14 +187,30 @@ public sealed class LiquidGlassSheetBackground : Grid
 
     private void SyncSamplerState()
     {
-        if (_sampler is null)
+        bool enableCapture = !_disposed && _isActive && _liveRefraction && !_showPreviewWallpaper;
+        _sampler?.SetCaptureExclusionEnabled(enableCapture);
+        if (enableCapture)
         {
+            if (!_refreshTimer.IsEnabled)
+            {
+                _refreshTimer.Start();
+            }
+        }
+        else if (_refreshTimer.IsEnabled)
+        {
+            _refreshTimer.Stop();
+        }
+    }
+
+    private void OnRefreshTimerTick(object? sender, object e)
+    {
+        if (_disposed || !_isActive || !_liveRefraction || _showPreviewWallpaper)
+        {
+            _refreshTimer.Stop();
             return;
         }
 
-        bool enableCapture = _isActive && _liveRefraction && !_showPreviewWallpaper;
-        _sampler.SetCaptureExclusionEnabled(enableCapture);
-        _sampler.SetStationaryPollingActive(enableCapture);
+        _canvas.Invalidate();
     }
 
     private void DetachHostWindowEvents()
@@ -229,14 +239,18 @@ public sealed class LiquidGlassSheetBackground : Grid
 
         if (args.DidPositionChange || args.DidSizeChange || args.DidVisibilityChange)
         {
-            _sampler?.TryRefresh(highFrequency: true);
+            if (_liveRefraction && !_showPreviewWallpaper)
+            {
+                _sampler?.TryRefresh(highFrequency: true, force: true);
+            }
+
             _canvas.Invalidate();
         }
     }
 
     private void OnCanvasDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        if (_disposed || !_isActive)
+        if (_disposed || (!_isActive && !_showPreviewWallpaper))
         {
             return;
         }
@@ -268,7 +282,7 @@ public sealed class LiquidGlassSheetBackground : Grid
         double m = _panelMarginDip;
         var panelRect = new GlassRoundedRect(m, m, Math.Max(16.0, w - m * 2.0), Math.Max(16.0, h - m * 2.0), _cornerRadiusDip);
 
-        _renderer.DrawCachedCutoutShadow(ds, sender, panelRect, blurDip: 20f, offsetYDip: 8f, sender.Dpi, _isDark);
+        Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, sender, panelRect, blurDip: 20f, offsetYDip: 8f, _isDark);
 
         LiquidGlassMaterialSpec spec = LiquidGlassMaterialSpec.CreateSheetPanel(_isDark, _liveRefraction || _showPreviewWallpaper);
         _renderer.DrawGlassElement(ds, sender, backdrop, panelRect, spec, sender.Dpi, _isDark);

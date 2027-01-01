@@ -369,7 +369,7 @@ public sealed partial class ChangeTitleView : UserControl
             return;
         }
 
-        ApplyStyleChromeAndBrushes(style, animateResize: true);
+        ApplyStyleChromeAndBrushes(style, animateResize: false);
         if (ActiveTitleBox is not null)
         {
             ActiveTitleBox.Text = _currentTitleText;
@@ -448,24 +448,23 @@ public sealed partial class ChangeTitleView : UserControl
     private void Confirm()
     {
         string text = ActiveTitleBox?.Text ?? _currentTitleText;
-        Complete(text);
-        _ = CloseGracefullyAsync();
+        _ = CloseGracefullyAsync(text);
     }
 
     private void Cancel()
     {
-        Complete(null);
-        _ = CloseGracefullyAsync();
+        _ = CloseGracefullyAsync(null);
     }
 
-    private async Task CloseGracefullyAsync()
+    private async Task CloseGracefullyAsync(string? result)
     {
-        if (_isClosingAnimated)
+        if (_isClosingAnimated || _resultSet)
         {
             return;
         }
 
         _isClosingAnimated = true;
+        IsHitTestVisible = false;
         try
         {
             await WindowMotionHelper.PlayWindowExitAsync(RootGrid, _activeStyle);
@@ -474,6 +473,7 @@ public sealed partial class ChangeTitleView : UserControl
         {
         }
 
+        Complete(result);
         _hostWindow.Close();
     }
 

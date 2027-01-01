@@ -125,7 +125,7 @@ public sealed class Md3ShapeHost : UserControl
     {
         _fromShape = _toShape;
         _toShape = nextShape;
-        if (!animate || !UiMotion.IsEnabled || !_isAnimationActive)
+        if (!animate || !UiMotion.IsEnabled)
         {
             _morphSpring.Snap(1.0);
             RebuildGeometryIfNeeded(force: true);
@@ -143,7 +143,7 @@ public sealed class Md3ShapeHost : UserControl
 
     public void SetTargetRotation(double radians, bool animate = true)
     {
-        if (!animate || !UiMotion.IsEnabled || !_isAnimationActive)
+        if (!animate || !UiMotion.IsEnabled)
         {
             _rotationSpring.Snap(radians);
             ApplyRotationTransform();
@@ -173,14 +173,14 @@ public sealed class Md3ShapeHost : UserControl
 
     private void SyncRenderSubscription()
     {
-        if (!IsLoaded || (!_isAnimationActive && !_isPulseActive))
+        if (!IsLoaded)
         {
             StopRendering();
             return;
         }
 
         bool needsLoop = _isPulseActive ||
-                         (Math.Abs(_ambientSpinRadPerSec) > 1e-4 && UiMotion.IsEnabled) ||
+                         (_isAnimationActive && Math.Abs(_ambientSpinRadPerSec) > 1e-4 && UiMotion.IsEnabled) ||
                          !_morphSpring.IsSettled(1e-3, 1e-2) ||
                          !_rotationSpring.IsSettled(1e-3, 1e-2);
         if (needsLoop)
@@ -269,14 +269,15 @@ public sealed class Md3ShapeHost : UserControl
         }
 
         _rotationSpring.Step(dt);
-        if (UiMotion.IsEnabled && Math.Abs(_ambientSpinRadPerSec) > 1e-4)
+        bool ambientActive = _isAnimationActive && UiMotion.IsEnabled && Math.Abs(_ambientSpinRadPerSec) > 1e-4;
+        if (ambientActive)
         {
             _ambientAngleRad = (_ambientAngleRad + _ambientSpinRadPerSec * dt) % (Math.PI * 2.0);
         }
 
         ApplyRotationTransform();
 
-        if (Math.Abs(_ambientSpinRadPerSec) <= 1e-4 &&
+        if (!ambientActive &&
             _morphSpring.IsSettled(1e-3, 1e-2) &&
             _rotationSpring.IsSettled(1e-3, 1e-2))
         {

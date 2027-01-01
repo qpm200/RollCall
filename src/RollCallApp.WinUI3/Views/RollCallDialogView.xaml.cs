@@ -505,6 +505,7 @@ public sealed partial class RollCallDialogView : UserControl
         }
 
         _isClosingAnimated = true;
+        IsHitTestVisible = false;
         try
         {
             await WindowMotionHelper.PlayWindowExitAsync(RootGrid, _style);

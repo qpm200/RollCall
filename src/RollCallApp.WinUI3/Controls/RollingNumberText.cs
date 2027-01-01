@@ -412,20 +412,14 @@ public sealed class RollingNumberText : UserControl
         for (int i = 0; i < _activeSlots.Count; i++)
         {
             AnimatedSlot slot = _activeSlots[i];
-            if (Math.Abs(slot.EndWidth - slot.StartWidth) > 0.01)
-            {
-                double width = Math.Max(0.0, slot.StartWidth + ((slot.EndWidth - slot.StartWidth) * ease));
-                slot.Container.Width = width;
-                slot.ClipGeometry.Rect = new Rect(0, 0, width, cellHeight);
-            }
+            double width = slot.StartWidth + ((slot.EndWidth - slot.StartWidth) * ease);
+            double opacity = slot.StartOpacity + ((slot.EndOpacity - slot.StartOpacity) * ease);
+            double y = slot.StartY + ((slot.EndY - slot.StartY) * ease);
 
-            if (Math.Abs(slot.EndOpacity - slot.StartOpacity) > 0.001)
-            {
-                double opacity = slot.StartOpacity + ((slot.EndOpacity - slot.StartOpacity) * ease);
-                slot.Container.Opacity = Math.Clamp(opacity, 0.0, 1.0);
-            }
-
-            slot.StripTransform.Y = slot.StartY + ((slot.EndY - slot.StartY) * ease);
+            slot.Container.Width = Math.Max(0.0, width);
+            slot.Container.Opacity = Math.Clamp(opacity, 0.0, 1.0);
+            slot.ClipGeometry.Rect = new Rect(0, 0, Math.Max(0.0, width), cellHeight);
+            slot.StripTransform.Y = y;
         }
     }
 

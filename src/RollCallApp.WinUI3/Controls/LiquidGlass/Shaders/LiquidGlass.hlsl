@@ -141,13 +141,6 @@ D2D_PS_ENTRY(main)
     float4 sampG = D2DSampleInput(0, uvG);
     float4 sampR = D2DSampleInput(0, uvR);
     float4 sampB = D2DSampleInput(0, uvB);
-
-    // Skip post-sample shading ALU on ~21.5% transparent pixels outside rounded capsule corners
-    if (coverage <= 0.0001)
-    {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-
     float3 refractedRgb = float3(
         Unpremultiply(sampR).r,
         Unpremultiply(sampG).g,

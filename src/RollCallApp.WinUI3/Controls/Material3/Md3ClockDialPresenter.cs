@@ -38,9 +38,6 @@ public sealed class Md3ClockDialPresenter : UserControl
 
         public CompositeTransform PuckTransform { get; } = new();
         public XamlPath Puck { get; }
-        public PathGeometry PuckGeometry { get; }
-        public PathFigure PuckFigure { get; }
-        public PolyLineSegment PuckSegment { get; }
 
         public MaterialShapeKind CachedShape { get; set; } = (MaterialShapeKind)(-1);
         public double CachedMorph { get; set; } = -1.0;
@@ -48,10 +45,8 @@ public sealed class Md3ClockDialPresenter : UserControl
 
         public HandVisual()
         {
-            (PuckGeometry, PuckFigure, PuckSegment) = CreateReusablePolygonGeometry(64);
             Puck = new XamlPath
             {
-                Data = PuckGeometry,
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
                 RenderTransform = PuckTransform
@@ -121,16 +116,10 @@ public sealed class Md3ClockDialPresenter : UserControl
     private readonly List<Ellipse> _duplicateRings = new();
     private readonly CompositeTransform _hubTransform = new() { TranslateX = Center, TranslateY = Center };
     private readonly XamlPath _hubPath = new() { IsHitTestVisible = false };
-    private readonly PathGeometry _hubGeometry;
-    private readonly PathFigure _hubFigure;
-    private readonly PolyLineSegment _hubSegment;
     private readonly List<Grid> _charCells = new(DualRingDialLayout.MaxDialCharacters);
     private readonly List<TextBlock> _charLabels = new(DualRingDialLayout.MaxDialCharacters);
-    private readonly byte[] _charLabelStates = new byte[DualRingDialLayout.MaxDialCharacters];
-    private readonly ShapePoint[] _puckPointsScratch = new ShapePoint[64];
-    private readonly ShapePoint[] _hubPointsScratch = new ShapePoint[56];
 
-    // Reusable per-frame lookup maps (zero GC allocations during 60-120fps render loop)
+    // Reusable per-frame lookup maps
     private readonly Dictionary<char, double> _lockedMinSoften = new(16);
     private readonly Dictionary<char, (DialCharNode Node, int Count)> _lockedNodes = new(16);
 
@@ -154,10 +143,6 @@ public sealed class Md3ClockDialPresenter : UserControl
 
     public Md3ClockDialPresenter()
     {
-        (_hubGeometry, _hubFigure, _hubSegment) = CreateReusablePolygonGeometry(56);
-        _hubPath.Data = _hubGeometry;
-        Array.Fill(_charLabelStates, (byte)0xFF);
-
         for (int i = 0; i < MaxHandVisuals; i++)
         {
             var tile = new TileVisual();
@@ -234,7 +219,6 @@ public sealed class Md3ClockDialPresenter : UserControl
             ring.Stroke = brushes.Primary;
         }
 
-        Array.Fill(_charLabelStates, (byte)0xFF);
         RebuildTiles();
         RenderFrameVisuals();
     }
@@ -363,7 +347,6 @@ public sealed class Md3ClockDialPresenter : UserControl
 
     private void PopulateStaticCharacterNodes(DualRingDialLayout layout)
     {
-        Array.Fill(_charLabelStates, (byte)0xFF);
         for (int i = 0; i < _charLabels.Count; i++)
         {
             Grid cell = _charCells[i];
@@ -524,6 +507,9 @@ public sealed class Md3ClockDialPresenter : UserControl
         double opacity,
         bool popIn)
     {
+        UiMotion.StopAnimation(tile.Root, "Transform.ScaleX");
+        UiMotion.StopAnimation(tile.Root, "Transform.ScaleY");
+
         double targetScale = Math.Abs(tiltDeg) > 0.01 ? 1.05 : 1.0;
         tile.Root.CornerRadius = radius;
         tile.Root.Background = background;
@@ -622,7 +608,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             double morph = h.IsLocked ? Math.Clamp(h.ShapeMorphSpring.Value, 0.0, 1.15) : 0.0;
             double puckScale = h.IsLocked ? (morph > 1.0 ? 1.06 : 1.0) : 1.04;
 
-            // Update pooled origin-centered PathFigure/PolyLineSegment IN-PLACE only when morph actually changes
+            // Assign fresh PathGeometry when shape or morph value changes so WinUI 3 always invalidates D2D paths cleanly.
             if (hv.CachedShape != h.LockShape ||
                 Math.Abs(hv.CachedMorph - morph) > 0.004 ||
                 Math.Abs(hv.CachedRadius - basePuckR) > 0.25)
@@ -630,16 +616,16 @@ public sealed class Md3ClockDialPresenter : UserControl
                 hv.CachedShape = h.LockShape;
                 hv.CachedMorph = morph;
                 hv.CachedRadius = basePuckR;
-                MaterialShapes.FillInterpolatedPolygon(
-                    _puckPointsScratch,
+                ShapePoint[] puckPts = MaterialShapes.BuildInterpolatedPolygon(
                     MaterialShapeKind.Circle,
                     h.LockShape,
                     morph,
                     0.0,
                     0.0,
                     0.0,
-                    basePuckR);
-                UpdatePolygonGeometryInPlace(hv.PuckFigure, hv.PuckSegment, _puckPointsScratch);
+                    basePuckR,
+                    pointCount: 64);
+                hv.Puck.Data = BuildPathGeometry(puckPts);
             }
 
             hv.PuckTransform.TranslateX = tipX;
@@ -684,7 +670,7 @@ public sealed class Md3ClockDialPresenter : UserControl
             _duplicateRings[i].Visibility = Visibility.Collapsed;
         }
 
-        // 3. Center rotating morph hub (GPU CompositeTransform rotation + zero-alloc in-place morph geometry)
+        // 3. Center rotating morph hub
         DialHubVisualState hub = _physics.GetHubVisualState();
         if (_cachedHubFrom != hub.FromShape ||
             _cachedHubTo != hub.ToShape ||
@@ -695,16 +681,16 @@ public sealed class Md3ClockDialPresenter : UserControl
             _cachedHubTo = hub.ToShape;
             _cachedHubMorph = hub.MorphT;
             _cachedHubRadius = hub.RadiusDip;
-            MaterialShapes.FillInterpolatedPolygon(
-                _hubPointsScratch,
+            ShapePoint[] hubPts = MaterialShapes.BuildInterpolatedPolygon(
                 hub.FromShape,
                 hub.ToShape,
                 hub.MorphT,
                 0.0,
                 0.0,
                 0.0,
-                hub.RadiusDip);
-            UpdatePolygonGeometryInPlace(_hubFigure, _hubSegment, _hubPointsScratch);
+                hub.RadiusDip,
+                pointCount: 56);
+            _hubPath.Data = BuildPathGeometry(hubPts);
         }
 
         _hubTransform.TranslateX = Center;
@@ -712,75 +698,48 @@ public sealed class Md3ClockDialPresenter : UserControl
         _hubTransform.Rotation = hub.RotationRad * (180.0 / Math.PI);
         _hubPath.Fill = _brushes.Primary;
 
-        // 4. Crisp character contrast updates (dirty-state gated to skip unchanged labels)
+        // 4. Crisp character contrast updates
         bool isCelebrating = _physics.Phase == DualRingDialPhase.Celebrating;
         for (int i = 0; i < layout.Nodes.Count && i < _charLabels.Count; i++)
         {
             DialCharNode node = layout.Nodes[i];
-            byte state;
+            TextBlock tb = _charLabels[i];
+
             if (_lockedMinSoften.TryGetValue(node.Character, out double minSoft))
             {
-                state = minSoft > 0.35 ? (byte)1 : (byte)2;
+                bool isSoft = minSoft > 0.35;
+                tb.FontWeight = FontWeights.SemiBold;
+                tb.Foreground = isSoft ? _brushes.OnPrimaryContainer : _brushes.OnPrimary;
+                tb.Opacity = 1.0;
             }
             else if (hoverNode is not null && hoverNode.Character == node.Character)
             {
-                state = 3;
+                tb.FontWeight = FontWeights.SemiBold;
+                tb.Foreground = _brushes.OnPrimaryContainer;
+                tb.Opacity = 1.0;
             }
             else
             {
-                state = (byte)(isCelebrating ? (node.RingIndex == 0 ? 4 : 5) : (node.RingIndex == 0 ? 6 : 7));
-            }
-
-            if (_charLabelStates[i] == state)
-            {
-                continue;
-            }
-
-            _charLabelStates[i] = state;
-            TextBlock tb = _charLabels[i];
-            switch (state)
-            {
-                case 1:
-                    tb.FontWeight = FontWeights.SemiBold;
-                    tb.Foreground = _brushes.OnPrimaryContainer;
-                    tb.Opacity = 1.0;
-                    break;
-                case 2:
-                    tb.FontWeight = FontWeights.SemiBold;
-                    tb.Foreground = _brushes.OnPrimary;
-                    tb.Opacity = 1.0;
-                    break;
-                case 3:
-                    tb.FontWeight = FontWeights.SemiBold;
-                    tb.Foreground = _brushes.OnPrimaryContainer;
-                    tb.Opacity = 1.0;
-                    break;
-                case 4:
-                case 5:
-                    tb.FontWeight = FontWeights.Normal;
-                    tb.Foreground = node.RingIndex == 0 ? _brushes.OnSurface : _brushes.OnSurfaceVariant;
-                    tb.Opacity = 0.45;
-                    break;
-                default:
-                    tb.FontWeight = FontWeights.Normal;
-                    tb.Foreground = node.RingIndex == 0 ? _brushes.OnSurface : _brushes.OnSurfaceVariant;
-                    tb.Opacity = node.RingIndex == 0 ? 0.92 : 0.80;
-                    break;
+                tb.FontWeight = FontWeights.Normal;
+                tb.Foreground = node.RingIndex == 0 ? _brushes.OnSurface : _brushes.OnSurfaceVariant;
+                tb.Opacity = isCelebrating
+                    ? 0.45
+                    : (node.RingIndex == 0 ? 0.92 : 0.80);
             }
         }
     }
 
-    private static (PathGeometry Geometry, PathFigure Figure, PolyLineSegment Segment) CreateReusablePolygonGeometry(int pointCount)
+    private static PathGeometry BuildPathGeometry(ShapePoint[] pts)
     {
         var segment = new PolyLineSegment();
-        for (int i = 1; i < pointCount; i++)
+        for (int i = 1; i < pts.Length; i++)
         {
-            segment.Points.Add(new Point(0, 0));
+            segment.Points.Add(new Point(pts[i].X, pts[i].Y));
         }
 
         var figure = new PathFigure
         {
-            StartPoint = new Point(0, 0),
+            StartPoint = new Point(pts[0].X, pts[0].Y),
             IsClosed = true,
             IsFilled = true
         };
@@ -788,28 +747,6 @@ public sealed class Md3ClockDialPresenter : UserControl
 
         var geom = new PathGeometry();
         geom.Figures.Add(figure);
-        return (geom, figure, segment);
-    }
-
-    private static void UpdatePolygonGeometryInPlace(PathFigure figure, PolyLineSegment segment, ShapePoint[] pts)
-    {
-        figure.StartPoint = new Point(pts[0].X, pts[0].Y);
-        PointCollection points = segment.Points;
-        int expected = pts.Length - 1;
-        if (points.Count == expected)
-        {
-            for (int i = 0; i < expected; i++)
-            {
-                points[i] = new Point(pts[i + 1].X, pts[i + 1].Y);
-            }
-        }
-        else
-        {
-            points.Clear();
-            for (int i = 1; i < pts.Length; i++)
-            {
-                points.Add(new Point(pts[i].X, pts[i].Y));
-            }
-        }
+        return geom;
     }
 }

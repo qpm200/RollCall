@@ -28,6 +28,7 @@ public sealed partial class MainView : UserControl
     private bool _styleMorphPulseRealized;
     private int _styleSwitchVersion;
     private bool _isMd3DialExpanded;
+    private bool _md3DialPausedEdgeHide;
     private int _md3IdleBadgeIndex;
 
     internal bool IsMaterial3Style => _activeUiStyle == AppUiStyle.Material3;
@@ -222,22 +223,24 @@ public sealed partial class MainView : UserControl
     private async Task TransitionUiStyleAsync(AppUiStyle style)
     {
         int version = ++_styleSwitchVersion;
+        _edgeAutoHide.StopActiveSlide();
+        _edgeAutoHide.ForceShowFromEdge(animate: false);
         _edgeAutoHide.Pause();
         try
         {
-            // Stage 1: ~95ms smooth fade-out + subtle scale-down masks Win32 DWM chrome swaps cleanly.
+            // Stage 1: ~90ms clean opacity fade-out masks Win32 DWM chrome swaps without scaling RootGrid.
             await WindowMotionHelper.PlayStyleSwitchOutAsync(RootGrid);
             if (_isClosed || version != _styleSwitchVersion)
             {
                 return;
             }
 
-            // Stage 2: swap chrome, realize target subtree, resize, and spring-enter.
+            // Stage 2: swap chrome, realize target subtree, snap window bounds, refresh glass, then fade/enter.
             ApplyActiveUiStyleImmediate(style, playEntrance: true);
         }
         finally
         {
-            if (!_isClosed && !_isSecondaryWindowOpen && !_isMd3DialExpanded && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
+            if (!_isClosed)
             {
                 _edgeAutoHide.Resume();
             }
@@ -332,32 +335,16 @@ public sealed partial class MainView : UserControl
         WindowSizeDip targetSize = UiStyleWindowMetrics.GetMainWindowSize(style, expanded: false);
         _boundsAnimator?.ClearCompactAnchor();
 
+        // Always settle window dimensions synchronously before entrance animation so bounds animation
+        // never fights RootGrid entrance or misaligns Liquid Glass desktop refraction coordinates.
+        _boundsAnimator?.AnimateToDipSize(targetSize.Width, targetSize.Height, animate: false);
+        if (isLiquid && _lgRealized)
+        {
+            LiquidGlassRootContainer.RefreshBackdrop();
+        }
+
         if (playEntrance && UiMotion.IsEnabled)
         {
-            _edgeAutoHide.Pause();
-            _boundsAnimator?.AnimateToDipSize(
-                targetSize.Width,
-                targetSize.Height,
-                animate: true,
-                returnToSavedCompactAnchor: false,
-                onCompleted: () =>
-                {
-                    if (!_isClosed && !_isSecondaryWindowOpen && !_isMd3DialExpanded && !_isLiquidGlassExpanded && !_isLiquidGlassMenuExpanded)
-                    {
-                        _edgeAutoHide.Resume();
-                    }
-
-                    if (isLiquid && _lgRealized)
-                    {
-                        LiquidGlassRootContainer.RefreshBackdrop();
-                    }
-                });
-
-            if (isLiquid && _lgRealized)
-            {
-                LiquidGlassRootContainer.RefreshBackdrop();
-            }
-
             WindowMotionHelper.PlayStyleSwitchIn(RootGrid, style);
 
             if (isMd3)
@@ -378,18 +365,13 @@ public sealed partial class MainView : UserControl
         }
         else
         {
+            WindowMotionHelper.StopActiveAnimation(RootGrid);
             RootGrid.Opacity = 1.0;
             if (RootGrid.RenderTransform is CompositeTransform ct)
             {
                 ct.ScaleX = 1.0;
                 ct.ScaleY = 1.0;
                 ct.TranslateY = 0.0;
-            }
-
-            _boundsAnimator?.AnimateToDipSize(targetSize.Width, targetSize.Height, animate: false);
-            if (isLiquid && _lgRealized)
-            {
-                LiquidGlassRootContainer.RefreshBackdrop();
             }
         }
 
@@ -647,7 +629,11 @@ public sealed partial class MainView : UserControl
     private void ExpandAndStartMd3Dial(RollCallUiState rollingState)
     {
         EnsureMd3DialRealized();
-        _edgeAutoHide.Pause();
+        if (!_md3DialPausedEdgeHide)
+        {
+            _md3DialPausedEdgeHide = true;
+            _edgeAutoHide.Pause();
+        }
         if (!_isMd3DialExpanded)
         {
             _boundsAnimator?.CaptureCompactAnchor();
@@ -725,15 +711,24 @@ public sealed partial class MainView : UserControl
             returnToSavedCompactAnchor: true,
             onCompleted: () =>
             {
-                if (!_isClosed && !_isSecondaryWindowOpen && !_isMd3DialExpanded)
-                {
-                    _edgeAutoHide.Resume();
-                }
+                ReleaseMd3DialEdgePause();
             });
 
-        if (!animate && !_isClosed && !_isSecondaryWindowOpen)
+        if (!animate)
         {
-            _edgeAutoHide.Resume();
+            ReleaseMd3DialEdgePause();
+        }
+    }
+
+    private void ReleaseMd3DialEdgePause()
+    {
+        if (_md3DialPausedEdgeHide)
+        {
+            _md3DialPausedEdgeHide = false;
+            if (!_isClosed)
+            {
+                _edgeAutoHide.Resume();
+            }
         }
     }
 

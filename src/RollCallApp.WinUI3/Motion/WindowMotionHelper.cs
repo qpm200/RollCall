@@ -1,4 +1,5 @@
 #nullable enable
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -8,193 +9,237 @@ using Windows.Foundation;
 namespace RollCallApp.WinUI3.Motion;
 
 /// <summary>
-/// Shared native window entrance/exit spring choreography, anti-flicker two-stage style switch,
-/// and smooth 180ms theme/Monet cross-dissolve helpers across MainWindow, child windows, and dialogs.
+/// Managed window entrance/exit, style-switch, and theme cross-dissolve helpers.
+/// Guarantees:
+/// - Single active Storyboard per UIElement (stops previous animations cleanly before starting new ones)
+/// - FillBehavior.Stop with explicit local target values (never locks Opacity=0 via HoldEnd)
+/// - Smooth non-overshooting easing (no BackEase chrome clipping)
+/// - Opacity-only transitions for Apple Liquid Glass so desktop refraction coordinates stay 1:1 aligned
 /// </summary>
 internal static class WindowMotionHelper
 {
+    private static readonly ConditionalWeakTable<UIElement, Storyboard> s_activeStoryboards = new();
+
     public static void PrepareWindowEntrance(UIElement target, AppUiStyle style)
     {
+        StopActiveAnimation(target);
+        CompositeTransform ct = EnsureTransform(target);
+
         if (!UiMotion.IsEnabled)
         {
+            ResetTransform(ct);
             target.Opacity = 1.0;
             return;
         }
 
-        double initialScale = style switch
+        if (style == AppUiStyle.LiquidGlass)
         {
-            AppUiStyle.LiquidGlass => 0.92,
-            AppUiStyle.Material3 => 0.94,
-            _ => 0.97
-        };
+            ResetTransform(ct);
+            target.Opacity = 0.0;
+            return;
+        }
 
-        CompositeTransform ct = EnsureTransform(target);
+        double initialScale = style == AppUiStyle.Material3 ? 0.965 : 0.975;
         ct.ScaleX = initialScale;
         ct.ScaleY = initialScale;
-        ct.TranslateY = style == AppUiStyle.Material3 ? 8.0 : 4.0;
+        ct.TranslateY = style == AppUiStyle.Material3 ? 6.0 : 3.0;
         target.Opacity = 0.0;
     }
 
     public static void PlayWindowEntrance(UIElement target, AppUiStyle style)
     {
+        StopActiveAnimation(target);
         CompositeTransform ct = EnsureTransform(target);
+
         if (!UiMotion.IsEnabled)
         {
-            ct.ScaleX = 1.0;
-            ct.ScaleY = 1.0;
-            ct.TranslateY = 0.0;
+            ResetTransform(ct);
             target.Opacity = 1.0;
             return;
         }
 
-        double fromScale = style switch
-        {
-            AppUiStyle.LiquidGlass => 0.92,
-            AppUiStyle.Material3 => 0.94,
-            _ => 0.97
-        };
-        double fromY = style == AppUiStyle.Material3 ? 8.0 : 4.0;
-        int durationMs = style switch
-        {
-            AppUiStyle.LiquidGlass => 250,
-            AppUiStyle.Material3 => 230,
-            _ => 190
-        };
-
-        ct.ScaleX = fromScale;
-        ct.ScaleY = fromScale;
-        ct.TranslateY = fromY;
-        target.Opacity = 0.0;
-
         var sb = new Storyboard();
-        var dur = TimeSpan.FromMilliseconds(durationMs);
-        EasingFunctionBase scaleEase = style == AppUiStyle.WinUI
-            ? new CubicEase { EasingMode = EasingMode.EaseOut }
-            : new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = style == AppUiStyle.LiquidGlass ? 0.24 : 0.20 };
         var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-        AddAnim(sb, ct, "ScaleX", fromScale, 1.0, dur, scaleEase);
-        AddAnim(sb, ct, "ScaleY", fromScale, 1.0, dur, scaleEase);
+        if (style == AppUiStyle.LiquidGlass)
+        {
+            ResetTransform(ct);
+            target.Opacity = 1.0;
+            AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(185), fadeEase);
+            BeginManaged(target, sb);
+            return;
+        }
+
+        double fromScale = style == AppUiStyle.Material3 ? 0.965 : 0.975;
+        double fromY = style == AppUiStyle.Material3 ? 6.0 : 3.0;
+        int durationMs = style == AppUiStyle.Material3 ? 200 : 175;
+        var dur = TimeSpan.FromMilliseconds(durationMs);
+
+        // Commit resting final local values up front; FillBehavior.Stop releases back to them seamlessly.
+        ResetTransform(ct);
+        target.Opacity = 1.0;
+
+        AddAnim(sb, ct, "ScaleX", fromScale, 1.0, dur, fadeEase);
+        AddAnim(sb, ct, "ScaleY", fromScale, 1.0, dur, fadeEase);
         AddAnim(sb, ct, "TranslateY", fromY, 0.0, dur, fadeEase);
-        AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(Math.Max(110, durationMs - 60)), fadeEase);
-        sb.Begin();
+        AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(Math.Max(110, durationMs - 35)), fadeEase);
+        BeginManaged(target, sb);
     }
 
     public static async Task PlayWindowExitAsync(UIElement target, AppUiStyle style, CancellationToken ct = default)
     {
+        CompositeTransform transform = EnsureTransform(target);
+        double curOpacity = target.Opacity;
+        double curScaleX = transform.ScaleX;
+        double curScaleY = transform.ScaleY;
+        double curTranslateY = transform.TranslateY;
+
+        StopActiveAnimation(target);
+
         if (!UiMotion.IsEnabled)
         {
+            target.Opacity = 0.0;
             return;
         }
 
-        CompositeTransform transform = EnsureTransform(target);
-        double toScale = style switch
-        {
-            AppUiStyle.LiquidGlass => 0.93,
-            AppUiStyle.Material3 => 0.95,
-            _ => 0.97
-        };
-        int durationMs = 130;
-
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sb = new Storyboard();
+        const int durationMs = 120;
         var dur = TimeSpan.FromMilliseconds(durationMs);
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var sb = new Storyboard();
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        AddAnim(sb, transform, "ScaleX", transform.ScaleX, toScale, dur, ease);
-        AddAnim(sb, transform, "ScaleY", transform.ScaleY, toScale, dur, ease);
-        AddAnim(sb, transform, "TranslateY", transform.TranslateY, 5.0, dur, ease);
-        AddAnim(sb, target, "Opacity", target.Opacity, 0.0, dur, ease);
-        sb.Completed += (_, _) => tcs.TrySetResult(true);
-        sb.Begin();
+        if (style == AppUiStyle.LiquidGlass)
+        {
+            ResetTransform(transform);
+            target.Opacity = 0.0;
+            AddAnim(sb, target, "Opacity", curOpacity, 0.0, dur, ease);
+        }
+        else
+        {
+            double toScale = style == AppUiStyle.Material3 ? 0.965 : 0.975;
+            transform.ScaleX = toScale;
+            transform.ScaleY = toScale;
+            transform.TranslateY = 4.0;
+            target.Opacity = 0.0;
+
+            AddAnim(sb, transform, "ScaleX", curScaleX, toScale, dur, ease);
+            AddAnim(sb, transform, "ScaleY", curScaleY, toScale, dur, ease);
+            AddAnim(sb, transform, "TranslateY", curTranslateY, 4.0, dur, ease);
+            AddAnim(sb, target, "Opacity", curOpacity, 0.0, dur, ease);
+        }
+
+        sb.Completed += (_, _) =>
+        {
+            ClearManagedIfCurrent(target, sb);
+            tcs.TrySetResult(true);
+        };
+
+        BeginManaged(target, sb, attachAutoClear: false);
 
         try
         {
-            await Task.WhenAny(tcs.Task, Task.Delay(durationMs + 40, ct));
+            await Task.WhenAny(tcs.Task, Task.Delay(durationMs + 80, ct));
         }
         catch (OperationCanceledException)
         {
         }
+        finally
+        {
+            StopIfCurrent(target, sb);
+        }
     }
 
     /// <summary>
-    /// Stage 1 of anti-flicker two-stage style switching (~95ms scale-down + fade-out)
-    /// hiding Win32 DWM frame transitions so zero white/black 1-frame flash appears.
+    /// Stage 1 of style switching (~90ms clean opacity fade-out without scaling RootGrid,
+    /// avoiding Liquid Glass coordinate distortion while hiding Win32 DWM chrome swaps).
     /// </summary>
     public static async Task PlayStyleSwitchOutAsync(UIElement target, CancellationToken ct = default)
     {
+        double curOpacity = target.Opacity;
+        StopActiveAnimation(target);
+
         if (!UiMotion.IsEnabled)
         {
+            target.Opacity = 0.0;
             return;
         }
 
-        CompositeTransform transform = EnsureTransform(target);
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sb = new Storyboard();
-        var dur = TimeSpan.FromMilliseconds(95);
+        const int durationMs = 90;
+        var dur = TimeSpan.FromMilliseconds(durationMs);
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var sb = new Storyboard();
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        AddAnim(sb, transform, "ScaleX", 1.0, 0.96, dur, ease);
-        AddAnim(sb, transform, "ScaleY", 1.0, 0.96, dur, ease);
-        AddAnim(sb, target, "Opacity", target.Opacity, 0.0, dur, ease);
-        sb.Completed += (_, _) => tcs.TrySetResult(true);
-        sb.Begin();
+        target.Opacity = 0.0;
+        AddAnim(sb, target, "Opacity", curOpacity, 0.0, dur, ease);
+
+        sb.Completed += (_, _) =>
+        {
+            ClearManagedIfCurrent(target, sb);
+            tcs.TrySetResult(true);
+        };
+
+        BeginManaged(target, sb, attachAutoClear: false);
 
         try
         {
-            await Task.WhenAny(tcs.Task, Task.Delay(120, ct));
+            await Task.WhenAny(tcs.Task, Task.Delay(durationMs + 60, ct));
         }
         catch (OperationCanceledException)
         {
         }
+        finally
+        {
+            StopIfCurrent(target, sb);
+        }
     }
 
     /// <summary>
-    /// Stage 2 of anti-flicker two-stage style switching (~165ms style-native spring entrance).
+    /// Stage 2 of style switching (~165ms non-overshooting entrance; pure opacity for Liquid Glass).
     /// </summary>
     public static void PlayStyleSwitchIn(UIElement target, AppUiStyle newStyle)
     {
+        StopActiveAnimation(target);
         CompositeTransform transform = EnsureTransform(target);
+
         if (!UiMotion.IsEnabled)
         {
-            transform.ScaleX = 1.0;
-            transform.ScaleY = 1.0;
-            transform.TranslateY = 0.0;
+            ResetTransform(transform);
             target.Opacity = 1.0;
             return;
         }
 
-        double fromScale = newStyle switch
-        {
-            AppUiStyle.LiquidGlass => 0.94,
-            AppUiStyle.Material3 => 0.95,
-            _ => 0.97
-        };
-        int durationMs = newStyle == AppUiStyle.WinUI ? 160 : 185;
-
-        transform.ScaleX = fromScale;
-        transform.ScaleY = fromScale;
-        transform.TranslateY = 0.0;
-        target.Opacity = 0.0;
-
         var sb = new Storyboard();
-        var dur = TimeSpan.FromMilliseconds(durationMs);
-        EasingFunctionBase scaleEase = newStyle == AppUiStyle.WinUI
-            ? new CubicEase { EasingMode = EasingMode.EaseOut }
-            : new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.20 };
-        var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-        AddAnim(sb, transform, "ScaleX", fromScale, 1.0, dur, scaleEase);
-        AddAnim(sb, transform, "ScaleY", fromScale, 1.0, dur, scaleEase);
-        AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(140), fadeEase);
-        sb.Begin();
+        if (newStyle == AppUiStyle.LiquidGlass)
+        {
+            ResetTransform(transform);
+            target.Opacity = 1.0;
+            AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(165), ease);
+            BeginManaged(target, sb);
+            return;
+        }
+
+        double fromScale = newStyle == AppUiStyle.Material3 ? 0.965 : 0.975;
+        var dur = TimeSpan.FromMilliseconds(170);
+
+        ResetTransform(transform);
+        target.Opacity = 1.0;
+
+        AddAnim(sb, transform, "ScaleX", fromScale, 1.0, dur, ease);
+        AddAnim(sb, transform, "ScaleY", fromScale, 1.0, dur, ease);
+        AddAnim(sb, target, "Opacity", 0.0, 1.0, TimeSpan.FromMilliseconds(145), ease);
+        BeginManaged(target, sb);
     }
 
     /// <summary>
-    /// Smooth 180ms opacity cross-dissolve on Light/Dark or Monet palette switch (no chrome flash).
+    /// Smooth 160ms opacity cross-dissolve on Light/Dark or Monet palette switch.
     /// </summary>
     public static void PlayThemeCrossDissolve(UIElement target)
     {
+        StopActiveAnimation(target);
+
         if (!UiMotion.IsEnabled)
         {
             target.Opacity = 1.0;
@@ -203,8 +248,65 @@ internal static class WindowMotionHelper
 
         var sb = new Storyboard();
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        AddAnim(sb, target, "Opacity", 0.72, 1.0, TimeSpan.FromMilliseconds(180), ease);
+        target.Opacity = 1.0;
+        AddAnim(sb, target, "Opacity", 0.78, 1.0, TimeSpan.FromMilliseconds(160), ease);
+        BeginManaged(target, sb);
+    }
+
+    public static void StopActiveAnimation(UIElement target)
+    {
+        if (s_activeStoryboards.TryGetValue(target, out Storyboard? existing))
+        {
+            s_activeStoryboards.Remove(target);
+            try
+            {
+                existing.Stop();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static void BeginManaged(UIElement target, Storyboard sb, bool attachAutoClear = true)
+    {
+        if (attachAutoClear)
+        {
+            sb.Completed += (_, _) => ClearManagedIfCurrent(target, sb);
+        }
+
+        s_activeStoryboards.AddOrUpdate(target, sb);
         sb.Begin();
+    }
+
+    private static void ClearManagedIfCurrent(UIElement target, Storyboard sb)
+    {
+        if (s_activeStoryboards.TryGetValue(target, out Storyboard? current) && ReferenceEquals(current, sb))
+        {
+            s_activeStoryboards.Remove(target);
+        }
+    }
+
+    private static void StopIfCurrent(UIElement target, Storyboard sb)
+    {
+        if (s_activeStoryboards.TryGetValue(target, out Storyboard? current) && ReferenceEquals(current, sb))
+        {
+            s_activeStoryboards.Remove(target);
+            try
+            {
+                sb.Stop();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static void ResetTransform(CompositeTransform ct)
+    {
+        ct.ScaleX = 1.0;
+        ct.ScaleY = 1.0;
+        ct.TranslateY = 0.0;
     }
 
     private static CompositeTransform EnsureTransform(UIElement element)
@@ -234,7 +336,8 @@ internal static class WindowMotionHelper
             From = from,
             To = to,
             Duration = duration,
-            EasingFunction = ease
+            EasingFunction = ease,
+            FillBehavior = FillBehavior.Stop
         };
         Storyboard.SetTarget(anim, target);
         Storyboard.SetTargetProperty(anim, property);

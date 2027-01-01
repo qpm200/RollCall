@@ -643,8 +643,7 @@ public sealed partial class LeaderboardView : UserControl
         if (_md3Realized) Md3ResetBtn.IsEnabled = canReset;
         if (_lgRealized)
         {
-            LgResetBtn.Opacity = canReset ? 1.0 : 0.45;
-            LgResetBtn.IsHitTestVisible = canReset;
+            LgResetBtn.IsEnabled = canReset;
         }
     }
 
@@ -818,8 +817,7 @@ public sealed partial class LeaderboardView : UserControl
                     if (_md3Realized) { Md3ResetBtn.IsEnabled = false; Md3SubtitleText.Text = "累计 0 次"; }
                     if (_lgRealized)
                     {
-                        LgResetBtn.Opacity = 0.45;
-                        LgResetBtn.IsHitTestVisible = false;
+                        LgResetBtn.IsEnabled = false;
                         LgSubtitleText.Text = "累计 0 次";
                     }
 
@@ -934,7 +932,7 @@ public sealed partial class LeaderboardView : UserControl
             return;
         }
 
-        ApplyStyleChromeAndBrushes(style, animateResize: true);
+        ApplyStyleChromeAndBrushes(style, animateResize: false);
         if (style == AppUiStyle.LiquidGlass && _lgRealized)
         {
             LgSheetBackdrop.RefreshSurface();
@@ -981,6 +979,7 @@ public sealed partial class LeaderboardView : UserControl
         }
 
         _isClosingAnimated = true;
+        IsHitTestVisible = false;
         try
         {
             await WindowMotionHelper.PlayWindowExitAsync(RootGrid, _activeStyle);

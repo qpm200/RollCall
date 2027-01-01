@@ -9,6 +9,7 @@ using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -29,40 +30,21 @@ namespace RollCallApp.WinUI3.Controls.LiquidGlass;
 /// - Top-edge Dynamic Island docked mode (156x34dp crystal pill, 8dp below top edge, full gap click-through)
 /// - Full 58dp circular-bevel wall refraction + 2.12x/2.65x saturation + orthogonal normal.yx dispersion
 ///   + 4.6dp 2-stage specular + iOS 27 0.67dp dark lateral hairline + pointer uGlow via Win2D HLSL PixelShaderEffect
-/// - Cached cutout shadows, single-pass HeroPill + droplet composite, cached menu backdrop blur
+/// - Direct hollow cutout shadows and live per-frame refraction with AppWindow.Changed sync
 /// - Wide 156dp 3-card spotlight flow with strict inverse-clipped neighbor layer (zero double-text)
-/// - Integrated cascading melt-drop [⋮] menu with full keyboard navigation and hover glass tooltips
+/// - Integrated cascading melt-drop [⋮] menu with full keyboard navigation, hover grace, and glass tooltips
 /// - 60-120fps CompositionTarget.Rendering strikeout, vertical strike-pill rolling label, and 360-deg reset spin
 /// </summary>
 public sealed class LiquidGlassFloatingMainPresenter : Grid
 {
-    private readonly record struct MenuSceneCacheKey(
-        long BackdropGen,
-        int ExpandBucket,
-        bool IsDark,
-        bool Ultra,
-        bool ShowWallpaper,
-        string DisplayName,
-        string WindowTitle,
-        string StrikeLabel,
-        SessionActionButtonState ActionState,
-        bool AutoExclude,
-        bool AlwaysOnTop,
-        bool HasUpdate,
-        bool CanStrike,
-        bool CanReset,
-        int WidthPx,
-        int HeightPx,
-        int DpiBucket,
-        int SwellBucket,
-        int StrikeAnimBucket);
-
     private readonly CanvasControl _canvas;
     private readonly Win2dLiquidGlassRenderer _renderer = new();
     private readonly LiquidGlassSpotlightPhysics _spotlight = new();
     private readonly LiquidGlassMenuPhysics _menu = new();
     private readonly Stopwatch _clock = new();
     private readonly DispatcherTimer _tooltipTimer;
+    private readonly DispatcherTimer _backdropTimer;
+    private readonly DispatcherTimer _submenuCloseTimer;
 
     // Independent per-capsule PressSwell springs + Top Dynamic Island dock spring
     private readonly LiquidGlassSpring _toggleSwell = new(LiquidGlassSpringSpec.PressSwell, 0.0);
@@ -93,29 +75,21 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     private DesktopBackdropSampler? _sampler;
     private MainWindowMenuBindings? _menuBindings;
 
-    // On-demand GPU offscreen targets & caches
+    // On-demand GPU offscreen targets (no stale scene caching)
     private CanvasRenderTarget? _lensCompositeTarget;
     private int _lensW;
     private int _lensH;
     private float _lensDpi;
 
-    private CanvasRenderTarget? _islandsOnlyTarget;
     private CanvasRenderTarget? _menuBackdropTarget;
     private CanvasRenderTarget? _menuBlurredTarget;
     private int _menuOffscreenW;
     private int _menuOffscreenH;
     private float _menuOffscreenDpi;
-    private bool _hasMenuSceneCache;
-    private MenuSceneCacheKey _cachedMenuSceneKey;
 
-    // Pre-built reusable vector geometries (zero CanvasPathBuilder per frame)
+    // Pre-built static vector icon geometries
     private CanvasGeometry? _playTriangleGeom;
     private CanvasGeometry? _resetArcGeom;
-    private CanvasGeometry? _cachedHeroGeom;
-    private CanvasGeometry? _cachedDropletGeom;
-    private CanvasGeometry? _cachedOutsideDropletClip;
-    private GlassRoundedRect _cachedHeroClipRect;
-    private GlassRoundedRect _cachedDropletClipRect;
 
     private bool _isActive;
     private bool _isDark;
@@ -126,6 +100,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     private bool _disposed;
     private bool _isDynamicIslandDocked;
     private bool _isModalBlocked;
+    private bool _reportedMenuOpen;
 
     // Displayed session state
     private string _windowTitle = AppSettings.DefaultWindowTitle;
@@ -209,6 +184,12 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _tooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
         _tooltipTimer.Tick += OnTooltipTimerTick;
 
+        _backdropTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _backdropTimer.Tick += OnBackdropTimerTick;
+
+        _submenuCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        _submenuCloseTimer.Tick += OnSubmenuCloseTimerTick;
+
         _canvas = new CanvasControl
         {
             ClearColor = Colors.Transparent,
@@ -239,6 +220,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         {
             _pointerInside = false;
             _hoveredPart = LiquidGlassHitPart.Gap;
+            _submenuCloseTimer.Stop();
             HideTooltip();
             if (!_isDraggingWindow)
             {
@@ -253,6 +235,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         {
             _pressedPart = LiquidGlassHitPart.Gap;
             _isDraggingWindow = false;
+            _submenuCloseTimer.Stop();
             HideTooltip();
             ReleaseAllSwells();
             InvalidateCanvas();
@@ -278,25 +261,124 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
     internal void AttachHost(Window window, MainWindowMenuBindings menuBindings)
     {
+        DetachHostWindowEvents();
         _hostWindow = window;
         _menuBindings = menuBindings;
-        if (_sampler is not null)
+        _sampler?.Dispose();
+        _sampler = new DesktopBackdropSampler(window);
+
+        try
         {
-            _sampler.BackdropUpdated -= OnSamplerBackdropUpdated;
-            _sampler.Dispose();
+            window.AppWindow.Changed += OnHostWindowChanged;
+        }
+        catch
+        {
+            // Ignore if AppWindow unavailable during shutdown.
         }
 
-        _sampler = new DesktopBackdropSampler(window);
-        _sampler.BackdropUpdated += OnSamplerBackdropUpdated;
         UpdateSamplerMode();
         InvalidateCanvas();
+    }
+
+    private void DetachHostWindowEvents()
+    {
+        if (_hostWindow is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _hostWindow.AppWindow.Changed -= OnHostWindowChanged;
+        }
+        catch
+        {
+            // Host window already closed.
+        }
+    }
+
+    private void OnHostWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_disposed || !_isActive)
+        {
+            return;
+        }
+
+        if (args.DidPositionChange || args.DidSizeChange || args.DidVisibilityChange)
+        {
+            if (_liveRefraction && !_showPreviewWallpaper)
+            {
+                _sampler?.TryRefresh(highFrequency: true, force: true);
+            }
+
+            InvalidateCanvas();
+        }
+    }
+
+    private void OnBackdropTimerTick(object? sender, object e)
+    {
+        if (_disposed || !_isActive || !_liveRefraction || _showPreviewWallpaper)
+        {
+            _backdropTimer.Stop();
+            return;
+        }
+
+        if (!_isRendering)
+        {
+            InvalidateCanvas();
+        }
+    }
+
+    private void OnSubmenuCloseTimerTick(object? sender, object e)
+    {
+        _submenuCloseTimer.Stop();
+        if (_disposed || !_menu.IsOpen || _menu.Depth <= 1)
+        {
+            return;
+        }
+
+        // Only close the submenu if pointer is no longer over any submenu card or its owning parent row.
+        for (int c = _menuLayoutsScratch.Count - 1; c >= 1; c--)
+        {
+            if (_menuLayoutsScratch[c].Rect.ContainsPoint(_pointerX, _pointerY, padding: 6.0))
+            {
+                return;
+            }
+        }
+
+        if (_menuLayoutsScratch.Count > 0)
+        {
+            int rootRow = LiquidGlassMenuPhysics.HitTestRowIndex(_menuLayoutsScratch[0], _pointerX, _pointerY);
+            if (rootRow >= 0 && rootRow < _menuLayoutsScratch[0].Card.Items.Count)
+            {
+                LiquidGlassMenuEntry entry = _menuLayoutsScratch[0].Card.Items[rootRow];
+                if (entry.HasSubmenu && _menu.Stack.Count >= 2 && _menu.Stack[1].Key == entry.SubmenuKey)
+                {
+                    return;
+                }
+            }
+        }
+
+        _menu.PopSubmenu(animate: UiMotion.IsEnabled);
+        StartLoop();
+        InvalidateCanvas();
+    }
+
+    private void NotifyMenuOpenChanged(bool isOpen)
+    {
+        if (_reportedMenuOpen == isOpen)
+        {
+            return;
+        }
+
+        _reportedMenuOpen = isOpen;
+        MenuOpenChanged?.Invoke(isOpen);
     }
 
     public void ApplyTheme(bool isDark, bool liveRefraction)
     {
         _isDark = isDark;
         _liveRefraction = liveRefraction;
-        _hasMenuSceneCache = false;
         UpdateSamplerMode();
         InvalidateCanvas();
     }
@@ -310,7 +392,8 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             HideTooltip();
             CancelStrikeoutTransition();
             StopLoop();
-            _sampler?.SetStationaryPollingActive(false);
+            _backdropTimer.Stop();
+            _submenuCloseTimer.Stop();
             _sampler?.SetCaptureExclusionEnabled(false);
         }
         else
@@ -338,7 +421,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     public void SetTitle(string title)
     {
         _windowTitle = string.IsNullOrWhiteSpace(title) ? AppSettings.DefaultWindowTitle : title.Trim();
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -347,7 +429,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _autoExcludeEnabled = autoExclude;
         _alwaysOnTop = alwaysOnTop;
         _hasAvailableUpdate = hasUpdate;
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -379,7 +460,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
         _canStrike = state.CanTempExclude && _spotlight.Phase == LiquidGlassSpotlightPhase.Idle;
         _canReset = state.CanTempReset && _spotlight.Phase == LiquidGlassSpotlightPhase.Idle;
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -387,7 +467,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     {
         _displayName = text;
         _isEmptyPool = isEmptyPool;
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -529,7 +608,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _isEmptyPool = isEmptyPool;
         CancelStrikeoutTransition();
         _spotlight.ResetToIdle(displayName);
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -547,8 +625,10 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
     public void CloseMenu(bool animate)
     {
+        _submenuCloseTimer.Stop();
         if (!_menu.HasVisibleCards)
         {
+            NotifyMenuOpenChanged(false);
             return;
         }
 
@@ -561,7 +641,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         {
             _menuLayoutsScratch.Clear();
             ReleaseMenuOffscreenTargets();
-            MenuOpenChanged?.Invoke(false);
+            NotifyMenuOpenChanged(false);
         }
 
         InvalidateCanvas();
@@ -647,7 +727,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     }
 
     /// <summary>
-    /// Exact SDF hit test used by TransparentWindowHelper event-driven dynamic gap click-through:
+    /// Exact SDF hit test used by TransparentWindowHelper dynamic gap click-through:
     /// short-circuits on drag/menu/modal, delegates to Top Dynamic Island when docked,
     /// otherwise returns true only over floating capsules (false in transparent air between capsules).
     /// </summary>
@@ -706,7 +786,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     {
         if (!_disposed)
         {
-            _hasMenuSceneCache = false;
             _sampler?.TryRefresh(highFrequency: true, force: true);
             InvalidateCanvas();
         }
@@ -722,13 +801,14 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _disposed = true;
         _tooltipTimer.Stop();
         _tooltipTimer.Tick -= OnTooltipTimerTick;
+        _backdropTimer.Stop();
+        _backdropTimer.Tick -= OnBackdropTimerTick;
+        _submenuCloseTimer.Stop();
+        _submenuCloseTimer.Tick -= OnSubmenuCloseTimerTick;
         StopLoop();
-        if (_sampler is not null)
-        {
-            _sampler.BackdropUpdated -= OnSamplerBackdropUpdated;
-            _sampler.Dispose();
-            _sampler = null;
-        }
+        DetachHostWindowEvents();
+        _sampler?.Dispose();
+        _sampler = null;
 
         ResetOffscreenResources();
         _renderer.Dispose();
@@ -751,7 +831,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     public void SetPreviewWallpaper(bool enabled)
     {
         _showPreviewWallpaper = enabled;
-        _hasMenuSceneCache = false;
         UpdateSamplerMode();
         InvalidateCanvas();
     }
@@ -778,7 +857,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _spotlight.ResetToIdle(displayName);
         HideTooltip();
         StopLoop();
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -799,7 +877,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _spotlight.SnapPreviewRolling(roster, centerName);
         HideTooltip();
         StopLoop();
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -824,7 +901,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
         HideTooltip();
         StopLoop();
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 
@@ -840,7 +916,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _spotlight.ResetToIdle(displayName);
         HideTooltip();
         StopLoop();
-        _hasMenuSceneCache = false;
         InvalidateCanvas();
     }
 #endif
@@ -852,10 +927,22 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     private void OpenRootMenu(bool animate)
     {
         HideTooltip();
+        _submenuCloseTimer.Stop();
         LiquidGlassMenuEntry[] rootItems = BuildRootMenuItems();
         _menu.OpenRoot(rootItems, widthDip: 216.0, animate: animate);
-        _hasMenuSceneCache = false;
-        MenuOpenChanged?.Invoke(true);
+
+        // Pre-compute initial menu layouts immediately so clicks/hovers before first paint work cleanly.
+        double w = ActualWidth > 40.0 ? ActualWidth : UiStyleWindowMetrics.MainLiquidGlassCompact.Width;
+        double h = ActualHeight > 40.0 ? ActualHeight : UiStyleWindowMetrics.MainLiquidGlassCompact.Height;
+        LiquidGlassIslandFrame frame = LiquidGlassIslandLayout.Compute(
+            w,
+            h,
+            _spotlight.ExpandProgress,
+            topOriginOffsetY: UiStyleWindowMetrics.LiquidGlassShadowMarginDip);
+        _lastFrame = frame;
+        _menu.ComputeCardLayouts(frame.MoreCircle, w, h, _menuLayoutsScratch, margin: 12.0);
+
+        NotifyMenuOpenChanged(true);
         if (animate && UiMotion.IsEnabled)
         {
             StartLoop();
@@ -1145,6 +1232,9 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 ReleasePointerCaptures();
                 TransparentWindowHelper.BeginDragWindow(_hostWindow);
                 _isDraggingWindow = false;
+                _pointerInside = false;
+                _hoveredPart = LiquidGlassHitPart.Gap;
+                ReleaseAllSwells();
                 RefreshBackdrop();
                 return;
             }
@@ -1173,9 +1263,10 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                     changed = true;
                 }
 
-                if (c > 0 && _menuLayoutsScratch[c].Rect.ContainsPoint(pt.X, pt.Y))
+                if (c > 0 && _menuLayoutsScratch[c].Rect.ContainsPoint(pt.X, pt.Y, padding: 6.0))
                 {
                     hitSub = true;
+                    _submenuCloseTimer.Stop();
                 }
 
                 if (c == 0 && !hitSub && row >= 0 && row < _menuLayoutsScratch[0].Card.Items.Count)
@@ -1183,6 +1274,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                     LiquidGlassMenuEntry entry = _menuLayoutsScratch[0].Card.Items[row];
                     if (entry.HasSubmenu && !string.IsNullOrEmpty(entry.SubmenuKey))
                     {
+                        _submenuCloseTimer.Stop();
                         if (_menu.Stack.Count < 2 || _menu.Stack[1].Key != entry.SubmenuKey)
                         {
                             _menu.PushSubmenu(entry.SubmenuKey, BuildSubmenuItems(entry.SubmenuKey), row, widthDip: 178.0, animate: UiMotion.IsEnabled);
@@ -1192,14 +1284,15 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                     }
                     else if (_menu.Depth > 1)
                     {
-                        _menu.PopSubmenu(animate: UiMotion.IsEnabled);
-                        StartLoop();
-                        changed = true;
+                        if (!_submenuCloseTimer.IsEnabled)
+                        {
+                            _submenuCloseTimer.Start();
+                        }
                     }
                 }
             }
 
-            if (changed)
+            if (changed || _pointerInside)
             {
                 InvalidateCanvas();
             }
@@ -1271,6 +1364,9 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             _pressedPart = LiquidGlassHitPart.Gap;
             TransparentWindowHelper.BeginDragWindow(_hostWindow);
             _isDraggingWindow = false;
+            _pointerInside = false;
+            _hoveredPart = LiquidGlassHitPart.Gap;
+            ReleaseAllSwells();
             RefreshBackdrop();
             e.Handled = true;
             return;
@@ -1410,35 +1506,23 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
     private void UpdateSamplerMode()
     {
-        if (_sampler is null)
+        bool live = !_disposed && _isActive && _liveRefraction && !_showPreviewWallpaper;
+        _sampler?.SetCaptureExclusionEnabled(live);
+        if (live)
         {
-            return;
-        }
-
-        bool live = _isActive && _liveRefraction && !_showPreviewWallpaper;
-        _sampler.SetCaptureExclusionEnabled(live);
-        _sampler.SetStationaryPollingActive(live);
-    }
-
-    private void OnSamplerBackdropUpdated()
-    {
-        if (_disposed || !_isActive)
-        {
-            return;
-        }
-
-        DispatcherQueue?.TryEnqueue(() =>
-        {
-            if (!_disposed && _isActive)
+            if (!_backdropTimer.IsEnabled)
             {
-                _hasMenuSceneCache = false;
-                InvalidateCanvas();
+                _backdropTimer.Start();
             }
-        });
+        }
+        else if (_backdropTimer.IsEnabled)
+        {
+            _backdropTimer.Stop();
+        }
     }
 
     // =========================================================================
-    // 60-120fps Render Loop (Zero Idle Cost)
+    // 60-120fps Render Loop
     // =========================================================================
 
     private void StartLoop()
@@ -1518,9 +1602,10 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
 
         if (menuWasVisible && !_menu.HasVisibleCards)
         {
+            _submenuCloseTimer.Stop();
             _menuLayoutsScratch.Clear();
             ReleaseMenuOffscreenTargets();
-            MenuOpenChanged?.Invoke(false);
+            NotifyMenuOpenChanged(false);
         }
 
         InvalidateCanvas();
@@ -1606,30 +1691,16 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         _playTriangleGeom = null;
         _resetArcGeom?.Dispose();
         _resetArcGeom = null;
-        DisposeDropletClipCache();
     }
 
     private void ReleaseMenuOffscreenTargets()
     {
-        _islandsOnlyTarget?.Dispose();
-        _islandsOnlyTarget = null;
         _menuBackdropTarget?.Dispose();
         _menuBackdropTarget = null;
         _menuBlurredTarget?.Dispose();
         _menuBlurredTarget = null;
         _menuOffscreenW = 0;
         _menuOffscreenH = 0;
-        _hasMenuSceneCache = false;
-    }
-
-    private void DisposeDropletClipCache()
-    {
-        _cachedHeroGeom?.Dispose();
-        _cachedHeroGeom = null;
-        _cachedDropletGeom?.Dispose();
-        _cachedDropletGeom = null;
-        _cachedOutsideDropletClip?.Dispose();
-        _cachedOutsideDropletClip = null;
     }
 
     private void EnsureLensCompositeTarget(ICanvasResourceCreator creator, float w, float h, float dpi)
@@ -1655,8 +1726,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     {
         int iw = Math.Max(16, (int)Math.Ceiling(w));
         int ih = Math.Max(16, (int)Math.Ceiling(h));
-        if (_islandsOnlyTarget is not null &&
-            _menuBackdropTarget is not null &&
+        if (_menuBackdropTarget is not null &&
             _menuBlurredTarget is not null &&
             _menuOffscreenW == iw &&
             _menuOffscreenH == ih &&
@@ -1666,13 +1736,11 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         }
 
         ReleaseMenuOffscreenTargets();
-        _islandsOnlyTarget = new CanvasRenderTarget(creator, iw, ih, dpi);
         _menuBackdropTarget = new CanvasRenderTarget(creator, iw, ih, dpi);
         _menuBlurredTarget = new CanvasRenderTarget(creator, iw, ih, dpi);
         _menuOffscreenW = iw;
         _menuOffscreenH = ih;
         _menuOffscreenDpi = dpi;
-        _hasMenuSceneCache = false;
     }
 
     private void EnsureStaticIconGeometries(ICanvasResourceCreator creator)
@@ -1739,11 +1807,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         }
         else if (_liveRefraction && _sampler is not null)
         {
-            // During active motion/drag use 32ms sync refresh; when stationary rely on cached async frame (0 blocking BitBlt on UI thread!)
-            bool hasFrame = (_isRendering || _isDraggingWindow || !_sampler.HasValidCapture)
-                ? _sampler.TryRefresh(highFrequency: _isRendering || _isDraggingWindow)
-                : true;
-            if (hasFrame)
+            if (_sampler.TryRefresh(highFrequency: _isRendering || _isDraggingWindow))
             {
                 backdrop = _renderer.GetOrUpdateDesktopBitmap(sender, _sampler, dpi);
             }
@@ -1771,51 +1835,20 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         bool drawMenu = _menu.HasVisibleCards;
         if (drawMenu)
         {
-            EnsureMenuOffscreenTargets(sender, w, h, dpi);
-            if (_islandsOnlyTarget is not null && _menuBackdropTarget is not null && _menuBlurredTarget is not null)
+            // Render floating islands live so hover glows and swells never freeze while the menu is open.
+            DrawFloatingIslandsScene(ds, sender, backdrop, frame, dpi, ultra);
+
+            ICanvasImage? menuBackdrop = null;
+            if (backdrop is not null)
             {
-                int swellBucket = (int)Math.Round(
-                    (_toggleSwell.Value + _moreSwell.Value + _winCtrlSwell.Value + _primarySwell.Value + _strikeSwell.Value + _resetSwell.Value) * 40.0);
-                var cacheKey = new MenuSceneCacheKey(
-                    BackdropGen: _sampler?.CaptureGeneration ?? 0,
-                    ExpandBucket: (int)Math.Round(_spotlight.ExpandProgress * 100.0),
-                    IsDark: _isDark,
-                    Ultra: ultra,
-                    ShowWallpaper: _showPreviewWallpaper,
-                    DisplayName: _displayName,
-                    WindowTitle: _windowTitle,
-                    StrikeLabel: _strikeLabel,
-                    ActionState: _actionState,
-                    AutoExclude: _autoExcludeEnabled,
-                    AlwaysOnTop: _alwaysOnTop,
-                    HasUpdate: _hasAvailableUpdate,
-                    CanStrike: _canStrike,
-                    CanReset: _canReset,
-                    WidthPx: _menuOffscreenW,
-                    HeightPx: _menuOffscreenH,
-                    DpiBucket: (int)Math.Round(dpi),
-                    SwellBucket: swellBucket,
-                    StrikeAnimBucket: (int)Math.Round(_strikeLineProgress * 50.0 + _strikeLabelAnimT * 50.0));
-
-                if (!_hasMenuSceneCache || cacheKey != _cachedMenuSceneKey)
+                EnsureMenuOffscreenTargets(sender, w, h, dpi);
+                if (_menuBackdropTarget is not null && _menuBlurredTarget is not null)
                 {
-                    // Single pass: render the 8 islands ONCE into _islandsOnlyTarget (preserving transparent gaps)
-                    using (CanvasDrawingSession ids = _islandsOnlyTarget.CreateDrawingSession())
-                    {
-                        ids.Clear(Colors.Transparent);
-                        DrawFloatingIslandsScene(ids, sender, backdrop, frame, dpi, ultra);
-                    }
-
-                    // Composite backdrop + _islandsOnlyTarget for menu glass refraction, then frost softly
                     using (CanvasDrawingSession mds = _menuBackdropTarget.CreateDrawingSession())
                     {
                         mds.Clear(Colors.Transparent);
-                        if (backdrop is not null)
-                        {
-                            mds.DrawImage(backdrop);
-                        }
-
-                        mds.DrawImage(_islandsOnlyTarget);
+                        mds.DrawImage(backdrop);
+                        DrawFloatingIslandsScene(mds, sender, backdrop, frame, dpi, ultra);
                     }
 
                     using (CanvasDrawingSession bds = _menuBlurredTarget.CreateDrawingSession())
@@ -1831,19 +1864,11 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                         bds.DrawImage(softBlur);
                     }
 
-                    _cachedMenuSceneKey = cacheKey;
-                    _hasMenuSceneCache = true;
+                    menuBackdrop = _menuBlurredTarget;
                 }
+            }
 
-                // Blit cached islands + draw cascading menu over cached frosted backdrop (eliminates 2x scene render!)
-                ds.DrawImage(_islandsOnlyTarget);
-                DrawCascadingMenu(ds, sender, _menuBlurredTarget, frame, w, h, dpi, ultra);
-            }
-            else
-            {
-                DrawFloatingIslandsScene(ds, sender, backdrop, frame, dpi, ultra);
-                DrawCascadingMenu(ds, sender, backdrop, frame, w, h, dpi, ultra);
-            }
+            DrawCascadingMenu(ds, sender, menuBackdrop, frame, w, h, dpi, ultra);
         }
         else if (dockT > 0.005)
         {
@@ -1892,8 +1917,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             Math.Min(targetRect.EffectiveRadius, sh * 0.5));
 
         float alpha = (float)LiquidGlassSpring.Clamp01(dockT * 1.45);
-        bool allowShadowCache = dockT >= 0.995;
-        _renderer.DrawCachedCutoutShadow(ds, creator, islandRect, blurDip: 18f, offsetYDip: 6f, dpi, _isDark, opacityScale: alpha, allowCache: allowShadowCache);
+        Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, creator, islandRect, blurDip: 18f, offsetYDip: 6f, _isDark, opacityScale: alpha);
 
         LiquidGlassMaterialSpec spec = LiquidGlassMaterialSpec.CreateFloatingPill(_isDark, ultra, bevelDip: 14, refractionDip: 44, dispersionDip: 3.8);
         if (_pointerInside && islandRect.ContainsPoint(_pointerX, _pointerY))
@@ -1958,57 +1982,25 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
         DrawTopRowGlyphs(ds, frame);
 
         // Row 2: Full-Stadium Dynamic Island Hero Capsule (bold 58dp circular-bevel wall refraction)
-        bool heroStatic = _spotlight.ExpandProgress <= 0.005 || _spotlight.ExpandProgress >= 0.995;
-        _renderer.DrawCachedCutoutShadow(ds, creator, frame.HeroPill, blurDip: 24f, offsetYDip: 10f, dpi, _isDark, allowCache: heroStatic);
+        Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, creator, frame.HeroPill, blurDip: 24f, offsetYDip: 10f, _isDark);
         LiquidGlassMaterialSpec heroSpec = LiquidGlassMaterialSpec.CreateHeroPane(_isDark, ultra);
         if (_pointerInside && frame.HeroPill.ContainsPoint(_pointerX, _pointerY))
         {
             heroSpec = heroSpec with { GlowIntensity = 0.24 };
         }
 
-        double dropletPresence = _spotlight.DropletPresence;
-        if (dropletPresence > 0.02 && _lensCompositeTarget is not null)
-        {
-            // Single-pass HeroPill optimization: render HeroPill glass shader ONCE into _lensCompositeTarget,
-            // blit it cleanly onto main ds, then overlay droplet text and run the RaisedTransparentLens shader!
-            using (CanvasDrawingSession lds = _lensCompositeTarget.CreateDrawingSession())
-            {
-                lds.Clear(Colors.Transparent);
-                _renderer.DrawGlassElement(
-                    lds,
-                    creator,
-                    backdrop,
-                    frame.HeroPill,
-                    heroSpec,
-                    dpi,
-                    _isDark,
-                    (float)_pointerX,
-                    (float)_pointerY);
-            }
+        _renderer.DrawGlassElement(
+            ds,
+            creator,
+            backdrop,
+            frame.HeroPill,
+            heroSpec,
+            dpi,
+            _isDark,
+            (float)_pointerX,
+            (float)_pointerY);
 
-            var heroBounds = new Rect(
-                Math.Floor(frame.HeroPill.X),
-                Math.Floor(frame.HeroPill.Y),
-                Math.Ceiling(frame.HeroPill.Width) + 1.0,
-                Math.Ceiling(frame.HeroPill.Height) + 1.0);
-            ds.DrawImage(_lensCompositeTarget, new Vector2((float)heroBounds.X, (float)heroBounds.Y), heroBounds);
-            DrawHeroContent(ds, creator, frame, dpi, heroAlreadyInLensTarget: true);
-        }
-        else
-        {
-            _renderer.DrawGlassElement(
-                ds,
-                creator,
-                backdrop,
-                frame.HeroPill,
-                heroSpec,
-                dpi,
-                _isDark,
-                (float)_pointerX,
-                (float)_pointerY);
-
-            DrawHeroContent(ds, creator, frame, dpi, heroAlreadyInLensTarget: false);
-        }
+        DrawHeroContent(ds, creator, backdrop, frame, heroSpec, dpi);
 
         // Row 3: 3 Separated Colorless Crystal Action Capsules
         bool isRolling = _actionState == SessionActionButtonState.Rolling;
@@ -2050,7 +2042,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             ? rect.Inflate(rect.Width * swellX * 0.5 * sw, rect.Height * swellY * 0.5 * sw)
             : rect;
 
-        _renderer.DrawCachedCutoutShadow(ds, creator, drawRect, shadowBlur, shadowY, dpi, _isDark, allowCache: !isSwelling);
+        Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, creator, drawRect, shadowBlur, shadowY, _isDark);
 
         bool over = _pointerInside && drawRect.ContainsPoint(_pointerX, _pointerY);
         LiquidGlassMaterialSpec spec;
@@ -2168,9 +2160,10 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
     private void DrawHeroContent(
         CanvasDrawingSession ds,
         ICanvasResourceCreator creator,
+        ICanvasImage? backdrop,
         LiquidGlassIslandFrame frame,
-        float dpi,
-        bool heroAlreadyInLensTarget)
+        in LiquidGlassMaterialSpec heroSpec,
+        float dpi)
     {
         Color primaryInk = _isDark ? Color.FromArgb(250, 252, 254, 255) : Color.FromArgb(245, 16, 22, 34);
         Color mutedInk = _isDark ? Color.FromArgb(165, 220, 228, 244) : Color.FromArgb(152, 46, 54, 72);
@@ -2208,38 +2201,63 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             dropletScale: 0.72 + 0.28 * dropletPresence,
             tapticScale: _spotlight.TapticScale);
 
-        EnsureDropletClipCache(creator, frame.HeroPill, dropletRect);
+        using CanvasGeometry heroGeom = CanvasGeometry.CreateRoundedRectangle(
+            creator,
+            (float)frame.HeroPill.X + 4f,
+            (float)frame.HeroPill.Y + 4f,
+            (float)frame.HeroPill.Width - 8f,
+            (float)frame.HeroPill.Height - 8f,
+            (float)Math.Max(0.0, frame.HeroPill.EffectiveRadius - 4.0),
+            (float)Math.Max(0.0, frame.HeroPill.EffectiveRadius - 4.0));
+        using CanvasGeometry dropletGeom = CanvasGeometry.CreateRoundedRectangle(
+            creator,
+            (float)dropletRect.X,
+            (float)dropletRect.Y,
+            (float)dropletRect.Width,
+            (float)dropletRect.Height,
+            (float)dropletRect.EffectiveRadius,
+            (float)dropletRect.EffectiveRadius);
+        using CanvasGeometry outsideDropletClip = heroGeom.CombineWith(dropletGeom, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
 
         // Pass 1: Muted neighbor names STRICTLY OUTSIDE the water droplet (zero double-text ghosting!)
-        if (_cachedOutsideDropletClip is not null)
+        using (ds.CreateLayer(1.0f, outsideDropletClip))
         {
-            using (ds.CreateLayer(1.0f, _cachedOutsideDropletClip))
+            for (int i = 0; i < cardCount; i++)
             {
-                for (int i = 0; i < cardCount; i++)
+                SpotlightCardSample card = _spotlightCardsScratch[i];
+                double cx = frame.HeroPill.CenterX + card.OffsetXDip;
+                double fade = Math.Clamp(1.0 - card.NormalizedDistance * 0.48, 0.0, 1.0) * dropletPresence;
+                if (fade <= 0.04)
                 {
-                    SpotlightCardSample card = _spotlightCardsScratch[i];
-                    double cx = frame.HeroPill.CenterX + card.OffsetXDip;
-                    double fade = Math.Clamp(1.0 - card.NormalizedDistance * 0.48, 0.0, 1.0) * dropletPresence;
-                    if (fade <= 0.04)
-                    {
-                        continue;
-                    }
-
-                    Color sideInk = _isDark
-                        ? Color.FromArgb((byte)(fade * 135), 226, 234, 250)
-                        : Color.FromArgb((byte)(fade * 128), 28, 36, 54);
-                    var slotRect = new Rect(cx - 88.0, frame.HeroPill.Y, 176.0, frame.HeroPill.Height);
-                    ds.DrawText(card.Name, slotRect, sideInk, _neighborNameFormat);
+                    continue;
                 }
+
+                Color sideInk = _isDark
+                    ? Color.FromArgb((byte)(fade * 135), 226, 234, 250)
+                    : Color.FromArgb((byte)(fade * 128), 28, 36, 54);
+                var slotRect = new Rect(cx - 88.0, frame.HeroPill.Y, 176.0, frame.HeroPill.Height);
+                ds.DrawText(card.Name, slotRect, sideInk, _neighborNameFormat);
             }
         }
 
-        // Pass 2: Overlay live student names onto the already-rendered HeroPill glass in _lensCompositeTarget,
+        // Pass 2: Render HeroPill glass + crisp droplet names into _lensCompositeTarget,
         // then run the HLSL RaisedTransparentLens shader (+16% magnification + 8.2dp prism lip!)
-        if (_lensCompositeTarget is not null && heroAlreadyInLensTarget)
+        if (_lensCompositeTarget is not null)
         {
             using (CanvasDrawingSession lds = _lensCompositeTarget.CreateDrawingSession())
             {
+                lds.Clear(Colors.Transparent);
+                _renderer.DrawGlassElement(
+                    lds,
+                    creator,
+                    backdrop,
+                    frame.HeroPill,
+                    heroSpec,
+                    dpi,
+                    _isDark,
+                    (float)_pointerX,
+                    (float)_pointerY);
+
                 for (int i = 0; i < cardCount; i++)
                 {
                     SpotlightCardSample card = _spotlightCardsScratch[i];
@@ -2255,8 +2273,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 }
             }
 
-            bool dropletStatic = dropletPresence >= 0.99 && Math.Abs(_spotlight.TapticScale - 1.0) < 0.002;
-            _renderer.DrawCachedCutoutShadow(ds, creator, dropletRect, blurDip: 14f, offsetYDip: 5f, dpi, _isDark, opacityScale: (float)(0.75 * dropletPresence), allowCache: dropletStatic);
+            Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, creator, dropletRect, blurDip: 14f, offsetYDip: 5f, _isDark, opacityScale: (float)(0.75 * dropletPresence));
 
             LiquidGlassMaterialSpec dropletSpec = LiquidGlassMaterialSpec.CreateSpotlightDroplet(_isDark);
             _renderer.DrawGlassElement(
@@ -2271,9 +2288,9 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 lensMagnify: (float)LiquidGlassOptics.DropletTextMagnification);
 
             // Software fallback when GPU PixelShaderEffect is unavailable
-            if (!_renderer.IsGpuShaderActive && _cachedDropletGeom is not null)
+            if (!_renderer.IsGpuShaderActive)
             {
-                using (ds.CreateLayer((float)dropletPresence, _cachedDropletGeom))
+                using (ds.CreateLayer((float)dropletPresence, dropletGeom))
                 {
                     Matrix3x2 savedMat = ds.Transform;
                     float mag = (float)LiquidGlassOptics.DropletTextMagnification;
@@ -2297,9 +2314,9 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             }
 
             // Traveling diagonal gleam sweep on each Taptic crossing tick
-            if (_spotlight.GleamProgress < 1.0 && _cachedDropletGeom is not null)
+            if (_spotlight.GleamProgress < 1.0)
             {
-                using (ds.CreateLayer((float)(dropletPresence * (1.0 - _spotlight.GleamProgress) * 0.55), _cachedDropletGeom))
+                using (ds.CreateLayer((float)(dropletPresence * (1.0 - _spotlight.GleamProgress) * 0.55), dropletGeom))
                 {
                     float gx = (float)(dropletRect.X - 30.0 + (dropletRect.Width + 60.0) * _spotlight.GleamProgress);
                     var stops = new CanvasGradientStop[]
@@ -2325,45 +2342,6 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
             }
         }
     }
-
-    private void EnsureDropletClipCache(ICanvasResourceCreator creator, GlassRoundedRect heroRect, GlassRoundedRect dropletRect)
-    {
-        if (_cachedOutsideDropletClip is not null &&
-            RectsNearlyEqual(_cachedHeroClipRect, heroRect) &&
-            RectsNearlyEqual(_cachedDropletClipRect, dropletRect))
-        {
-            return;
-        }
-
-        DisposeDropletClipCache();
-        _cachedHeroClipRect = heroRect;
-        _cachedDropletClipRect = dropletRect;
-
-        _cachedHeroGeom = CanvasGeometry.CreateRoundedRectangle(
-            creator,
-            (float)heroRect.X + 4f,
-            (float)heroRect.Y + 4f,
-            (float)heroRect.Width - 8f,
-            (float)heroRect.Height - 8f,
-            (float)Math.Max(0.0, heroRect.EffectiveRadius - 4.0),
-            (float)Math.Max(0.0, heroRect.EffectiveRadius - 4.0));
-        _cachedDropletGeom = CanvasGeometry.CreateRoundedRectangle(
-            creator,
-            (float)dropletRect.X,
-            (float)dropletRect.Y,
-            (float)dropletRect.Width,
-            (float)dropletRect.Height,
-            (float)dropletRect.EffectiveRadius,
-            (float)dropletRect.EffectiveRadius);
-        _cachedOutsideDropletClip = _cachedHeroGeom.CombineWith(_cachedDropletGeom, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
-    }
-
-    private static bool RectsNearlyEqual(GlassRoundedRect a, GlassRoundedRect b) =>
-        Math.Abs(a.X - b.X) < 0.05 &&
-        Math.Abs(a.Y - b.Y) < 0.05 &&
-        Math.Abs(a.Width - b.Width) < 0.05 &&
-        Math.Abs(a.Height - b.Height) < 0.05 &&
-        Math.Abs(a.Radius - b.Radius) < 0.05;
 
     private void DrawBottomRowGlyphs(CanvasDrawingSession ds, LiquidGlassIslandFrame frame)
     {
@@ -2536,8 +2514,7 @@ public sealed class LiquidGlassFloatingMainPresenter : Grid
                 continue;
             }
 
-            bool cardSettled = layout.Alpha >= 0.99 && Math.Abs(layout.Scale - 1.0) < 0.002;
-            _renderer.DrawCachedCutoutShadow(ds, creator, layout.Rect, blurDip: 22f, offsetYDip: 10f, dpi, _isDark, (float)layout.Alpha, allowCache: cardSettled);
+            Win2dLiquidGlassRenderer.DrawCutoutShadow(ds, creator, layout.Rect, blurDip: 22f, offsetYDip: 10f, _isDark, (float)layout.Alpha);
 
             LiquidGlassMaterialSpec cardSpec = LiquidGlassMaterialSpec.CreateMenuCard(_isDark, ultra, layout.Alpha);
             _renderer.DrawGlassElement(ds, creator, menuBackdrop, layout.Rect, cardSpec, dpi, _isDark, opacity: (float)layout.Alpha);

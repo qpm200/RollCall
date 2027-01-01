@@ -485,22 +485,11 @@ internal sealed class SlotUnit
         double halfH = stageHeight / 2.0;
         int baseIdx = (int)Math.Round(Pos);
         double accentMix = SlotReelPhysics.EvaluateAccentFlash(LockAccentT);
-        bool drumHidden = DrumPresence <= 0.001;
 
         for (int j = 0; j < Glyphs.Length; j++)
         {
             int idx = baseIdx + (j - 2);
             GlyphVisual gv = Glyphs[j];
-
-            if (drumHidden && idx != baseIdx)
-            {
-                if (gv.Container.Opacity != 0.0)
-                {
-                    gv.Container.Opacity = 0.0;
-                }
-
-                continue;
-            }
 
             double offsetY = (Pos - idx) * cellHeight;
             string glyphText = Kind == SlotKind.Digit

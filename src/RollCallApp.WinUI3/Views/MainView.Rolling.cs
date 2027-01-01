@@ -450,6 +450,11 @@ public sealed partial class MainView : UserControl
 
     private void ToggleRolling()
     {
+        if (_edgeAutoHide.IsHiddenAtEdge)
+        {
+            _edgeAutoHide.ForceShowFromEdge(animate: false);
+        }
+
         if (IsMaterial3Style)
         {
             ToggleRollingForMaterial3();

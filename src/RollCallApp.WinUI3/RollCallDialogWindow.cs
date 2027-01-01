@@ -1,6 +1,7 @@
 #nullable enable
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RollCallApp.WinUI3.Helpers;
 using RollCallApp.WinUI3.Styling;
 using RollCallCore;
 
@@ -87,38 +88,46 @@ public sealed class RollCallDialogWindow : Window
         FrameworkElement ownerRoot,
         RollCallDialogRequest request)
     {
-        var app = (App)Application.Current;
-        if (app.CurrentUiStyle == AppUiStyle.WinUI &&
-            !request.PreferStandaloneOnWinUI &&
-            !request.IsBusyIndeterminate &&
-            request.OnPrimaryIntercept is null &&
-            ownerRoot.XamlRoot is not null)
+        TransparentWindowHelper.PushClickThroughBlock(owner);
+        try
         {
-            var cd = new ContentDialog
+            var app = (App)Application.Current;
+            if (app.CurrentUiStyle == AppUiStyle.WinUI &&
+                !request.PreferStandaloneOnWinUI &&
+                !request.IsBusyIndeterminate &&
+                request.OnPrimaryIntercept is null &&
+                ownerRoot.XamlRoot is not null)
             {
-                Title = request.Title,
-                Content = request.Message ?? string.Empty,
-                PrimaryButtonText = request.PrimaryButtonText ?? string.Empty,
-                SecondaryButtonText = request.SecondaryButtonText ?? string.Empty,
-                CloseButtonText = request.CloseButtonText ?? "知道了",
-                DefaultButton = !string.IsNullOrEmpty(request.PrimaryButtonText)
-                    ? ContentDialogButton.Primary
-                    : ContentDialogButton.Close,
-                RequestedTheme = ownerRoot.ActualTheme,
-                XamlRoot = ownerRoot.XamlRoot
-            };
-            ContentDialogResult r = await cd.ShowAsync();
-            RollCallDialogOutcome outcome = r switch
-            {
-                ContentDialogResult.Primary => RollCallDialogOutcome.Primary,
-                ContentDialogResult.Secondary => RollCallDialogOutcome.Secondary,
-                _ => RollCallDialogOutcome.Closed
-            };
-            return new RollCallDialogResult { Outcome = outcome, IsToggleChecked = false };
-        }
+                var cd = new ContentDialog
+                {
+                    Title = request.Title,
+                    Content = request.Message ?? string.Empty,
+                    PrimaryButtonText = request.PrimaryButtonText ?? string.Empty,
+                    SecondaryButtonText = request.SecondaryButtonText ?? string.Empty,
+                    CloseButtonText = request.CloseButtonText ?? "知道了",
+                    DefaultButton = !string.IsNullOrEmpty(request.PrimaryButtonText)
+                        ? ContentDialogButton.Primary
+                        : ContentDialogButton.Close,
+                    RequestedTheme = ownerRoot.ActualTheme,
+                    XamlRoot = ownerRoot.XamlRoot
+                };
+                ContentDialogResult r = await cd.ShowAsync();
+                RollCallDialogOutcome outcome = r switch
+                {
+                    ContentDialogResult.Primary => RollCallDialogOutcome.Primary,
+                    ContentDialogResult.Secondary => RollCallDialogOutcome.Secondary,
+                    _ => RollCallDialogOutcome.Closed
+                };
+                return new RollCallDialogResult { Outcome = outcome, IsToggleChecked = false };
+            }
 
-        var dlg = new RollCallDialogWindow(owner, request);
-        return await dlg.ShowAndWaitAsync();
+            var dlg = new RollCallDialogWindow(owner, request);
+            return await dlg.ShowAndWaitAsync();
+        }
+        finally
+        {
+            TransparentWindowHelper.PopClickThroughBlock(owner);
+        }
     }
 
     public RollCallDialogController Controller => _view.Controller;
